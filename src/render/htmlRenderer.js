@@ -44,6 +44,8 @@ import { preparativosDoGuia, FONTES, lembreteDeRevisao } from "./preparativos.js
 import { filtrosDosVoos } from "./filtrosVoo.js";
 import { catalogoSalvos, scriptSalvos } from "./savedTrips.js";
 import { pageStyles } from "./estilos.js";
+import { roteiroRelevoBoot, secaoRelevoRioHtml } from "./relevoRio.js";
+import { CORES } from "./paleta.js";
 import { createHash } from "node:crypto";
 
 import { getConfig } from "../config.js";
@@ -245,34 +247,33 @@ function numeroDeParadas(v) {
 }
 
 // ---------------------------------------------------------------------------
-// Design do Google Maps — estilo proprio do Aonde (claro, verde, sem POIs
+// Design do Google Maps — estilo proprio do Aonde (duna, sem POIs
 // ruidosos) + pin da marca. Usados no /mapa e no mini-mapa dos roteiros.
 // ---------------------------------------------------------------------------
 
-// Estilo enxuto e claro que combina com a paleta do site (fundo off-white,
-// água verde-água, parques verdes, sem excesso de rótulos/POIs).
+// Estilo do mapa na paleta NT 04: duna, índigo e água baixa, sem o verde-lima antigo.
 const AONDE_MAP_STYLE = JSON.stringify([
-  { elementType: "geometry", stylers: [{ color: "#f4f4f0" }] },
-  { elementType: "labels.text.fill", stylers: [{ color: "#6b6b66" }] },
-  { elementType: "labels.text.stroke", stylers: [{ color: "#f7f7f5" }] },
+  { elementType: "geometry", stylers: [{ color: "#f1ddb8" }] },
+  { elementType: "labels.text.fill", stylers: [{ color: "#2c2456" }] },
+  { elementType: "labels.text.stroke", stylers: [{ color: "#f7ecd8" }] },
   { featureType: "administrative", elementType: "geometry", stylers: [{ visibility: "off" }] },
-  { featureType: "administrative.country", elementType: "geometry.stroke", stylers: [{ color: "#dcdcd6" }, { visibility: "on" }] },
+  { featureType: "administrative.country", elementType: "geometry.stroke", stylers: [{ color: "#c4ad88" }, { visibility: "on" }] },
   { featureType: "poi", elementType: "labels", stylers: [{ visibility: "off" }] },
-  { featureType: "poi.park", elementType: "geometry", stylers: [{ color: "#e3efce" }] },
-  { featureType: "road", elementType: "geometry", stylers: [{ color: "#ffffff" }] },
+  { featureType: "poi.park", elementType: "geometry", stylers: [{ color: "#e4e6c8" }] },
+  { featureType: "road", elementType: "geometry", stylers: [{ color: "#fbf6ec" }] },
   { featureType: "road", elementType: "labels", stylers: [{ visibility: "simplified" }] },
-  { featureType: "road.highway", elementType: "geometry", stylers: [{ color: "#eceae2" }] },
+  { featureType: "road.highway", elementType: "geometry", stylers: [{ color: "#e7d3b0" }] },
   { featureType: "transit", stylers: [{ visibility: "off" }] },
-  { featureType: "water", elementType: "geometry", stylers: [{ color: "#cfe6df" }] },
+  { featureType: "water", elementType: "geometry", stylers: [{ color: "#c5d6d2" }] },
 ]);
 
-// Pin teardrop verde da marca (SVG -> data URI), usado como icone dos markers.
+// Pin teardrop terracota da marca (SVG -> data URI), usado como icone dos markers.
 const AONDE_MAP_PIN =
   "data:image/svg+xml," +
   encodeURIComponent(
     '<svg xmlns="http://www.w3.org/2000/svg" width="30" height="40" viewBox="0 0 30 40">' +
-      '<path d="M15 0C6.7 0 0 6.7 0 15c0 10.8 15 25 15 25s15-14.2 15-25C30 6.7 23.3 0 15 0z" fill="#4d7c0f"/>' +
-      '<circle cx="15" cy="15" r="6" fill="#f7f7f5"/><circle cx="15" cy="15" r="3" fill="#84cc16"/>' +
+      '<path d="M15 0C6.7 0 0 6.7 0 15c0 10.8 15 25 15 25s15-14.2 15-25C30 6.7 23.3 0 15 0z" fill="#d2552b"/>' +
+      '<circle cx="15" cy="15" r="6" fill="#f1ddb8"/><circle cx="15" cy="15" r="3" fill="#2c2456"/>' +
       "</svg>"
   ).replace(/'/g, "%27");
 
@@ -304,7 +305,7 @@ export { escapeHtml, formatBRL };
 // Placeholder de imagem (SVG "image-slot") + <img> resiliente
 // ---------------------------------------------------------------------------
 
-// Placeholder no estilo image-slot: tint verde, "montanhas" e o rotulo.
+// Placeholder no estilo image-slot: duna, "montanhas" e o rotulo.
 function placeholderSvgMarkup(label) {
   const raw = label || "Aonde";
   const safe = escapeHtml(raw);
@@ -313,13 +314,13 @@ function placeholderSvgMarkup(label) {
   const nome = raw === "Aonde" ? "Aonde" : `Aonde ${raw}`;
   return (
     `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 260" role="img" aria-label="${escapeHtml(nome)}">` +
-    `<rect width="400" height="260" fill="#f1f8e4"/>` +
-    `<rect x="0" y="0" width="400" height="260" fill="none" stroke="#dededa" stroke-width="2"/>` +
-    `<path d="M0 200 L110 120 L175 175 L250 105 L400 210 L400 260 L0 260 Z" fill="#a3e635" opacity="0.55"/>` +
-    `<path d="M0 225 L90 165 L180 220 L280 150 L400 235 L400 260 L0 260 Z" fill="#84cc16" opacity="0.65"/>` +
-    `<circle cx="315" cy="70" r="26" fill="#a3e635"/>` +
-    `<text x="200" y="60" text-anchor="middle" font-family="Georgia, serif" font-size="22" fill="#4d7c0f">Aonde</text> ` +
-    `<text x="200" y="130" text-anchor="middle" font-family="Arial, sans-serif" font-size="19" font-weight="bold" fill="#18181b">${safe}</text>` +
+    `<rect width="400" height="260" fill="${CORES.dune}"/>` +
+    `<rect x="0" y="0" width="400" height="260" fill="none" stroke="${CORES.surface}" stroke-width="2"/>` +
+    `<path d="M0 200 L110 120 L175 175 L250 105 L400 210 L400 260 L0 260 Z" fill="${CORES.terracotta}" opacity="0.45"/>` +
+    `<path d="M0 225 L90 165 L180 220 L280 150 L400 235 L400 260 L0 260 Z" fill="${CORES.terracottaInk}" opacity="0.55"/>` +
+    `<circle cx="315" cy="70" r="26" fill="${CORES.terracotta}"/>` +
+    `<text x="200" y="60" text-anchor="middle" font-family="Georgia, serif" font-size="22" fill="${CORES.indigo}">Aonde</text> ` +
+    `<text x="200" y="130" text-anchor="middle" font-family="Arial, sans-serif" font-size="19" font-weight="bold" fill="${CORES.indigo}">${safe}</text>` +
     `</svg>`
   );
 }
@@ -879,7 +880,7 @@ function seasonalRingSvg(months, win) {
   const cx = 160, cy = 160, R = 132, r = 86, midR = (R + r) / 2;
   const min = Math.min(...months), max = Math.max(...months);
   const lerp = (a, b, t) => Math.round(a + (b - a) * t);
-  const cheap = [234, 244, 214], pricey = [248, 227, 206];
+    const cheap = [247, 236, 216], pricey = [228, 184, 154];
   const brl = (n) => "R$ " + n.toLocaleString("pt-BR");
   const P = (rad, ang) => {
     const a = ((ang - 90) * Math.PI) / 180;
@@ -892,14 +893,14 @@ function seasonalRingSvg(months, win) {
     const t = max === min ? 0 : (n - min) / (max - min);
     const best = n === min;
     const c = [0, 1, 2].map((k) => lerp(cheap[k], pricey[k], t));
-    const fill = best ? "#4d7c0f" : `rgb(${c[0]},${c[1]},${c[2]})`;
+    const fill = best ? CORES.indigo : `rgb(${c[0]},${c[1]},${c[2]})`;
     const [ox0, oy0] = P(R, a0), [ox1, oy1] = P(R, a1);
     const [ix1, iy1] = P(r, a1), [ix0, iy0] = P(r, a0);
     const d = `M${ox0} ${oy0} A${R} ${R} 0 0 1 ${ox1} ${oy1} L${ix1} ${iy1} A${r} ${r} 0 0 0 ${ix0} ${iy0} Z`;
     const [mx, my] = P(midR, a0 + 15);
-    const lbl = best ? "#fbfbfa" : "#3f4a2a";
+    const lbl = best ? CORES.dune : CORES.indigo;
     segs +=
-      `<path d="${d}" fill="${fill}" stroke="#fff" stroke-width="2"><title>${escapeHtml(MONTH_NAMES[i])}: ${escapeHtml(brl(n))}</title></path>` +
+      `<path d="${d}" fill="${fill}" stroke="${CORES.surface}" stroke-width="2"><title>${escapeHtml(MONTH_NAMES[i])}: ${escapeHtml(brl(n))}</title></path>` +
       `<text x="${mx}" y="${my}" text-anchor="middle" dominant-baseline="central" font-family="Archivo,sans-serif" font-size="11" font-weight="${best ? 700 : 600}" fill="${lbl}">${escapeHtml(MONTH_NAMES[i])}</text>`;
   });
 
@@ -908,7 +909,7 @@ function seasonalRingSvg(months, win) {
   const slabels = seasons
     .map(([name, ang]) => {
       const [sx, sy] = P(R + 16, ang);
-      return `<text x="${sx}" y="${sy}" text-anchor="middle" dominant-baseline="central" font-family="Archivo,sans-serif" font-size="10" font-weight="700" letter-spacing="1" fill="#50504a">${escapeHtml(name)}</text>`;
+      return `<text x="${sx}" y="${sy}" text-anchor="middle" dominant-baseline="central" font-family="Archivo,sans-serif" font-size="10" font-weight="700" letter-spacing="1" fill="${CORES.indigo}">${escapeHtml(name)}</text>`;
     })
     .join("");
 
@@ -916,12 +917,15 @@ function seasonalRingSvg(months, win) {
   const centerLabel = win && win.label ? escapeHtml(withFutureYear(win.label)) : "";
   return (
     `<svg class="season-ring" viewBox="0 0 320 320" role="img" aria-label="Melhor época para viajar, mês a mês">` +
+    // O anel é um gráfico NT 04 (duna / índigo) nos dois temas. O fundo claro
+    // segura os nomes das estações, que ficam fora das fatias.
+    `<rect width="320" height="320" fill="${CORES.surface}"/>` +
     segs +
-    `<circle cx="160" cy="160" r="${r}" fill="#fff"/>` +
+    `<circle cx="160" cy="160" r="${r}" fill="${CORES.surface}"/>` +
     slabels +
-    `<text x="160" y="142" text-anchor="middle" font-family="Archivo,sans-serif" font-size="10" font-weight="700" letter-spacing="1.5" fill="#50504a">MELHOR ÉPOCA</text>` +
-    `<text x="160" y="168" text-anchor="middle" font-family="Archivo,sans-serif" font-size="26" font-weight="700" fill="#3f6212">${centerPrice}</text>` +
-    (centerLabel ? `<text x="160" y="190" text-anchor="middle" font-family="Archivo,sans-serif" font-size="11" fill="#50504a">${centerLabel}</text>` : "") +
+    `<text x="160" y="142" text-anchor="middle" font-family="Archivo,sans-serif" font-size="10" font-weight="700" letter-spacing="1.5" fill="${CORES.indigo}">MELHOR ÉPOCA</text>` +
+    `<text x="160" y="168" text-anchor="middle" font-family="Archivo,sans-serif" font-size="26" font-weight="700" fill="${CORES.terracottaInk}">${centerPrice}</text>` +
+    (centerLabel ? `<text x="160" y="190" text-anchor="middle" font-family="Archivo,sans-serif" font-size="11" fill="${CORES.muted}">${centerLabel}</text>` : "") +
     `</svg>`
   );
 }
@@ -1215,14 +1219,14 @@ function optimizerHtml(opt) {
     `<div class="opt-head">` +
     `<div><p class="eyebrow eyebrow--green">Melhor época</p>` +
     `<h2>Quando ir e por quanto</h2></div>` +
-    `<p class="opt-sub">Referência de preço por mês para GRU → ${escapeHtml(destName)}, levantada pela nossa curadoria. O mês em verde é o mais barato do ano segundo esse levantamento — serve para escolher a época, não como cotação do dia.</p>` +
+    `<p class="opt-sub">Referência de preço por mês para GRU → ${escapeHtml(destName)}, levantada pela nossa curadoria. O mês em índigo é o mais barato do ano segundo esse levantamento — serve para escolher a época, não como cotação do dia.</p>` +
     `</div>` +
     `<div class="opt-grid-wrap">` +
     `<div class="opt-panel">` +
     `<div class="opt-panel-head"><span>Preço por mês · ida e volta</span>` +
-    `<span class="opt-legend">mais barato <i class="opt-sw" style="background:#4d7c0f"></i><i class="opt-sw" style="background:#f8e3ce"></i> mais caro</span></div>` +
+    `<span class="opt-legend">mais barato <i class="opt-sw" style="background:${CORES.indigo}"></i><i class="opt-sw" style="background:${CORES.pricey}"></i> mais caro</span></div>` +
     `<div class="opt-ring-wrap">${ring}</div>` +
-    `<p class="opt-foot">Cada fatia é um mês; quanto mais verde, mais barato. Valores por pessoa, classe econômica, de um levantamento manual — confira o preço atual no parceiro antes de decidir.</p>` +
+    `<p class="opt-foot">Cada fatia é um mês. A índigo é a mais barata; quanto mais clara, mais cara. Valores por pessoa, classe econômica, de um levantamento manual — confira o preço atual no parceiro antes de decidir.</p>` +
     `</div>` +
     `<div class="opt-side">` +
     (win.label
@@ -1357,11 +1361,11 @@ function siteFooter({ places, attribution } = {}) {
   );
 }
 
-// Favicon inline (o pin verde da marca) — sem requisição de rede.
+// Favicon inline (o pin terracota da marca) — sem requisição de rede.
 const FAVICON_SVG =
   "data:image/svg+xml," +
   encodeURIComponent(
-    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 30 40"><path d="M15 0C6.7 0 0 6.7 0 15c0 10.8 15 25 15 25s15-14.2 15-25C30 6.7 23.3 0 15 0z" fill="#4d7c0f"/><circle cx="15" cy="15" r="6" fill="#f7f7f5"/><circle cx="15" cy="15" r="3" fill="#84cc16"/></svg>'
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 30 40"><path d="M15 0C6.7 0 0 6.7 0 15c0 10.8 15 25 15 25s15-14.2 15-25C30 6.7 23.3 0 15 0z" fill="#d2552b"/><circle cx="15" cy="15" r="6" fill="#f1ddb8"/><circle cx="15" cy="15" r="3" fill="#2c2456"/></svg>'
   ).replace(/'/g, "%27");
 
 const DEFAULT_DESCRIPTION =
@@ -1663,7 +1667,7 @@ function heroHtml(slides) {
     `<a class="btn btn-green" href="/hoje">Ver a escolha do dia →</a>` +
     `<a class="btn btn-ghost" href="/ofertas">Ver os achados de passagem →</a>` +
     `</div>` +
-    `<p class="hero-passo">Os dois botões só avançam no Aonde. O verde abre a escolha de hoje; o outro, a lista de achados. Nenhum deles reserva passagem. <a href="#busca">Buscar datas e passageiros</a></p>` +
+    `<p class="hero-passo">Os dois botões só avançam no Aonde. O botão preenchido abre a escolha de hoje; o outro, a lista de achados. Nenhum deles reserva passagem. <a href="#busca">Buscar datas e passageiros</a></p>` +
     `<div class="hero-tabs">${tabs}` +
     `<button type="button" class="hero-pause" data-hero-pause aria-pressed="false" ` +
     `aria-label="Pausar troca automática de fotos">Pausar</button>` +
@@ -1914,47 +1918,49 @@ function s3Scale(z) {
   return Number(((S3_PERSPECTIVE - z) / S3_PERSPECTIVE).toFixed(3));
 }
 
-// Paletas propositalmente dessaturadas: o fundo e um clima, nao um desenho.
-// Verde/lime sao os da marca; as demais cores giram em volta deles.
+// Clima das estações em tons claros da NT 04 (duna, terracota, névoa).
+// Nada mais escuro que o papel: o véu mistura essas cores com o fundo e o
+// texto índigo precisa continuar em AA. No tema escuro o véu de Marsh Night
+// apaga o brilho e sobra um lampejo quente.
 const SEASONS_3D = [
   {
     id: "verao",
-    sol: { top: "14%", left: "76%", cor: "rgba(253,224,71,.80)", tam: "18vw" },
-    horizonte: "rgba(163,230,53,.26)",
+    sol: { top: "14%", left: "76%", cor: "rgba(210,85,43,.42)", tam: "18vw" },
+    horizonte: "rgba(210,85,43,.16)",
     orbes: [
-      { cor: "rgba(250,204,21,.92)", x: "8%",  y: "26%", tam: "52vw", z: -320 },
-      { cor: "rgba(132,204,22,.80)", x: "93%", y: "70%", tam: "46vw", z: -120 },
-      { cor: "rgba(56,189,248,.58)", x: "50%", y: "-6%", tam: "64vw", z: -520 },
+      { cor: "rgba(247,236,216,.92)", x: "8%",  y: "26%", tam: "52vw", z: -320 },
+      { cor: "rgba(232,184,140,.50)", x: "93%", y: "70%", tam: "46vw", z: -120 },
+      { cor: "rgba(251,246,236,.78)", x: "50%", y: "-6%", tam: "64vw", z: -520 },
     ],
   },
   {
     id: "outono",
-    sol: { top: "26%", left: "70%", cor: "rgba(251,191,36,.70)", tam: "16vw" },
-    horizonte: "rgba(180,83,9,.24)",
+    sol: { top: "26%", left: "70%", cor: "rgba(210,85,43,.36)", tam: "16vw" },
+    horizonte: "rgba(166,67,34,.16)",
     orbes: [
-      { cor: "rgba(234,138,54,.62)", x: "7%",  y: "28%", tam: "54vw", z: -300 },
-      { cor: "rgba(202,138,4,.56)", x: "94%", y: "68%", tam: "46vw", z: -110 },
-      { cor: "rgba(146,64,14,.38)", x: "50%", y: "-8%", tam: "62vw", z: -500 },
+      { cor: "rgba(243,214,186,.70)", x: "7%",  y: "28%", tam: "54vw", z: -300 },
+      { cor: "rgba(228,184,154,.55)", x: "94%", y: "68%", tam: "46vw", z: -110 },
+      { cor: "rgba(247,236,216,.62)", x: "50%", y: "-8%", tam: "62vw", z: -500 },
     ],
   },
   {
     id: "inverno",
-    sol: { top: "34%", left: "64%", cor: "rgba(226,232,240,.72)", tam: "14vw" },
-    horizonte: "rgba(94,151,190,.22)",
+    sol: { top: "34%", left: "64%", cor: "rgba(238,246,240,.70)", tam: "14vw" },
+    horizonte: "rgba(126,139,138,.18)",
     orbes: [
-      { cor: "rgba(129,187,224,.96)", x: "8%",  y: "27%", tam: "54vw", z: -340 },
-      { cor: "rgba(186,203,224,.92)", x: "93%", y: "69%", tam: "46vw", z: -130 },
-      { cor: "rgba(94,151,190,.70)", x: "50%", y: "-7%", tam: "64vw", z: -520 },
+      { cor: "rgba(238,246,240,.88)", x: "8%",  y: "27%", tam: "54vw", z: -340 },
+      { cor: "rgba(197,210,208,.80)", x: "93%", y: "69%", tam: "46vw", z: -130 },
+      { cor: "rgba(241,221,184,.55)", x: "50%", y: "-7%", tam: "64vw", z: -520 },
     ],
   },
   {
     id: "primavera",
-    sol: { top: "20%", left: "72%", cor: "rgba(254,215,226,.76)", tam: "17vw" },
-    horizonte: "rgba(132,204,22,.24)",
+    sol: { top: "20%", left: "72%", cor: "rgba(210,85,43,.34)", tam: "17vw" },
+    horizonte: "rgba(228,184,154,.22)",
     orbes: [
-      { cor: "rgba(244,150,182,.88)", x: "8%",  y: "27%", tam: "52vw", z: -310 },
-      { cor: "rgba(163,230,53,.86)", x: "93%", y: "69%", tam: "46vw", z: -125 },
-      { cor: "rgba(216,180,254,.46)", x: "50%", y: "-7%", tam: "62vw", z: -510 },
+      { cor: "rgba(246,228,208,.86)", x: "8%",  y: "27%", tam: "52vw", z: -310 },
+      { cor: "rgba(247,236,216,.84)", x: "93%", y: "69%", tam: "46vw", z: -125 },
+      { cor: "rgba(251,246,236,.60)", x: "50%", y: "-7%", tam: "62vw", z: -510 },
     ],
   },
 ];
@@ -3055,6 +3061,7 @@ function renderGuideVM(g, apiKey, { hoje = new Date(), offers } = {}) {
     `</aside>` +
     `</div>` +
     `</section>` +
+    (g.id === "rio" ? secaoRelevoRioHtml() : "") +
     map.html +
     `<section class="wrap section">` +
     `<h2 class="guia-h2">O roteiro, dia a dia</h2>` +
@@ -3096,7 +3103,7 @@ function renderGuideVM(g, apiKey, { hoje = new Date(), offers } = {}) {
     title: `${g.titulo} · Aonde`,
     description: metaDescricao(g.resumo || g.intro) || undefined,
     body,
-    script: [map.script, enhancementScript()].filter(Boolean).join("\n"),
+    script: [map.script, g.id === "rio" ? roteiroRelevoBoot() : "", enhancementScript()].filter(Boolean).join("\n"),
     canonical: g.id ? `/guias/${g.id}` : "/guias",
     image: (g.hero && g.hero.url) || "",
     jsonld: guideJsonld,
@@ -4569,7 +4576,8 @@ function enhancementScript() {
     form.setAttribute('novalidate','');
     function fala(tipo,texto,campo){
       msg.hidden=false;
-      msg.className='news-msg news-msg--'+tipo;
+      var atual=msg.className||'';
+      msg.className='news-msg news-msg--'+tipo+(atual.indexOf('news-msg--claro')>=0?' news-msg--claro':'');
       msg.textContent=texto;
       if(campo){campo.setAttribute('aria-invalid','true');campo.focus();}
     }
@@ -4661,7 +4669,8 @@ function enhancementScript() {
     function ufala(tipo,texto,campo){
       if(!umsg)return;
       umsg.hidden=false;
-      umsg.className='news-msg news-msg--'+tipo;
+      var uatual=umsg.className||'';
+      umsg.className='news-msg news-msg--'+tipo+(uatual.indexOf('news-msg--claro')>=0?' news-msg--claro':'');
       umsg.textContent=texto;
       if(campo){campo.setAttribute('aria-invalid','true');campo.focus();}
     }

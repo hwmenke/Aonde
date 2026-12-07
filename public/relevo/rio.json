@@ -1,0 +1,132 @@
+{
+  "centro": {
+    "lat": -22.948,
+    "lon": -43.18
+  },
+  "halfKm": 6.6,
+  "dem": "rio-dem.png",
+  "poster": "rio-poster.webp",
+  "posterMovel": "rio-poster-m.webp",
+  "camadas": [
+    {
+      "ano": 1867,
+      "rotulo": "1867",
+      "arquivo": "rio-1867.webp",
+      "arquivoMovel": "rio-1867-m.webp",
+      "credito": "Library of Congress, Geography and Map Division"
+    },
+    {
+      "ano": 1900,
+      "rotulo": "1900",
+      "arquivo": "rio-1900.webp",
+      "arquivoMovel": "rio-1900-m.webp",
+      "credito": "Library of Congress, Geography and Map Division"
+    },
+    {
+      "ano": 1941,
+      "rotulo": "1941",
+      "arquivo": "rio-1941.webp",
+      "arquivoMovel": "rio-1941-m.webp",
+      "credito": "Library of Congress, Geography and Map Division"
+    },
+    {
+      "ano": 2026,
+      "rotulo": "hoje",
+      "arquivo": "rio-hoje.webp",
+      "arquivoMovel": "rio-hoje-m.webp",
+      "arquivoEscuro": "rio-hoje-escuro.webp",
+      "arquivoMovelEscuro": "rio-hoje-escuro-m.webp",
+      "credito": "Relevo sombreado gerado do SRTM/USGS; cores da paleta do Aonde"
+    }
+  ],
+  "marcadores": [
+    {
+      "n": 1,
+      "nome": "Copacabana e Ipanema",
+      "lat": -22.967033,
+      "lon": -43.180697,
+      "u": 0.49459,
+      "v": 0.66052,
+      "diaDoRoteiro": 1,
+      "texto": "Calçadão de ponta a ponta; posto 9 em Ipanema é o point.",
+      "fonte": "Wikidata Q202730"
+    },
+    {
+      "n": 1,
+      "nome": "Pedra do Arpoador",
+      "lat": -22.990556,
+      "lon": -43.191667,
+      "u": 0.4094,
+      "v": 0.85894,
+      "diaDoRoteiro": 1,
+      "texto": "O pôr do sol que a cidade inteira aplaude, entre as duas praias.",
+      "fonte": "Wikidata Q775787"
+    },
+    {
+      "n": 2,
+      "nome": "Cristo Redentor",
+      "lat": -22.951916,
+      "lon": -43.210464,
+      "u": 0.26342,
+      "v": 0.53303,
+      "diaDoRoteiro": 2,
+      "texto": "Van oficial do Cosme Velho; vá no primeiro horário.",
+      "fonte": "Wikidata Q79961"
+    },
+    {
+      "n": 2,
+      "nome": "Santa Teresa e Escadaria Selarón",
+      "lat": -22.915406,
+      "lon": -43.179414,
+      "u": 0.50455,
+      "v": 0.22516,
+      "diaDoRoteiro": 2,
+      "texto": "Bondinho, ateliês e os degraus de azulejo do Jorge Selarón.",
+      "fonte": "Wikidata Q2200939"
+    },
+    {
+      "n": 3,
+      "nome": "Pão de Açúcar",
+      "lat": -22.949444,
+      "lon": -43.156667,
+      "u": 0.6812,
+      "v": 0.51218,
+      "diaDoRoteiro": 3,
+      "texto": "Dois teleféricos até 396 m; suba uma hora antes do pôr do sol.",
+      "fonte": "Wikidata Q210722"
+    },
+    {
+      "n": 3,
+      "nome": "Centro histórico",
+      "lat": -22.908987,
+      "lon": -43.176666,
+      "u": 0.52589,
+      "v": 0.17104,
+      "diaDoRoteiro": 3,
+      "texto": "Theatro Municipal, Cinelândia e a Confeitaria Colombo art nouveau.",
+      "fonte": "Wikidata Q1968538"
+    },
+    {
+      "n": 4,
+      "nome": "Jardim Botânico",
+      "lat": -22.9675,
+      "lon": -43.223889,
+      "u": 0.15916,
+      "v": 0.66446,
+      "diaDoRoteiro": 4,
+      "texto": "Aleia das palmeiras imperiais e o jardim dos beija-flores.",
+      "fonte": "Wikidata Q45242"
+    },
+    {
+      "n": 5,
+      "nome": "MAC de Niterói",
+      "lat": -22.907778,
+      "lon": -43.126111,
+      "u": 0.9185,
+      "v": 0.16085,
+      "diaDoRoteiro": 5,
+      "texto": "O disco voador do Niemeyer com a mais bela vista da orla do Rio.",
+      "fonte": "Wikidata Q1573239"
+    }
+  ]
+}
