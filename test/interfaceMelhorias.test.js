@@ -252,13 +252,16 @@ test("o cabecalho fixo acompanha o tema", () => {
   assert.doesNotMatch(css, /\.site-header\{[^}]*rgba\(247,247,245/, "cabecalho com creme cravado de novo");
 });
 
-test("o botao verde tem cor de texto por tema", () => {
-  // Branco sobre --green da 3.09 no escuro. --on-green troca com o tema.
+test("o botao primario tem cor de texto por tema", () => {
+  // No claro, texto Dune sobre índigo. No escuro, Marsh Night sobre coral —
+  // branco no coral fica em 3.16:1 e não passa AA.
   const css = pageStylesCss();
   assert.match(css, /\.btn-green\{background:var\(--green\);color:var\(--on-green\);\}/);
-  for (const bloco of ['--on-green:#fff', '--on-green:#18181b']) {
+  assert.match(css, /\.btn-green:hover\{background:var\(--green-2\);color:var\(--on-green\);\}/);
+  for (const bloco of ['--on-green:#f1ddb8', '--on-green:#04181b']) {
     assert.ok(css.includes(bloco), `falta declarar ${bloco} em algum tema`);
   }
+  assert.ok(!css.includes("--on-green:#fff"), "branco no botão primário do escuro não passa AA");
 });
 
 test("todo token de cor existe nos tres blocos de tema", () => {
