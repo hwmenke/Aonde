@@ -28,6 +28,7 @@ import {
   renderAlertsPage,
   renderItineraryPage,
   renderTodayPage,
+  renderFooterPreviewPage,
 } from "../src/render/htmlRenderer.js";
 import { sampleItinerary } from "../src/render/sampleData.js";
 import { OFFERS as CONTENT_OFFERS } from "../src/render/aondeContent.js";
@@ -94,6 +95,12 @@ function main() {
     writeFileSync(p, html, "utf8");
     console.log(`  - ${p}`);
   }
+
+  // Previa estatica do rodape: caminho fixo no repo, imagens relativas.
+  const previewPath = join(REPO_ROOT, "preview", "footer.html");
+  mkdirSync(join(REPO_ROOT, "preview"), { recursive: true });
+  writeFileSync(previewPath, renderFooterPreviewPage(), "utf8");
+  console.log(`  - ${previewPath}`);
   console.log("Abra no navegador — sao autocontidas (fallback de imagem embutido).");
 }
 

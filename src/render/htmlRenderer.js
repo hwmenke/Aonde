@@ -1314,18 +1314,119 @@ function siteHeader() {
   );
 }
 
-// Rodape do prototipo + nota de afiliado (LGPD) e, em roteiros, a atribuicao
-// obrigatoria de lugares/fotos.
-function siteFooter({ places, attribution } = {}) {
+// Larguras reais dos arquivos em public/footer/ (a arte original e 1280px;
+// nao ampliamos). O <picture> escolhe AVIF, depois WebP, depois JPEG.
+const FOOT_WIDTHS = [480, 768, 1280];
+
+function footSrcset(base, id, ext) {
+  return FOOT_WIDTHS.map((w) => `${base}/${id}-${w}.${ext} ${w}w`).join(", ");
+}
+
+// A arte so ganha src quando o tema pede aquela gravura, para nao baixar Rio
+// e Iguacu juntos. Sem JavaScript, o <noscript> usa prefers-color-scheme.
+// O script nao pode conter as palavras undefined/null: os testes varrem o HTML.
+const FOOTER_ART_SCRIPT =
+  `<script>(function(){` +
+  `function armar(pic){` +
+  `if(pic.getAttribute('data-armed')==='1')return;` +
+  `var fontes=pic.querySelectorAll('source');` +
+  `for(var i=0;i<fontes.length;i++){` +
+  `var v=fontes[i].getAttribute('data-srcset');` +
+  `if(v)fontes[i].setAttribute('srcset',v);` +
+  `}` +
+  `var img=pic.querySelector('img');` +
+  `if(!img)return;` +
+  `var ss=img.getAttribute('data-srcset');` +
+  `var sr=img.getAttribute('data-src');` +
+  `if(ss)img.setAttribute('srcset',ss);` +
+  `if(sr)img.setAttribute('src',sr);` +
+  `pic.setAttribute('data-armed','1');` +
+  `pic.classList.add('is-armed');` +
+  `}` +
+  `function escuroAgora(){` +
+  `var t=document.documentElement.getAttribute('data-tema');` +
+  `if(t==='escuro')return true;` +
+  `if(t==='claro')return false;` +
+  `return !!(window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches);` +
+  `}` +
+  `function sync(){` +
+  `var escuro=escuroAgora();` +
+  `var pics=document.querySelectorAll('[data-foot-arte]');` +
+  `for(var i=0;i<pics.length;i++){` +
+  `var pic=pics[i];` +
+  `var qual=pic.getAttribute('data-foot-arte');` +
+  `var footer=pic.closest('.site-footer');` +
+  `var forca='';` +
+  `if(footer&&footer.classList.contains('site-footer--escuro'))forca='escuro';` +
+  `else if(footer&&footer.classList.contains('site-footer--claro'))forca='claro';` +
+  `var mostrar=forca?(qual===forca):(escuro?qual==='escuro':qual==='claro');` +
+  `if(mostrar)armar(pic);` +
+  `}` +
+  `}` +
+  `sync();` +
+  `window.aondeSyncRodape=sync;` +
+  `})();</script>`;
+
+function footPicture(base, id, variante) {
+  const avif = escapeHtml(footSrcset(base, id, "avif"));
+  const webp = escapeHtml(footSrcset(base, id, "webp"));
+  const jpg = escapeHtml(footSrcset(base, id, "jpg"));
+  const src = escapeHtml(`${base}/${id}-768.jpg`);
+  return (
+    `<picture class="foot-scene-pic foot-scene-pic--${variante}" data-foot-arte="${variante}">` +
+    `<source type="image/avif" sizes="100vw" data-srcset="${avif}">` +
+    `<source type="image/webp" sizes="100vw" data-srcset="${webp}">` +
+    `<img class="foot-scene-img" alt="" width="1280" height="720" loading="lazy" decoding="async" sizes="100vw" data-src="${src}" data-srcset="${jpg}">` +
+    `</picture>`
+  );
+}
+
+function footNoscript(base) {
+  const rioAvif = escapeHtml(footSrcset(base, "rio", "avif"));
+  const rioWebp = escapeHtml(footSrcset(base, "rio", "webp"));
+  const rioJpg = escapeHtml(footSrcset(base, "rio", "jpg"));
+  const iguAvif = escapeHtml(footSrcset(base, "iguacu", "avif"));
+  const iguWebp = escapeHtml(footSrcset(base, "iguacu", "webp"));
+  const iguJpg = escapeHtml(footSrcset(base, "iguacu", "jpg"));
+  const src = escapeHtml(`${base}/rio-768.jpg`);
+  return (
+    `<noscript><picture class="foot-scene-pic foot-scene-pic--noscript">` +
+    `<source media="(prefers-color-scheme: dark)" type="image/avif" sizes="100vw" srcset="${iguAvif}">` +
+    `<source media="(prefers-color-scheme: dark)" type="image/webp" sizes="100vw" srcset="${iguWebp}">` +
+    `<source media="(prefers-color-scheme: dark)" sizes="100vw" srcset="${iguJpg}">` +
+    `<source type="image/avif" sizes="100vw" srcset="${rioAvif}">` +
+    `<source type="image/webp" sizes="100vw" srcset="${rioWebp}">` +
+    `<img class="foot-scene-img" alt="" width="1280" height="720" loading="lazy" decoding="async" sizes="100vw" src="${src}" srcset="${rioJpg}">` +
+    `</picture></noscript>`
+  );
+}
+
+// Rodape: links reais no alto, gravura vintage embaixo (Rio no claro,
+// Cataratas do Iguacu no escuro). O texto e HTML — a arte e so decoracao.
+// forcarTema ("claro"|"escuro") existe para a previa estatica mostrar os dois
+// ao mesmo tempo, sem depender do tema do sistema.
+function siteFooter({ places, attribution, assetBase = "/footer", forcarTema } = {}) {
+  const temaCls =
+    forcarTema === "claro" || forcarTema === "escuro" ? ` site-footer--${forcarTema}` : "";
   const placesNote = places
     ? `<p class="foot-places"><strong>${escapeHtml(attribution || "Dados de lugares: Google")}.</strong> Fotos e créditos indicados em cada card.</p>`
     : "";
+  const wa = waHref("Oi! Vim do site do Aonde e preciso de ajuda.");
+  const tel = telLabel();
+  // Sem canal configurado, a Central de ajuda (que existe) e o contato.
+  // Com WhatsApp ou telefone, o canal entra uma vez — nao duplica a Central.
+  const canal = wa
+    ? `<a href="${escapeHtml(wa)}" target="_blank" rel="noopener">WhatsApp${tel ? `: ${escapeHtml(tel)}` : ""}</a>`
+    : tel
+      ? `<a href="${telHref()}">Atendimento: ${escapeHtml(tel)}</a>`
+      : "";
   return (
     `<p class="salvar-status" data-salvar-status role="status" aria-live="polite"></p>` +
-    `<footer class="site-footer">` +
-    `<div class="wrap foot-grid">` +
-    `<div class="foot-brand"><div class="brand brand--foot">${brandPlaneSvg()}<span class="brand-word">aonde</span><span class="brand-dot"></span></div>` +
-    `<p>Viagens pelo Brasil e América do Sul, do jeito que você gosta de viajar.</p></div>` +
+    `<footer class="site-footer${temaCls}">` +
+    `<div class="wrap foot-top">` +
+    `<div class="foot-brand"><a class="brand brand--foot" href="/">${brandPlaneSvg()}<span class="brand-word">aonde</span><span class="brand-dot"></span></a>` +
+    `<p class="foot-tagline">Viaje pelo Brasil gastando menos</p></div>` +
+    `<nav class="foot-nav" aria-label="Mapa do site">` +
     `<div class="foot-col"><span class="foot-title">Reservas</span>` +
     `<a href="/resultados">Passagens aéreas</a>` +
     // "Hotéis" vai para a busca real de hospedagem (Hotellook), a mesma do
@@ -1336,25 +1437,84 @@ function siteFooter({ places, attribution } = {}) {
     `<span class="foot-link--soon" aria-disabled="true" title="Em breve">Aluguel de carros</span>` +
     `<span class="foot-link--soon" aria-disabled="true" title="Em breve">Seguro viagem</span>` +
     `</div>` +
-    `<div class="foot-col"><span class="foot-title">Conteúdo</span>` +
-    `<a href="/guias">Guias de destino</a><a href="/#estilos">Dicas de viagem</a><a href="/#roteiros">Revista Aonde</a></div>` +
+    `<div class="foot-col"><span class="foot-title">Guias</span>` +
+    `<a href="/guias">Guias de destino</a>` +
+    `<a href="/#estilos">Dicas de viagem</a>` +
+    `<a href="/#roteiros">Revista Aonde</a>` +
+    `<a href="/mapa">Mapa</a></div>` +
+    `<div class="foot-col"><span class="foot-title">Achados do dia</span>` +
+    `<a href="/hoje">A escolha do dia</a>` +
+    `<a href="/ofertas">Ofertas</a>` +
+    `<a href="/alertas">Alertas de preço</a></div>` +
     `<div class="foot-col"><span class="foot-title">Atendimento</span>` +
-    (() => {
-      const wa = waHref("Oi! Vim do site do Aonde e preciso de ajuda.");
-      const tel = telLabel();
-      if (wa) return `<a href="${escapeHtml(wa)}" target="_blank" rel="noopener">WhatsApp${tel ? `: ${escapeHtml(tel)}` : ""}</a>`;
-      if (tel) return `<a href="${telHref()}">Atendimento: ${escapeHtml(tel)}</a>`;
-      return `<a href="/ajuda">Central de ajuda</a>`;
-    })() +
-    `<a href="/ajuda">Central de ajuda</a><a href="/cancelamentos">Trocas e cancelamentos</a><a href="/privacidade">Privacidade (LGPD)</a><a href="/termos">Termos de uso</a></div>` +
+    canal +
+    `<a href="/ajuda">Central de ajuda</a>` +
+    `<a href="/cancelamentos">Trocas e cancelamentos</a>` +
+    `<a href="/privacidade">Privacidade (LGPD)</a>` +
+    `<a href="/termos">Termos de uso</a></div>` +
+    `</nav>` +
     `</div>` +
-    `<div class="foot-bar"><div class="wrap foot-bar-in">` +
+    `<div class="wrap foot-notes">` +
     placesNote +
     `<p class="foot-lgpd">Alguns links são de parceiros afiliados: se você comprar por eles, podemos receber uma comissão, <strong>sem custo extra para você</strong>. Isso ajuda a manter o Aonde no ar. Preços e disponibilidade mudam sem aviso — confira sempre no site do parceiro.</p>` +
+    `</div>` +
+    `<div class="foot-scene">` +
+    `<div class="foot-scene-art" aria-hidden="true">` +
+    footNoscript(assetBase) +
+    footPicture(assetBase, "rio", "claro") +
+    footPicture(assetBase, "iguacu", "escuro") +
+    `</div>` +
+    `<div class="foot-scene-fade" aria-hidden="true"></div>` +
+    `<div class="foot-scene-bar"><div class="wrap">` +
     `<p class="foot-legal">© 2026 Aonde · A reserva é feita no site do parceiro · <a href="/privacidade">Privacidade</a> · <a href="/termos">Termos de uso</a>.</p>` +
     `</div></div>` +
+    `</div>` +
+    FOOTER_ART_SCRIPT +
     `</footer>`
   );
+}
+
+/**
+ * Pagina estatica da previa do rodape (preview/footer.html). Os dois temas
+ * aparecem juntos, com as imagens em caminho relativo, para abrir no disco
+ * sem o servidor.
+ */
+export function renderFooterPreviewPage() {
+  const claro = siteFooter({ assetBase: "assets", forcarTema: "claro" });
+  const escuro = siteFooter({ assetBase: "assets", forcarTema: "escuro" });
+  return `<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Prévia do rodapé — Aonde</title>
+<style>${pageStyles()}
+.preview-intro{padding:36px 32px 8px;}
+.preview-intro h1{font-size:clamp(32px,5vw,48px);margin:0 0 8px;}
+.preview-intro p{margin:0;color:var(--muted);max-width:62ch;}
+.preview-label{max-width:var(--maxw);margin:36px auto 0;padding:0 32px;font-family:var(--sans);font-size:13px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);}
+</style>
+</head>
+<body>
+<main id="conteudo">
+<div class="wrap preview-intro">
+<p class="eyebrow eyebrow--green">Prévia estática</p>
+<h1>Rodapé ilustrado</h1>
+<p>Este arquivo abre direto no navegador, sem servidor. O tema claro usa a gravura do Rio; o escuro, as Cataratas do Iguaçu. Os links são os do site.</p>
+</div>
+</main>
+<section class="preview-pane" id="tema-claro" aria-labelledby="rotulo-claro">
+<h2 class="preview-label" id="rotulo-claro">Tema claro</h2>
+${claro}
+</section>
+<section class="preview-pane" id="tema-escuro" aria-labelledby="rotulo-escuro">
+<h2 class="preview-label" id="rotulo-escuro">Tema escuro</h2>
+${escuro}
+</section>
+</body>
+</html>
+`;
 }
 
 // Favicon inline (o pin verde da marca) — sem requisição de rede.
@@ -4486,6 +4646,9 @@ function enhancementScript() {
       temaBtn.setAttribute('aria-label','Mudar para o tema '+proximo);
       if(temaIco)temaIco.textContent=t==='escuro'?'☀️':'🌙';
       if(temaLabel)temaLabel.textContent=t==='escuro'?'Claro':'Escuro';
+      // A gravura do rodape (Rio no claro, Iguacu no escuro) so recebe src
+      // quando vai aparecer. O script inline do rodape publica esta funcao.
+      if(window.aondeSyncRodape)window.aondeSyncRodape();
     }
     temaAplica(temaEfetivo());
     temaBtn.addEventListener('click',function(){
