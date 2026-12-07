@@ -936,6 +936,38 @@ function handleOgImage(res, pathname) {
   }
 }
 
+// Gravuras do rodape (public/footer/). So os nomes gerados: rio|iguacu,
+// larguras 480/768/1280, avif/webp/jpg. Sem diretório no nome.
+function handleFooterImage(res, pathname) {
+  const filename = path.basename(pathname);
+  if (!/^(rio|iguacu)-(480|768|1280)\.(avif|webp|jpe?g)$/.test(filename)) {
+    sendText(res, 400, "Nome de arquivo inválido", "text/plain; charset=utf-8");
+    return;
+  }
+  const filePath = path.join(process.cwd(), "public", "footer", filename);
+  if (!existsSync(filePath)) {
+    sendText(res, 404, "Imagem não encontrada", "text/plain; charset=utf-8");
+    return;
+  }
+  const ext = path.extname(filename).toLowerCase();
+  const contentType =
+    ext === ".avif" ? "image/avif" : ext === ".webp" ? "image/webp" : "image/jpeg";
+  try {
+    const buffer = readFileSync(filePath);
+    res.writeHead(200, {
+      "Content-Type": contentType,
+      "Content-Length": buffer.length,
+      "Cache-Control": "public, max-age=2592000",
+      ...securityHeaders(),
+      ...corsHeaders(),
+    });
+    res.end(buffer);
+  } catch (err) {
+    console.error(`[aonde-affiliates] Falha ao ler gravura do rodapé ${filename}:`, err);
+    sendText(res, 500, "Erro ao ler imagem", "text/plain; charset=utf-8");
+  }
+}
+
 function handleRobots(res) {
   const body = `User-agent: *\nAllow: /\nDisallow: /api/\nDisallow: /resultados\nSitemap: ${siteBaseUrl()}/sitemap.xml\n`;
   sendText(res, 200, body);
@@ -1351,6 +1383,12 @@ export function createServer() {
       // OG images para social sharing (servidos de public/og/).
       if (publicRead && pathname.startsWith("/og/")) {
         handleOgImage(res, pathname);
+        return;
+      }
+
+      // Gravuras do rodape (public/footer/).
+      if (publicRead && pathname.startsWith("/footer/")) {
+        handleFooterImage(res, pathname);
         return;
       }
 

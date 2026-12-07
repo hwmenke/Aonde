@@ -919,22 +919,89 @@ export function pageStyles() {
   .status-page{max-width:720px;}
   .status-page .btn{margin-top:8px;}
 
-  /* Footer */
-  .site-footer{background:var(--surface);border-top:1px solid var(--border);margin-top:56px;}
-  .foot-grid{padding:56px 32px 40px;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(200px,100%),1fr));gap:40px;}
-  .brand--foot{--brand-fly:62px;}
-  .brand--foot .brand-word{font-size:26px;}
-  .brand--foot .brand-plane{color:var(--lime-2);width:12px;height:12px;margin-top:-11px;}
-  .foot-brand p{margin:14px 0 0;font-size:14px;color:var(--muted);line-height:1.6;max-width:280px;}
-  .foot-col{display:flex;flex-direction:column;gap:10px;font-size:14px;}
-  .foot-title{font-weight:700;margin-bottom:4px;}
-  .foot-link--soon{color:var(--muted-2);cursor:not-allowed;}
+  /* Footer ilustrado. O papel da gravura e a cor do rodape: creme no claro
+     (Rio) e verde profundo no escuro (Iguacu). O texto fica no papel; a arte
+     ocupa a base e desbota para essa cor. */
+  .site-footer{
+    --foot-bg:#F3EBDD;--foot-bg-rgb:243,235,221;
+    --foot-ink:#1a3358;--foot-muted:#3d5478;
+    background:var(--foot-bg);color:var(--foot-ink);margin-top:56px;
+  }
+  .site-footer.site-footer--escuro{
+    --foot-bg:#0F2A22;--foot-bg-rgb:15,42,34;
+    --foot-ink:#e7f3ec;--foot-muted:#c5ddd2;
+  }
+  @media (prefers-color-scheme:dark){
+    :root:not([data-tema="claro"]) .site-footer:not(.site-footer--claro){
+      --foot-bg:#0F2A22;--foot-bg-rgb:15,42,34;
+      --foot-ink:#e7f3ec;--foot-muted:#c5ddd2;
+    }
+  }
+  :root[data-tema="escuro"] .site-footer:not(.site-footer--claro){
+    --foot-bg:#0F2A22;--foot-bg-rgb:15,42,34;
+    --foot-ink:#e7f3ec;--foot-muted:#c5ddd2;
+  }
+  :root[data-tema="claro"] .site-footer:not(.site-footer--escuro){
+    --foot-bg:#F3EBDD;--foot-bg-rgb:243,235,221;
+    --foot-ink:#1a3358;--foot-muted:#3d5478;
+  }
+  .site-footer a{color:var(--foot-ink);}
+  .site-footer a:hover{color:var(--foot-ink);text-decoration:underline;text-underline-offset:.15em;}
+  .foot-top{display:grid;grid-template-columns:minmax(220px,300px) minmax(0,1fr);gap:28px 48px;align-items:start;padding-top:44px;padding-bottom:8px;}
+  .foot-nav{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:22px 28px;}
+  .brand--foot{--brand-fly:158px;color:var(--foot-ink);}
+  .brand--foot:hover{color:var(--foot-ink);}
+  .brand--foot .brand-word{font-size:clamp(52px,6.2vw,72px);color:var(--foot-ink);}
+  .brand--foot .brand-plane{color:var(--green);width:16px;height:16px;margin-top:-18px;}
+  .brand--foot .brand-dot{width:11px;height:11px;}
+  .foot-tagline{margin:12px 0 0;font-size:16px;line-height:1.35;color:var(--foot-ink);max-width:24ch;}
+  .foot-col{display:flex;flex-direction:column;gap:10px;font-size:14.5px;line-height:1.35;}
+  .foot-title{font-weight:700;margin-bottom:4px;font-size:15px;}
+  .foot-link--soon{color:var(--foot-muted);cursor:not-allowed;}
   .foot-link--soon::after{content:" · em breve";font-size:11px;font-weight:400;}
-  .foot-bar{border-top:1px solid var(--border);}
-  .foot-bar-in{padding-top:20px;padding-bottom:24px;display:flex;flex-direction:column;gap:8px;}
-  .foot-places{margin:0;font-size:13px;color:var(--muted);}
-  .foot-lgpd{margin:0;font-size:12.5px;color:var(--muted);line-height:1.6;max-width:78ch;}
-  .foot-legal{margin:0;font-size:12px;color:var(--muted-2);}
+  .foot-notes{padding-top:12px;padding-bottom:4px;display:flex;flex-direction:column;gap:8px;}
+  .foot-places{margin:0;font-size:13px;color:var(--foot-muted);line-height:1.5;}
+  .foot-lgpd{margin:0;font-size:12.5px;color:var(--foot-muted);line-height:1.6;max-width:78ch;}
+  .foot-scene{position:relative;height:clamp(240px,40vw,480px);margin-top:18px;overflow:hidden;}
+  .foot-scene-art{position:absolute;inset:0;}
+  .foot-scene-pic{position:absolute;inset:0;display:block;margin:0;}
+  .foot-scene-pic[data-foot-arte]{display:none;}
+  .foot-scene-img{width:100%;height:100%;max-width:none;object-fit:cover;}
+  .foot-scene-pic--claro .foot-scene-img{object-position:64% 62%;}
+  .foot-scene-pic--escuro .foot-scene-img{object-position:center 72%;}
+  .foot-scene-pic--noscript .foot-scene-img{object-position:64% 62%;}
+  .site-footer:not(.site-footer--escuro) .foot-scene-pic--claro.is-armed{display:block;}
+  .site-footer.site-footer--escuro .foot-scene-pic--claro{display:none;}
+  .site-footer.site-footer--escuro .foot-scene-pic--escuro.is-armed{display:block;}
+  .site-footer.site-footer--claro .foot-scene-pic--escuro{display:none;}
+  .site-footer.site-footer--claro .foot-scene-pic--claro.is-armed{display:block;}
+  @media (prefers-color-scheme:dark){
+    :root:not([data-tema="claro"]) .site-footer:not(.site-footer--claro) .foot-scene-pic--claro{display:none;}
+    :root:not([data-tema="claro"]) .site-footer:not(.site-footer--claro) .foot-scene-pic--escuro.is-armed{display:block;}
+    :root:not([data-tema="claro"]) .foot-scene-pic--noscript .foot-scene-img{object-position:center 72%;}
+  }
+  :root[data-tema="escuro"] .site-footer:not(.site-footer--claro) .foot-scene-pic--claro{display:none;}
+  :root[data-tema="escuro"] .site-footer:not(.site-footer--claro) .foot-scene-pic--escuro.is-armed{display:block;}
+  :root[data-tema="claro"] .site-footer:not(.site-footer--escuro) .foot-scene-pic--escuro{display:none;}
+  :root[data-tema="claro"] .site-footer:not(.site-footer--escuro) .foot-scene-pic--claro.is-armed{display:block;}
+  .foot-scene-fade{position:absolute;inset:0;z-index:1;pointer-events:none;
+    background:
+      linear-gradient(to bottom,var(--foot-bg) 0%,rgba(var(--foot-bg-rgb),.78) 12%,rgba(var(--foot-bg-rgb),0) 34%),
+      linear-gradient(to top,var(--foot-bg) 0px,var(--foot-bg) 56px,rgba(var(--foot-bg-rgb),.5) 92px,rgba(var(--foot-bg-rgb),0) 140px);
+  }
+  .foot-scene-bar{position:absolute;left:0;right:0;bottom:0;z-index:2;padding-bottom:max(16px,env(safe-area-inset-bottom,0px));}
+  .foot-legal{margin:0;font-size:13px;line-height:1.45;color:var(--foot-ink);}
+  @media (max-width:1040px){
+    .foot-nav{grid-template-columns:1fr 1fr;}
+  }
+  @media (max-width:860px){
+    .foot-top{grid-template-columns:1fr;gap:22px;padding-top:32px;}
+    .foot-nav{grid-template-columns:1fr;gap:18px;}
+    .foot-scene{height:clamp(220px,62vw,340px);}
+    .foot-scene-pic--claro .foot-scene-img,
+    .foot-scene-pic--noscript .foot-scene-img{object-position:76% 56%;}
+    .foot-scene-pic--escuro .foot-scene-img{object-position:center 64%;}
+  }
 
   /* Reflow a 320px CSS px (WCAG 1.4.10). Medido: /, /ofertas e as paginas de
      roteiro rolavam na horizontal porque o bloco de newsletter reservava
@@ -960,6 +1027,9 @@ export function pageStyles() {
     .hero-pause{min-height:44px;}
     .res-check{min-height:44px;}
     .media-credit-overlay a{display:inline-block;padding:12px 0;margin:-12px 0;}
+    /* O © e uma frase, nao uma lista. Flex nos links quebrava a linha em
+       blocos de 44px por cima da gravura. O alvo cresce com padding. */
+    .foot-legal a{display:inline;min-height:0;padding:12px 4px;margin:-8px 1px;}
   }
   @media (max-width:420px){
     .news-card{padding:24px 16px;gap:20px;}
