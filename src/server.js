@@ -72,6 +72,7 @@ import {
 } from "./render/htmlRenderer.js";
 import { renderExitFlightPage, montarBuscaAviasales } from "./render/exitFlight.js";
 import { OFFERS as CONTENT_OFFERS, GUIDES } from "./render/aondeContent.js";
+import { manifestoRelevo } from "./render/relevoRio.js";
 import { ofertaEncerrada, ofertasAtivas } from "./offerDeparture.js";
 import { buscarVoosAoVivo } from "./flights/buscarVoos.js";
 import { pacoteDoDia, chaveDoDia } from "./daily/dailyPick.js";
@@ -936,6 +937,43 @@ function handleOgImage(res, pathname) {
   }
 }
 
+const RELEVO_NOME = /^\/relevo\/([a-z0-9][a-z0-9.-]*)\.([a-f0-9]{12})\.(js|webp|png|json)$/;
+const relevoComprimido = new Map();
+
+function handleRelevo(res, pathname) {
+  if (!RELEVO_NOME.test(pathname)) {
+    sendText(res, 400, "Nome de arquivo inválido", "text/plain; charset=utf-8");
+    return;
+  }
+  const item = manifestoRelevo().arquivos.get(pathname);
+  if (!item) {
+    sendText(res, 404, "Arquivo não encontrado", "text/plain; charset=utf-8");
+    return;
+  }
+  let buf = item.buf;
+  let encoding = null;
+  if (item.comprimir) {
+    const pedido = negociarEncoding(res.aceitaEncoding);
+    const chave = `${pathname}:${pedido || "id"}`;
+    if (!relevoComprimido.has(chave)) {
+      relevoComprimido.set(chave, comprimir(pedido, item.buf, BROTLI_NIVEL_DINAMICO));
+    }
+    const comprimido = relevoComprimido.get(chave);
+    buf = comprimido.buf;
+    encoding = comprimido.encoding;
+  }
+  res.writeHead(200, {
+    "Content-Type": item.tipo,
+    "Content-Length": buf.length,
+    ...(encoding ? { "Content-Encoding": encoding } : {}),
+    Vary: "Accept-Encoding",
+    "Cache-Control": "public, max-age=31536000, immutable",
+    ...securityHeaders(),
+    ...corsHeaders(),
+  });
+  res.end(buf);
+}
+
 function handleRobots(res) {
   const body = `User-agent: *\nAllow: /\nDisallow: /api/\nDisallow: /resultados\nSitemap: ${siteBaseUrl()}/sitemap.xml\n`;
   sendText(res, 200, body);
@@ -1351,6 +1389,18 @@ export function createServer() {
       // OG images para social sharing (servidos de public/og/).
       if (publicRead && pathname.startsWith("/og/")) {
         handleOgImage(res, pathname);
+        return;
+      }
+
+      // Rio em relevo: arquivos com hash no nome. ".." no URL cru (antes da
+      // normalização) é recusado aqui, porque o parser já teria subido a pasta.
+      const bruto = String(req.url || "");
+      if (bruto.includes("/relevo") && (bruto.includes("..") || /%2e%2e/i.test(bruto))) {
+        sendText(res, 400, "Nome de arquivo inválido", "text/plain; charset=utf-8");
+        return;
+      }
+      if (publicRead && pathname.startsWith("/relevo/")) {
+        handleRelevo(res, pathname);
         return;
       }
 

@@ -44,6 +44,7 @@ import { preparativosDoGuia, FONTES, lembreteDeRevisao } from "./preparativos.js
 import { filtrosDosVoos } from "./filtrosVoo.js";
 import { catalogoSalvos, scriptSalvos } from "./savedTrips.js";
 import { pageStyles } from "./estilos.js";
+import { roteiroRelevoBoot, secaoRelevoRioHtml } from "./relevoRio.js";
 import { CORES } from "./paleta.js";
 import { createHash } from "node:crypto";
 
@@ -3060,6 +3061,7 @@ function renderGuideVM(g, apiKey, { hoje = new Date(), offers } = {}) {
     `</aside>` +
     `</div>` +
     `</section>` +
+    (g.id === "rio" ? secaoRelevoRioHtml() : "") +
     map.html +
     `<section class="wrap section">` +
     `<h2 class="guia-h2">O roteiro, dia a dia</h2>` +
@@ -3101,7 +3103,7 @@ function renderGuideVM(g, apiKey, { hoje = new Date(), offers } = {}) {
     title: `${g.titulo} · Aonde`,
     description: metaDescricao(g.resumo || g.intro) || undefined,
     body,
-    script: [map.script, enhancementScript()].filter(Boolean).join("\n"),
+    script: [map.script, g.id === "rio" ? roteiroRelevoBoot() : "", enhancementScript()].filter(Boolean).join("\n"),
     canonical: g.id ? `/guias/${g.id}` : "/guias",
     image: (g.hero && g.hero.url) || "",
     jsonld: guideJsonld,
