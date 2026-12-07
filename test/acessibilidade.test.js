@@ -32,7 +32,7 @@ test("fontes oficiais do guia ficam dentro do parágrafo que é sublinhado", () 
     assert.match(html, /href="https:\/\/www\.gov\.br\/anvisa\/pt-br\/assuntos\/paf\/certificado-internacional-de-vacinacao"/, id);
     assert.match(html, /href="https:\/\/www\.gov\.br\/mre\/pt-br\/assuntos\/portal-consular"/, id);
     assert.ok(!html.includes('fill="#8a8a84"'), `${id}: cinza da roda abaixo de AA`);
-    assert.match(html, /fill="#50504a">MELHOR ÉPOCA</, id);
+    assert.match(html, /fill="#2c2456">MELHOR ÉPOCA</, id);
   }
 });
 
