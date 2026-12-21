@@ -293,10 +293,14 @@ export const estilosRevista = `
   .fatos{display:flex;flex-wrap:wrap;gap:4px 14px;}
   .fato{display:inline-flex;align-items:center;gap:6px;font-size:14px;line-height:1.4;color:var(--muted);}
   .fato svg{width:15px;height:15px;flex:none;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linejoin:round;stroke-linecap:round;}
+  /* O hero pode trocar --text e afins por cores de faixa escura; a ficha e papel claro
+     e precisa dos valores da pagina. Lidos na raiz, chegam aqui sem a troca. */
+  :root{--ficha-text:var(--text);--ficha-muted:var(--muted);--ficha-muted-2:var(--muted-2);--ficha-border:var(--border);--ficha-accent:var(--accent-ink,var(--green-2));--ficha-green:var(--green);--ficha-green-2:var(--green-2);--ficha-on-green:var(--on-green);--ficha-surface:var(--surface);--ficha-tint:var(--tint);}
+  .hero-oferta{--text:var(--ficha-text);--muted:var(--ficha-muted);--muted-2:var(--ficha-muted-2);--border:var(--ficha-border);--accent-ink:var(--ficha-accent);--green:var(--ficha-green);--green-2:var(--ficha-green-2);--on-green:var(--ficha-on-green);--surface:var(--ficha-surface);--tint:var(--ficha-tint);}
   .hero-oferta{display:flex;flex-direction:column;gap:12px;background:var(--surface);color:var(--text);border-radius:var(--r-lg);padding:24px;box-shadow:0 28px 60px -28px rgba(0,0,0,.6);transition:transform .2s;}
   .hero-oferta:hover{color:var(--text);transform:translateY(-3px);}
   .hero-oferta-k{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;font-size:12px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--muted-2);}
-  .hero-oferta-k b{background:var(--tint);color:var(--green-2);border-radius:var(--pill);padding:4px 10px;letter-spacing:0;text-transform:none;}
+  .hero-oferta-k b{background:var(--tint);color:var(--accent-ink,var(--green-2));border-radius:var(--pill);padding:4px 10px;letter-spacing:0;text-transform:none;}
   .hero-oferta-rota{font-family:var(--serif);font-size:31px;line-height:1.05;letter-spacing:-.5px;}
   .hero-oferta-rota i{font-style:normal;color:var(--accent-ink,var(--green));}
   .hero-oferta-preco{border-top:1px solid var(--border);padding-top:14px;font-size:14px;color:var(--muted);}

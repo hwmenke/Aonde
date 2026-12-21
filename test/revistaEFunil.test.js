@@ -183,3 +183,10 @@ test("/guias: a busca consegue esconder o cartao de capa", () => {
   const esconde = css.indexOf(".rot-grid--capa .rot-card:first-child[hidden]{display:none;}");
   assert.ok(mostra > 0 && esconde > mostra, "display:grid da capa venceria o atributo hidden");
 });
+
+test("ficha do hero usa as cores da pagina, nao as da faixa escura em volta", () => {
+  for (const cor of ["text", "muted", "surface", "green", "on-green"]) {
+    assert.ok(estilosRevista.includes(`--ficha-${cor}:var(--${cor})`), `raiz guarda --${cor}`);
+    assert.ok(estilosRevista.includes(`--${cor}:var(--ficha-${cor})`), `ficha devolve --${cor}`);
+  }
+});
