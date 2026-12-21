@@ -246,7 +246,7 @@ export function roteiroStickyCtaHtml(guide, opts = {}) {
   const label = o ? "Ver a oferta →" : "Ver todos os achados de passagem →";
   const titulo = `Passagens para ${destino}`;
   return (
-    `<aside class="guia-sticky-cta" aria-labelledby="guia-sticky-titulo">` +
+    `<aside class="guia-sticky-cta" data-barra-fixa=".guia-aside .btn-green" data-barra-depois aria-labelledby="guia-sticky-titulo">` +
     `<p class="guia-sticky-cta-tit" id="guia-sticky-titulo">${escapeHtml(titulo)}</p>` +
     `<a class="guia-sticky-cta-link btn btn-green" href="${escapeHtml(href)}">${escapeHtml(label)}</a>` +
     `</aside>`

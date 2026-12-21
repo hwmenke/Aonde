@@ -176,7 +176,7 @@ test("renderResultsPage monta a lista de voos com melhor preco e Pix", () => {
   const html = renderResultsPage();
   assert.ok(isDoc(html), "documento completo");
   assert.ok(html.includes("voos de exemplo"), "contador de voos");
-  assert.ok(html.includes("MELHOR PREÇO"), "destaque do melhor preço");
+  assert.ok(html.includes("EXEMPLO MAIS BARATO"), "destaque do menor preço, sem chamar exemplo de oferta");
   assert.ok(html.includes("Filtrar resultados"), "sidebar de filtros");
   // O banner nao promete mais "5% de desconto" como fato: quem decide o
   // desconto do Pix e o parceiro, nao o Aonde. O que precisa continuar la e a

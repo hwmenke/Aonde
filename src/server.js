@@ -74,7 +74,7 @@ import { renderExitFlightPage, montarBuscaAviasales } from "./render/exitFlight.
 import { OFFERS as CONTENT_OFFERS, GUIDES } from "./render/aondeContent.js";
 import { ofertaEncerrada, ofertasAtivas } from "./offerDeparture.js";
 import { buscarVoosAoVivo } from "./flights/buscarVoos.js";
-import { pacoteDoDia, chaveDoDia } from "./daily/dailyPick.js";
+import { escolhaDoDia, pacoteDoDia, chaveDoDia } from "./daily/dailyPick.js";
 import { listRoutes } from "./store/priceHistory.js";
 import { resolveDataDir, ensureDir, storageStatus } from "./store/dataDir.js";
 import {
@@ -706,6 +706,15 @@ function editoriaisPublicas() {
   return CONTENT_OFFERS.filter((o) => ids.has(o.id));
 }
 
+/** A home so manda para /hoje quando a pagina tem o que mostrar. */
+function temEscolhaDoDia() {
+  try {
+    return escolhaDoDia(new Date(), { offers: offersParaEscolha(listOffers(), CONTENT_OFFERS) }).length > 0;
+  } catch {
+    return false;
+  }
+}
+
 function handleHome(res, url) {
   const busca = {};
   if (url) {
@@ -723,6 +732,7 @@ function handleHome(res, url) {
       busca,
       buscaAoVivo: hasAmadeusCredentials(),
       hoje: chaveDoDia(new Date()),
+      temEscolhaDoDia: temEscolhaDoDia(),
     })
   );
 }

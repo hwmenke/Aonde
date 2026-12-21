@@ -33,7 +33,7 @@ pontos, os dois inegociáveis:
 git clone https://github.com/hwmenke/aonde.git
 cd aonde
 cp .env.example .env   # opcional — o site funciona sem nenhuma credencial
-node --test             # 775 testes, sem rede real
+node --test             # 948 testes, sem rede real
 node scripts/serve.js   # sobe o servidor (padrão: http://localhost:3333)
 ```
 
@@ -134,7 +134,7 @@ Deploy one-click no Render (preferido) ou Railway: [`docs/DEPLOY-STAGING.md`](./
 node --test
 ```
 
-775 testes (14 pulados quando faltam Playwright ou os JPEGs de `public/og/` no checkout), sem
+948 testes (14 pulados quando faltam Playwright ou os JPEGs de `public/og/` no checkout), sem
 chamada de rede real (tudo mockado via `setFetchImpl` em `src/http.js` ou servidor local em
 porta efêmera). A contagem vem do total de `node --test`; atualize-a quando ela mudar.
 

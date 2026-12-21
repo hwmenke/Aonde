@@ -28,7 +28,7 @@ test("home: o hero aponta para a escolha do dia e para os achados", () => {
   assert.match(html, /class="btn btn-green" href="\/hoje">Ver a escolha do dia →/);
   assert.match(html, /class="btn btn-ghost" href="\/ofertas">Ver os achados de passagem →/);
   assert.match(html, /class="hero-passo"/);
-  assert.match(html, /Nenhum deles reserva passagem/);
+  assert.match(html, /Não vendemos passagem nem cobramos taxa/);
   assert.match(html, /o botão Buscar voos mostra <strong>exemplos<\/strong>/);
   assert.match(html, /Os cards mais abaixo são outra lista/);
   assert.doesNotMatch(html, /válidas até/);
