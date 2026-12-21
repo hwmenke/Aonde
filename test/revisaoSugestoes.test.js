@@ -5,7 +5,7 @@
 
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, rm, readFile, writeFile, mkdir } from "node:fs/promises";
+import { mkdtemp, rm, readFile, writeFile, mkdir, utimes } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -21,6 +21,10 @@ import { listAlertRules } from "../src/newsletter/alertRules.js";
 import { listEmailJobs } from "../src/newsletter/emailJobs.js";
 import { recordPrices, getRouteStats } from "../src/store/priceHistory.js";
 import { processarFila } from "../src/newsletter/worker.js";
+import { fixaRelogio } from "../scripts/test-support/relogio.js";
+
+// 9 out 2026: gru-fln, gru-eze e for-ssa ja embarcaram; gig-ssa e gru-mco seguem no ar.
+const DIA_DO_TESTE = "2026-10-09";
 
 function offerGrupo({ grandTotal = "2368.00", currency = "BRL", viajantes = null, volta = null } = {}) {
   const price = { currency, total: grandTotal, grandTotal };
@@ -263,6 +267,7 @@ test("busca inválida não consulta outra rota e a URL do parceiro leva a busca"
 });
 
 test("sitemap omite busca interna e oferta com ida já passada", async (t) => {
+  fixaRelogio(t, DIA_DO_TESTE);
   const { baseUrl } = await withServer(t);
   const xml = await (await fetch(`${baseUrl}/sitemap.xml`)).text();
   assert.doesNotMatch(xml, /\/resultados/);
@@ -342,7 +347,9 @@ test("assinante confirmado pede outra rota por link, e o job fica no disco", asy
 test("worker sobreposto não envia a mesma fila", async (t) => {
   const { dir } = await withServer(t);
   await mkdir(dir, { recursive: true });
-  await writeFile(path.join(dir, "alert_queue.lock"), "outro-processo", "utf-8");
+  const trava = path.join(dir, "alert_queue.lock");
+  await writeFile(trava, "outro-processo", "utf-8");
+  await utimes(trava, new Date(), new Date());
   await writeFile(
     path.join(dir, "alert_queue.jsonl"),
     JSON.stringify({ id: "linha-1", subscriberEmailHash: "abc", offerRoute: "GRU-REC" }) + "\n",

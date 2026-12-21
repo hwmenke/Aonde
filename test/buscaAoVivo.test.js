@@ -14,6 +14,10 @@ import { parseDataPtBr, dataIdaPadrao, dataVoltaPadrao } from "../src/flights/da
 import { setFetchImpl, resetFetchImpl } from "../src/http.js";
 import { resetAmadeusState } from "../src/partners/amadeus.js";
 import { createServer } from "../src/server.js";
+import { fixaRelogio } from "../scripts/test-support/relogio.js";
+
+// A busca destes testes usa datas de agosto de 2027, que um dia tambem passam.
+const DIA_DO_TESTE = "2026-10-09";
 
 function jsonResponse(payload, status = 200) {
   return new Response(JSON.stringify(payload), {
@@ -389,6 +393,7 @@ test("GET /resultados sem credencial Amadeus: continua servindo os voos de exemp
 });
 
 test("GET /resultados com credencial + Amadeus respondendo: mostra voos reais mapeados", async (t) => {
+  fixaRelogio(t, DIA_DO_TESTE);
   await setupAmadeus(t, async (url) => {
     const u = String(url);
     if (u.includes("/security/oauth2/token")) return amadeusToken();

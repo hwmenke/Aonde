@@ -13,6 +13,10 @@ import { OFFERS, GUIDES, FOR_SSA_SEMANA } from "../src/render/aondeContent.js";
 import { escolhaDoDia, guiaDaOferta, pacoteDoDia } from "../src/daily/dailyPick.js";
 import { renderOfferPage, renderGuidePage, renderTodayPage } from "../src/render/htmlRenderer.js";
 import { ogSharePathForOffer } from "../src/render/ogShare.js";
+import { fixaRelogio } from "../scripts/test-support/relogio.js";
+
+// 9 out 2026: gru-fln, gru-eze e for-ssa ja embarcaram; gig-ssa e gru-mco seguem no ar.
+const DIA_DO_TESTE = "2026-10-09";
 
 const LOCK_URLS = {
   "gru-eze": "https://www.aviasales.com/search/GRU1209BUE19091",
@@ -144,6 +148,7 @@ test("GET /saida/gru-lis e /saida/vcp-bue continuam 409", async (t) => {
 });
 
 test("pagina /ofertas/for-ssa mostra USD $242 no Aviasales, nao R$ 287 nem R$ 242", async (t) => {
+  fixaRelogio(t, DIA_DO_TESTE);
   const { baseUrl } = await withServer(t);
   const res = await fetch(`${baseUrl}/ofertas/for-ssa`);
   assert.equal(res.status, 200);

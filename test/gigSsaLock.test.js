@@ -7,6 +7,10 @@ import os from "node:os";
 import path from "node:path";
 
 import { createServer } from "../src/server.js";
+import { fixaRelogio } from "../scripts/test-support/relogio.js";
+
+// 3 out 2026: as ofertas citadas aqui (gig-ssa, ida 7 nov) ainda nao embarcaram.
+const COM_OFERTAS_NO_AR = "2026-10-03";
 
 async function withServer(t) {
   const original = process.env.AONDE_DATA_DIR;
@@ -105,6 +109,7 @@ test("GET /hoje para 2026-08-23 mostra GIG-SSA com roteiro de Salvador", async (
 });
 
 test("GET /ofertas/gig-ssa mostra seletor de origem", async (t) => {
+  fixaRelogio(t, COM_OFERTAS_NO_AR);
   const { baseUrl } = await withServer(t);
   const res = await fetch(`${baseUrl}/ofertas/gig-ssa`);
   assert.strictEqual(res.status, 200, "deve devolver 200 OK");

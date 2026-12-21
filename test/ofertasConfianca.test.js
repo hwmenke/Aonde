@@ -14,6 +14,10 @@ import { ofertasAtivas } from "../src/offerDeparture.js";
 import { formatMoedaExibicao } from "../src/render/texto.js";
 import { buildOfferProduct } from "../src/render/structuredData.js";
 import { renderOfferCard, renderOfferPage, renderOffersPage } from "../src/render/htmlRenderer.js";
+import { fixaRelogio } from "../scripts/test-support/relogio.js";
+
+// 9 out 2026: gru-fln, gru-eze e for-ssa ja embarcaram; gig-ssa e gru-mco seguem no ar.
+const DIA_DO_TESTE = "2026-10-09";
 
 async function withServer(t) {
   const original = process.env.AONDE_DATA_DIR;
@@ -274,6 +278,7 @@ test("estado vazio nomeia origem, busca e tipo juntos", () => {
 });
 
 test("GET /ofertas?q=... filtra no servidor", async (t) => {
+  fixaRelogio(t, DIA_DO_TESTE);
   const base = await withServer(t);
   const ativas = ofertasAtivas(OFFERS);
   assert.ok(ativas.length > 0, "precisa existir ao menos uma oferta ativa para testar o filtro");
@@ -291,6 +296,7 @@ test("GET /ofertas?q=... filtra no servidor", async (t) => {
 });
 
 test("oferta inexistente: 404 com aviso claro, noindex e a lista logo abaixo", async (t) => {
+  fixaRelogio(t, DIA_DO_TESTE);
   const base = await withServer(t);
   const res = await fetch(`${base}/ofertas/nao-existe-<b>`);
   assert.equal(res.status, 404);

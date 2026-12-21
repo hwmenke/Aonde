@@ -16,6 +16,10 @@ import { OFFERS } from "../src/render/aondeContent.js";
 import { isValidWhatsapp, subscribe, getSubscriberByEmail } from "../src/newsletter/subscriberStore.js";
 import { envioDeEmailDisponivel, enviarConfirmacaoOptin } from "../src/newsletter/optinMail.js";
 import { setFetchImpl, resetFetchImpl } from "../src/http.js";
+import { fixaRelogio } from "../scripts/test-support/relogio.js";
+
+// 3 out 2026: as ofertas citadas aqui (gig-ssa, ida 7 nov) ainda nao embarcaram.
+const COM_OFERTAS_NO_AR = "2026-10-03";
 
 const ENV_EMAIL = ["AONDE_EMAIL_PROVIDER", "AONDE_EMAIL_API_KEY", "AONDE_EMAIL_FROM"];
 
@@ -122,6 +126,7 @@ test("/hoje: estado de erro e amigavel, com tentar de novo e saidas", () => {
 });
 
 test("GET /hoje?dia=lixo avisa em vez de ignorar em silencio", async (t) => {
+  fixaRelogio(t, COM_OFERTAS_NO_AR);
   const { baseUrl } = await withServer(t);
   const res = await fetch(`${baseUrl}/hoje?dia=lixo`);
   assert.equal(res.status, 200);
