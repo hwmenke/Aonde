@@ -561,6 +561,8 @@ function normalizeLiveOffer(offer) {
     fontePreco: offer.fontePreco || offer.fonte_preco || "",
     fontePrecoEm: offer.fontePrecoEm || offer.fonte_preco_em || "",
     ida: offer.ida || offer.dataIda || "",
+    volta: offer.volta || offer.dataVolta || "",
+    publicadoEm: offer.publicadoEm || "",
     aviasalesBuy: offer.aviasalesBuy !== false,
   };
 }
@@ -607,6 +609,8 @@ function normalizeContentOffer(o) {
     fontePreco: o.fontePreco || o.fonte_preco || "",
     fontePrecoEm: o.fontePrecoEm || o.fonte_preco_em || "",
     ida: o.ida || o.dataIda || "",
+    volta: o.volta || o.dataVolta || "",
+    publicadoEm: o.publicadoEm || "",
     origemCidade: o.origemCidade || "",
     ogCredit: o.ogCredit || "",
     ogCreditHref: o.ogCreditHref || "",
