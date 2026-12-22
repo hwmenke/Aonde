@@ -74,7 +74,7 @@ import { renderExitFlightPage, montarBuscaAviasales } from "./render/exitFlight.
 import { OFFERS as CONTENT_OFFERS, GUIDES } from "./render/aondeContent.js";
 import { ofertaEncerrada, ofertasAtivas } from "./offerDeparture.js";
 import { buscarVoosAoVivo } from "./flights/buscarVoos.js";
-import { pacoteDoDia, chaveDoDia } from "./daily/dailyPick.js";
+import { escolhaDoDia, pacoteDoDia, chaveDoDia } from "./daily/dailyPick.js";
 import { listRoutes } from "./store/priceHistory.js";
 import { resolveDataDir, ensureDir, storageStatus } from "./store/dataDir.js";
 import {
@@ -706,6 +706,15 @@ function editoriaisPublicas() {
   return CONTENT_OFFERS.filter((o) => ids.has(o.id));
 }
 
+/** A home so manda para /hoje quando a pagina tem o que mostrar. */
+function temEscolhaDoDia() {
+  try {
+    return escolhaDoDia(new Date(), { offers: offersParaEscolha(listOffers(), CONTENT_OFFERS) }).length > 0;
+  } catch {
+    return false;
+  }
+}
+
 function handleHome(res, url) {
   const busca = {};
   if (url) {
@@ -723,6 +732,7 @@ function handleHome(res, url) {
       busca,
       buscaAoVivo: hasAmadeusCredentials(),
       hoje: chaveDoDia(new Date()),
+      temEscolhaDoDia: temEscolhaDoDia(),
     })
   );
 }
@@ -757,7 +767,7 @@ function handleOfferHtml(req, res, id) {
   const hoje = chaveDoDia(new Date());
   const { live, bloqueada } = ofertaPublica(req, id);
   if (bloqueada) {
-    sendHtml(res, 404, renderOffersPage(publishedLiveOffers(), { naoEncontrada: id, editoriais: editoriaisPublicas() }));
+    sendHtml(res, 404, renderOffersPage(publishedLiveOffers(), { naoEncontrada: id, hoje, editoriais: editoriaisPublicas() }));
     return;
   }
   if (live) {
@@ -784,7 +794,7 @@ function handleOfferHtml(req, res, id) {
     return;
   }
   // Nao encontrada: devolve o feed de ofertas com 404 (pagina util, nao um JSON seco).
-  sendHtml(res, 404, renderOffersPage(publishedLiveOffers(), { naoEncontrada: id, editoriais: editoriaisPublicas() }));
+  sendHtml(res, 404, renderOffersPage(publishedLiveOffers(), { naoEncontrada: id, hoje, editoriais: editoriaisPublicas() }));
 }
 
 function handleGuideHtml(res, id) {
@@ -800,7 +810,11 @@ function handleGuideHtml(res, id) {
     );
     return;
   }
-  sendHtml(res, 404, renderHomePage({ offers: publishedLiveOffers(), editoriais: editoriaisPublicas() }));
+  sendHtml(
+    res,
+    404,
+    renderHomePage({ offers: publishedLiveOffers(), editoriais: editoriaisPublicas(), hoje: chaveDoDia(new Date()) })
+  );
 }
 
 // Escolha do dia. `?dia=AAAA-MM-DD` serve para teste e preview; qualquer outra
@@ -1143,9 +1157,10 @@ async function handleResultsHtml(req, res, url) {
 // reconstroi o aviasalesUrl com a nova origem, permitindo que pessoas de outros
 // estados reservem a mesma rota (BUE 12-19 set).
 function handleExitHtml(req, res, id, url) {
+  const hoje = chaveDoDia(new Date());
   const { live, bloqueada } = ofertaPublica(req, id);
   if (bloqueada) {
-    sendHtml(res, 404, renderOffersPage(publishedLiveOffers(), { naoEncontrada: id, editoriais: editoriaisPublicas() }));
+    sendHtml(res, 404, renderOffersPage(publishedLiveOffers(), { naoEncontrada: id, hoje, editoriais: editoriaisPublicas() }));
     return;
   }
   const offer = live || CONTENT_OFFERS.find((o) => o.id === id);

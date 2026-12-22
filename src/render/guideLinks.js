@@ -16,6 +16,7 @@ import { cidadeDoIata } from "./aeroportos.js";
 import { escapeHtml, semAcento } from "./texto.js";
 import { escolhaDoDia, guiaDaOferta, chaveDoDia } from "../daily/dailyPick.js";
 import { viagemAindaVale } from "../offers/elegibilidade.js";
+import { ofertaEncerrada } from "../offerDeparture.js";
 
 /** "Praia · Alagoas" -> { categoria: "Praia", regiao: "Alagoas" }. */
 export function partesDaTag(tag) {
@@ -80,7 +81,7 @@ function diaReferencia(dia, data) {
 /**
  * Ofertas do MESMO destino do roteiro que ainda podem ser mostradas.
  * Usa o mesmo casamento por cidade de /hoje (guiaDaOferta) e a mesma regra
- * de publicação/ida de viagemAindaVale. O recorte (max) acontece depois do
+ * de publicação/ida do feed (viagemAindaVale + ofertaEncerrada). O recorte (max) acontece depois do
  * filtro: uma ida já passada não ocupa a vaga de uma oferta ainda válida.
  * Quem chama com o catálogo reconciliado (offersParaEscolha) preserva o
  * bloqueio do store; o padrão continua sendo OFFERS quando ninguém passou lista.
@@ -90,7 +91,7 @@ export function ofertasDoRoteiro(guide, { offers = OFFERS, max = 3, dia, data } 
   const referencia = diaReferencia(dia, data);
   const so = { [guide.id]: guide };
   return offers
-    .filter((o) => o && o.id && guiaDaOferta(o, so) && viagemAindaVale(o, referencia))
+    .filter((o) => o && o.id && guiaDaOferta(o, so) && viagemAindaVale(o, referencia) && !ofertaEncerrada(o, referencia))
     .slice(0, max);
 }
 
@@ -245,7 +246,7 @@ export function roteiroStickyCtaHtml(guide, opts = {}) {
   const label = o ? "Ver a oferta →" : "Ver todos os achados de passagem →";
   const titulo = `Passagens para ${destino}`;
   return (
-    `<aside class="guia-sticky-cta" aria-labelledby="guia-sticky-titulo">` +
+    `<aside class="guia-sticky-cta" data-barra-fixa=".guia-aside .btn-green" data-barra-depois aria-labelledby="guia-sticky-titulo">` +
     `<p class="guia-sticky-cta-tit" id="guia-sticky-titulo">${escapeHtml(titulo)}</p>` +
     `<a class="guia-sticky-cta-link btn btn-green" href="${escapeHtml(href)}">${escapeHtml(label)}</a>` +
     `</aside>`

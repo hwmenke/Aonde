@@ -13,6 +13,10 @@ import path from "node:path";
 import { createServer } from "../src/server.js";
 import { renderHomePage, renderTodayPage } from "../src/render/htmlRenderer.js";
 import { pacoteDoDia } from "../src/daily/dailyPick.js";
+import { fixaRelogio } from "../scripts/test-support/relogio.js";
+
+// 3 out 2026: as ofertas citadas aqui (gig-ssa, ida 7 nov) ainda nao embarcaram.
+const COM_OFERTAS_NO_AR = "2026-10-03";
 
 const imgTags = (html) => [...html.matchAll(/<img\b[^>]*>/g)].map((m) => m[0]);
 const apontaParaUpload = (tag) => /(?:\ssrc|\sdata-src)="https:\/\/upload\.wikimedia\.org\//.test(tag);
@@ -47,6 +51,7 @@ test("<img> que nao e do Wikimedia nao ganha crossorigin", () => {
 });
 
 test("servidor: /, /hoje e /ofertas servem as fotos sem cookie", async (t) => {
+  fixaRelogio(t, COM_OFERTAS_NO_AR);
   const original = process.env.AONDE_DATA_DIR;
   const dir = await mkdtemp(path.join(os.tmpdir(), "aonde-img-cookie-"));
   process.env.AONDE_DATA_DIR = dir;

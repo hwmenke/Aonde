@@ -13,6 +13,10 @@ import { renderOfferPage, renderTodayPage } from "../src/render/htmlRenderer.js"
 import { OFFERS } from "../src/render/aondeContent.js";
 import { pacoteDoDia } from "../src/daily/dailyPick.js";
 import { createServer } from "../src/server.js";
+import { fixaRelogio } from "../scripts/test-support/relogio.js";
+
+// 3 out 2026: as ofertas citadas aqui (gig-ssa, ida 7 nov) ainda nao embarcaram.
+const COM_OFERTAS_NO_AR = "2026-10-03";
 
 const meta = (html, re) => (html.match(re) || [])[1] || "";
 const ogImage = (html) => meta(html, /property="og:image" content="([^"]+)"/);
@@ -96,6 +100,7 @@ test("GET /ofertas/for-ssa og:image nao usa o cartao do Rio", async (t) => {
 });
 
 test("GET /hoje og:image e o cartao do primeiro achado, nao HOJE.jpg se o hero nao e Buenos Aires", async (t) => {
+  fixaRelogio(t, COM_OFERTAS_NO_AR);
   const base = await withServer(t);
 
   const fln = await (await fetch(`${base}/hoje?dia=2026-08-22`)).text();

@@ -274,7 +274,7 @@ export const OFFERS = [
     aviasalesUrl: "https://www.aviasales.com/search/GRU0211SCL09111",
     fontePreco: "Aviasales",
     fontePrecoEm: "2026-08-28" },
-  { id: "gru-mco", origem: "GRU", destino: "MCO", cidade: "Orlando", local: "Estados Unidos", preco: "R$ 2.560", media: "R$ 3.660", economia: "R$ 1.100", cia: "Azul", datas: "10–24 jan", tipo: "Internacional", publicadoEm: "2026-07-25T00:49:29Z", get publicado() { return formatRelativePublicado(this.publicadoEm); }, erro: false, badge: "30% abaixo da média",
+  { id: "gru-mco", origem: "GRU", destino: "MCO", cidade: "Orlando", local: "Estados Unidos", preco: "R$ 2.560", media: "R$ 3.660", economia: "R$ 1.100", cia: "Azul", paradas: "Voo direto", datas: "10–24 jan", tipo: "Internacional", publicadoEm: "2026-07-25T00:49:29Z", get publicado() { return formatRelativePublicado(this.publicadoEm); }, erro: false, badge: "30% abaixo da média",
     thumbUrl: wiki("Orlando, Florida.jpg"), credit: "Orlando — Wikimedia Commons", creditHref: "https://commons.wikimedia.org/wiki/Category:Downtown_Orlando,_Florida",
     texto: "São Paulo–Orlando por R$ 2.560 ida e volta em janeiro. O destino dos parques com uma das melhores tarifas do verão, ideal para famílias que planejam com antecedência.",
     dicas: ["Voo direto GRU–MCO pela Azul", "Janeiro ainda pega parte das férias escolares — reserve cedo", "Confira a validade do visto de todos os viajantes"],

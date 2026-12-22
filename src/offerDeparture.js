@@ -1,8 +1,12 @@
 // Datas de ida das ofertas editoriais (`OFFERS[].datas`): intervalo pt-BR
 // sem ano, tipo "12–24 out" ou "27 set–3 out". A ida e o primeiro dia.
 //
-// O ano e inferido pelo dia mais proximo de "hoje" no fuso do produto
+// O ano vem, nesta ordem: da ida ISO da oferta (`ida`), da publicacao
+// (`publicadoEm`: a primeira ocorrencia do dia/mes a partir dela) ou, sem
+// nenhuma das duas, do dia mais proximo de "hoje" no fuso do produto
 // (America/Sao_Paulo — o mesmo de `chaveDoDia` em src/daily/dailyPick.js).
+// A publicacao importa: so com "o mais proximo de hoje", um achado de agosto de
+// 2026 voltaria ao ar em fevereiro de 2027, como se fosse de agosto de 2027.
 // Oferta cuja ida e anterior a hoje esta encerrada.
 //
 // `hoje` e injetavel (Date, instante ou "AAAA-MM-DD") para testes
@@ -95,12 +99,10 @@ function partesDoIntervalo(datas) {
   const [idaRaw, voltaRaw] = str.split(/\s*[-–—]\s*/, 2);
   const ida = parseDiaMes(idaRaw);
   if (!ida) return null;
-  if (!ida.mes && voltaRaw) {
-    const volta = parseDiaMes(voltaRaw);
-    if (volta && volta.mes) ida.mes = volta.mes;
-  }
+  const volta = parseDiaMes(voltaRaw);
+  if (!ida.mes && volta && volta.mes) ida.mes = volta.mes;
   if (!ida.mes) return null;
-  return ida;
+  return { ...ida, volta: volta ? { dia: volta.dia, mes: volta.mes || ida.mes } : null };
 }
 
 function anoMaisProximo(mes, dia, hojeIso) {
@@ -120,6 +122,16 @@ function anoMaisProximo(mes, dia, hojeIso) {
   return best;
 }
 
+/** Primeira ocorrencia de dia/mes em `desdeIso` ou depois (ate 29 fev acha ano bissexto). */
+function primeiraOcorrencia(mes, dia, desdeIso) {
+  const y = Number(desdeIso.slice(0, 4));
+  for (let ano = y; ano <= y + 8; ano++) {
+    const iso = isoDate(ano, mes, dia);
+    if (iso && iso >= desdeIso) return iso;
+  }
+  return null;
+}
+
 /** ISO AAAA-MM-DD da ida, ou null se `datas` nao for um intervalo reconhecivel. */
 export function dataIdaIso(datas, hoje = new Date()) {
   const partes = partesDoIntervalo(datas);
@@ -134,9 +146,43 @@ function textoDatas(offer) {
   return offer.datas || offer.datas_sugeridas || "";
 }
 
+function isoValido(valor) {
+  const m = ISO_DIA.exec(typeof valor === "string" ? valor.trim() : "");
+  return m ? isoDate(Number(m[1]), Number(m[2]), Number(m[3])) : null;
+}
+
+/** Ida da oferta em AAAA-MM-DD (ver a ordem no topo do arquivo), ou null. */
+export function idaDaOferta(offer, hoje = new Date()) {
+  const daOferta = offer && typeof offer === "object" ? offer : {};
+  const explicita = isoValido(daOferta.ida) || isoValido(daOferta.dataIda);
+  if (explicita) return explicita;
+  const partes = partesDoIntervalo(textoDatas(offer));
+  if (!partes) return null;
+  const publicada = daOferta.publicadoEm ? new Date(daOferta.publicadoEm) : null;
+  if (publicada && !Number.isNaN(publicada.getTime())) {
+    return primeiraOcorrencia(partes.mes, partes.dia, diaProduto(publicada));
+  }
+  return anoMaisProximo(partes.mes, partes.dia, diaProduto(hoje));
+}
+
+/**
+ * Ida e volta em ISO, so quando as duas saem dos dados da oferta. Serve para
+ * abrir a busca do parceiro ja nas datas do achado; sem volta legivel, null.
+ */
+export function periodoDaOferta(offer, hoje = new Date()) {
+  const ida = idaDaOferta(offer, hoje);
+  if (!ida) return null;
+  const explicita = isoValido(offer.volta) || isoValido(offer.dataVolta);
+  if (explicita) return explicita > ida ? { ida, volta: explicita } : null;
+  const partes = partesDoIntervalo(textoDatas(offer));
+  if (!partes || !partes.volta) return null;
+  const volta = primeiraOcorrencia(partes.volta.mes, partes.volta.dia, ida);
+  return volta && volta > ida ? { ida, volta } : null;
+}
+
 /** True quando a ida ja passou (estritamente antes de hoje). */
 export function ofertaEncerrada(offer, hoje = new Date()) {
-  const ida = dataIdaIso(textoDatas(offer), hoje);
+  const ida = idaDaOferta(offer, hoje);
   if (!ida) return false;
   return ida < diaProduto(hoje);
 }

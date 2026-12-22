@@ -149,7 +149,7 @@ export function resolveAeroporto(entrada) {
   // 1) IATA entre parênteses, como nas sugestões ("Congonhas (CGH)").
   //    Tem de vir antes do nome da cidade: "São Paulo · Congonhas (CGH)"
   //    contém "São Paulo", que sozinho cairia em GRU.
-  const entreParenteses = /\(([A-Za-z]{3})\)/.exec(bruto);
+  const entreParenteses = /\((?:via )?([A-Za-z]{3})\)/i.exec(bruto);
   if (entreParenteses && AEROPORTOS[entreParenteses[1].toUpperCase()]) {
     return entreParenteses[1].toUpperCase();
   }

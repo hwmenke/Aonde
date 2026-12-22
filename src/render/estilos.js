@@ -11,6 +11,8 @@
 // serve isto como asset com hash no nome e Cache-Control imutavel.
 // ---------------------------------------------------------------------------
 
+import { estilosRevista } from "./revista.js";
+
 let _pageStylesCache = null;
 export function pageStyles() {
   if (_pageStylesCache !== null) return _pageStylesCache;
@@ -314,13 +316,10 @@ export function pageStyles() {
   .of-body{padding:16px 18px 18px;display:flex;flex-direction:column;gap:5px;flex:1;}
   .of-rota{font-size:12px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--muted-2);}
   .of-cidade{font-size:20px;font-weight:600;font-family:var(--sans);letter-spacing:-.2px;}
-  .of-periodo{font-size:13px;color:var(--muted);}
   .of-preco-row{display:flex;align-items:baseline;gap:8px;margin-top:auto;padding-top:8px;flex-wrap:wrap;}
   .of-de s{font-size:14px;color:var(--muted);}
   .of-preco{font-size:30px;font-weight:700;color:var(--green-2);letter-spacing:-.5px;}
-  .of-preco--sm{font-size:23px;margin-left:auto;}
   .of-iv{font-size:13px;color:var(--muted-2);}
-  .of-cia{font-size:13px;color:var(--muted);}
   .of-erro-note{font-size:12px;line-height:1.4;color:#9a3412;background:#fff7ed;border:1px solid #fed7aa;border-radius:8px;padding:6px 9px;margin-top:2px;}
   .of-cta{margin-top:8px;font-size:14px;font-weight:700;color:var(--green);}
 
@@ -973,9 +972,6 @@ export function pageStyles() {
   @media(max-width:860px){
     /* A LISTA vem primeiro no celular. Filtro e captura de e-mail sao uteis,
        mas nao na frente do que a pessoa veio ver. */
-    .feed-ordem{display:flex;flex-direction:column;}
-    .feed-ordem .feed-lista{order:1;}
-    .feed-ordem .news-wrap{order:2;}
     .res-grid{display:flex;flex-direction:column;}
     .res-side{order:2;}
     .res-list{order:1;}
@@ -1109,6 +1105,6 @@ export function pageStyles() {
     .dia,.prep-item,.lodging,.fontes-painel,.res-voo,.salvo-item{break-inside:avoid;}
     a{text-decoration:underline;}
   }
-  `;
+  ${estilosRevista}`;
   return _pageStylesCache;
 }

@@ -18,6 +18,7 @@ import {
 } from "../src/render/htmlRenderer.js";
 import { escolhaDoDia, pacoteDoDia } from "../src/daily/dailyPick.js";
 import { ofertaEncerrada, ofertasAtivas } from "../src/offerDeparture.js";
+import { fixaRelogio } from "../scripts/test-support/relogio.js";
 
 const HOJE = "2026-10-09";
 const NO_AR = "2026-08-01";
@@ -133,6 +134,7 @@ test("detalhe de encerrada: banner pt-BR, noindex, sem CTA e sem Product JSON-LD
 });
 
 test("GET /ofertas/:id encerrada responde 200 com aviso, noindex e sem reserva", async (t) => {
+  fixaRelogio(t, HOJE);
   const base = await withServer(t);
   const res = await fetch(`${base}/ofertas/for-ssa`);
   assert.equal(res.status, 200);
@@ -153,6 +155,7 @@ test("GET /ofertas/:id encerrada responde 200 com aviso, noindex e sem reserva",
 });
 
 test("GET /sitemap.xml omite ofertas encerradas e mantem as no ar", async (t) => {
+  fixaRelogio(t, HOJE);
   const base = await withServer(t);
   const xml = await (await fetch(`${base}/sitemap.xml`)).text();
   assert.doesNotMatch(xml, /\/ofertas\/gru-fln</);
