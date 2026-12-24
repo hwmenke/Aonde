@@ -125,7 +125,7 @@ test("POST /api/offers/:id/click registra o clique e devolve redirect", async (t
   const content = await readFile(clicksPath, "utf-8");
   const line = JSON.parse(content.trim());
   assert.equal(line.id, "gru-lis");
-  assert.equal(line.userAgent, "test-agent/1.0");
+  assert.equal(line.userAgent, undefined, "UA nao e gravado (privacidade)");
   assert.ok(line.timestamp);
 });
 

@@ -160,3 +160,47 @@ test("runMonitor retorna ok:false quando todas as rotas falham", async (t) => {
   assert.equal(result.perRoute["GRU-LIS"].ok, false);
   assert.equal(result.offers.length, 0);
 });
+
+test("runMonitor enfileira alertas quando ha assinante elegivel", async (t) => {
+  const dir = await setup(t, async () => {
+    const deals = [1800, 1900, 2000, 2100, 2200, 2300].map((p, i) =>
+      apiDeal("GRU", "MCO", p, i)
+    );
+    return jsonResponse({ success: true, data: deals });
+  });
+  const { subscribe, confirm } = await import("../src/newsletter/subscriberStore.js");
+  const { addAlertRule } = await import("../src/newsletter/alertRules.js");
+  const { readFile } = await import("node:fs/promises");
+
+  const sub = subscribe({ email: "alerta@example.com", origem: "GRU" });
+  assert.equal(sub.ok, true);
+  const confirmed = confirm(sub.token);
+  assert.equal(confirmed.ok, true);
+  addAlertRule({ subscriberId: confirmed.subscriber.id, origem: "GRU", destino: "MCO", precoAlvoCentavos: 50000000 });
+
+  const result = await runMonitor({
+    routes: [{ origin: "GRU", destination: "MCO" }],
+    alertas: true,
+  });
+  assert.equal(result.ok, true);
+  assert.ok(result.alerts.queued >= 1, `esperado >=1, veio ${result.alerts.queued}`);
+  const fila = await readFile(path.join(dir, "alert_queue.jsonl"), "utf8");
+  assert.match(fila, /GRU/);
+  assert.doesNotMatch(fila, /alerta@example\.com/);
+});
+
+test("runMonitor com alertas:false nao enfileira", async (t) => {
+  const dir = await setup(t, async () => {
+    const deals = [1800, 1900, 2000, 2100, 2200, 2300].map((p, i) =>
+      apiDeal("GRU", "MCO", p, i)
+    );
+    return jsonResponse({ success: true, data: deals });
+  });
+  const { existsSync } = await import("node:fs");
+  const result = await runMonitor({
+    routes: [{ origin: "GRU", destination: "MCO" }],
+    alertas: false,
+  });
+  assert.equal(result.alerts.queued, 0);
+  assert.equal(existsSync(path.join(dir, "alert_queue.jsonl")), false);
+});
