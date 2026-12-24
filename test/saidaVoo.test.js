@@ -106,7 +106,10 @@ test("GET /saida/voo registra o clique em data/clicks.jsonl com id de rota", asy
   assert.ok(existsSync(clicksPath), "clique gravado por /saida/voo");
   const line = JSON.parse((await readFile(clicksPath, "utf-8")).trim());
   assert.equal(line.id, "voo:GRU-REC", "id do clique identifica busca por rota");
-  assert.equal(line.userAgent, "ua-clique/9.0");
+  assert.equal(line.userAgent, undefined, "UA nao e gravado (privacidade)");
+  const aff = JSON.parse((await readFile(path.join(dir, "affiliate_clicks.jsonl"), "utf8")).trim().split("\n").at(-1));
+  assert.equal(aff.route, "GRU-REC");
+  assert.equal(aff.partner, "aviasales");
   assert.ok(line.timestamp);
 });
 

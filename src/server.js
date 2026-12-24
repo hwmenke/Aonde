@@ -64,6 +64,8 @@ import {
   renderServerErrorPage,
   renderTodayPage,
   renderRegiaoPage,
+  renderRotasIndexPage,
+  renderRotaPage,
   styleAssetPath,
   scriptAssetPath,
   pageStylesCss,
@@ -72,6 +74,7 @@ import {
 } from "./render/htmlRenderer.js";
 import { renderExitFlightPage, montarBuscaAviasales } from "./render/exitFlight.js";
 import { OFFERS as CONTENT_OFFERS, GUIDES } from "./render/aondeContent.js";
+import { ROTAS_EVERGREEN, hrefRota } from "./render/rotasEvergreen.js";
 import { ofertaEncerrada, ofertasAtivas } from "./offerDeparture.js";
 import { buscarVoosAoVivo } from "./flights/buscarVoos.js";
 import { escolhaDoDia, pacoteDoDia, chaveDoDia } from "./daily/dailyPick.js";
@@ -99,6 +102,14 @@ import { createInboundRateLimiter, clientIp } from "./inboundRateLimiter.js";
 import { httpCacheStats } from "./httpCache.js";
 import { estatisticasBuscaAoVivo } from "./flights/buscaAoVivoLimite.js";
 import { registrarEvento } from "./analytics/events.js";
+import {
+  paginaDoPedido,
+  parceiroDoUrl,
+  registrarCliqueAfiliado,
+  resumoSemanal,
+  rotaDoClique,
+  totalSemanaAtual,
+} from "./analytics/affiliateClicks.js";
 
 let inboundAtual = null;
 
@@ -349,17 +360,33 @@ function readJsonBody(req) {
   });
 }
 
-/** Registra um clique em data/clicks.jsonl (append, uma linha JSON por clique). */
-function recordClick(id, userAgent) {
+/** Registra um clique em data/clicks.jsonl (legado: id + timestamp, sem UA). */
+function recordClick(id) {
   const dir = resolveDataDir();
   ensureDir(dir);
   const line =
     JSON.stringify({
       id,
       timestamp: new Date().toISOString(),
-      userAgent: userAgent || null,
     }) + "\n";
   appendFileSync(path.join(dir, "clicks.jsonl"), line, "utf-8");
+}
+
+/**
+ * Clique de afiliado: legado (clicks.jsonl) + metrica norte (affiliate_clicks.jsonl)
+ * com parceiro / rota / pagina. Sem IP nem User-Agent.
+ */
+function recordAffiliateClick({ id, partnerUrl, origem, destino, kind, req, url }) {
+  const alvo = id || "";
+  recordClick(alvo);
+  const partner = parceiroDoUrl(partnerUrl);
+  const route = rotaDoClique({ alvo, origem, destino });
+  const page = paginaDoPedido(req, url);
+  try {
+    registrarCliqueAfiliado({ partner, route, page, alvo, kind: kind || "busca" });
+  } catch (err) {
+    console.error("[aonde] clique afiliado:", err && err.message);
+  }
 }
 
 function handleHealth(res) {
@@ -397,6 +424,7 @@ function handleHealth(res) {
     storedRoutes,
     storedOffers,
     storage,
+    affiliateClicksThisWeek: totalSemanaAtual(),
     memoria: {
       cache: httpCacheStats(),
       inbound: inboundAtual ? inboundAtual.stats() : { baldes: 0, expurgos: 0, expirados: 0 },
@@ -450,7 +478,15 @@ function handleClick(req, res, id) {
     });
     return;
   }
-  recordClick(id, req.headers["user-agent"]);
+  recordAffiliateClick({
+    id,
+    partnerUrl: offer.affiliate_url,
+    origem: offer.origem,
+    destino: offer.destino,
+    kind: "oferta",
+    req,
+    url: new URL(req.url || "/", "http://localhost"),
+  });
   // O front decide redirecionar (contrato do handoff do produto): devolvemos a
   // URL de destino com status 200, sem emitir um 302 aqui.
   sendJson(res, 200, { redirect: offer.affiliate_url });
@@ -969,6 +1005,7 @@ function handleSitemap(res) {
     { loc: "/hoje", lastmod: hoje },
     { loc: "/ofertas" },
     { loc: "/guias" },
+    { loc: "/voos" },
     { loc: "/mapa" },
     { loc: "/ajuda" },
     { loc: "/cancelamentos" },
@@ -978,6 +1015,10 @@ function handleSitemap(res) {
   ];
   for (const id of Object.keys(GUIDES)) entradas.push({ loc: `/guias/${encodeURIComponent(id)}` });
   for (const hub of catalogoDescoberta().hubs) entradas.push({ loc: `/regioes/${hub.slug}` });
+  for (const rota of ROTAS_EVERGREEN) {
+    const path = hrefRota(rota.origem, rota.destino);
+    if (path) entradas.push({ loc: path });
+  }
   let ofertas = CONTENT_OFFERS;
   try {
     ofertas = offersParaEscolha(listOffers(), CONTENT_OFFERS);
@@ -1223,7 +1264,15 @@ function handleExitHtml(req, res, id, url) {
     return;
   }
   if (req.method !== "HEAD") {
-    recordClick(id, req.headers["user-agent"]);
+    recordAffiliateClick({
+      id,
+      partnerUrl: affiliateUrl,
+      origem: offer.origem || origemAlternativa,
+      destino: offer.destino,
+      kind: "oferta",
+      req,
+      url,
+    });
     try {
       registrarEvento({ tipo: "saida", local: "saida", alvo: id });
     } catch (err) {
@@ -1277,7 +1326,22 @@ function handleExitFlightHtml(req, res, url) {
   // Mesmo log dos outros cliques (data/clicks.jsonl) — identificador
   // "voo:ORIGEM-DESTINO" deixa claro, na curadoria, que e clique de busca por
   // rota (e nao clique numa oferta com id do catalogo).
-  if (req.method !== "HEAD") recordClick(`voo:${origem}-${destino}`, req.headers["user-agent"]);
+  if (req.method !== "HEAD") {
+    recordAffiliateClick({
+      id: `voo:${origem}-${destino}`,
+      partnerUrl: searchUrl,
+      origem,
+      destino,
+      kind: "busca",
+      req,
+      url,
+    });
+    try {
+      registrarEvento({ tipo: "saida", local: "saida", alvo: `voo:${origem}-${destino}` });
+    } catch (err) {
+      console.error("[aonde] saída voo sem evento:", err && err.message);
+    }
+  }
   sendHtml(
     res,
     200,
@@ -1348,6 +1412,11 @@ export function createServer() {
         return;
       }
 
+      if (method === "GET" && pathname === "/api/metricas/cliques") {
+        // Agregados semanais (parceiro / rota / pagina). Sem PII.
+        sendJson(res, 200, { ok: true, ...resumoSemanal() });
+        return;
+      }
       if (method === "GET" && pathname === "/api/health") {
         handleHealth(res);
         return;
@@ -1419,6 +1488,20 @@ export function createServer() {
             estilo: url.searchParams.get("estilo") || "",
           })
         );
+        return;
+      }
+      if (publicRead && pathname === "/voos") {
+        sendHtml(res, 200, renderRotasIndexPage({ intencao: url.searchParams.get("intencao") || "" }));
+        return;
+      }
+      const vooRotaMatch = pathname.match(/^\/voos\/([a-z]{3}-[a-z]{3})$/);
+      if (publicRead && vooRotaMatch) {
+        const html = renderRotaPage(vooRotaMatch[1]);
+        if (!html) {
+          sendHtml(res, 404, renderNotFoundPage({ caminho: pathname }));
+          return;
+        }
+        sendHtml(res, 200, html);
         return;
       }
       const regiaoMatch = pathname.match(/^\/regioes\/([^/]+)$/);

@@ -26,6 +26,7 @@ function parseArgs(argv) {
     else if (token === "--currency") args.currency = argv[++i];
     else if (token === "--window-days") args.windowDays = Number(argv[++i]);
     else if (token === "--media-fallback") args.mediaFallback = argv[++i];
+    else if (token === "--sem-alertas") args.semAlertas = true;
   }
   return args;
 }
@@ -73,9 +74,13 @@ async function main() {
     currency,
     windowDays: args.windowDays,
     mediaFallback,
+    alertas: !args.semAlertas,
   });
 
-  console.log("\n=== Resumo por rota ===");
+  if (result.alerts) {
+  console.log(`\nAlertas enfileirados: ${result.alerts.queued || 0}` + (result.alerts.ok === false ? " (falha ao enfileirar)" : ""));
+}
+console.log("\n=== Resumo por rota ===");
   for (const [route, info] of Object.entries(result.perRoute)) {
     if (info.ok) {
       const media =

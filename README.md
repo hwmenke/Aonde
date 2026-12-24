@@ -33,7 +33,7 @@ pontos, os dois inegociáveis:
 git clone https://github.com/hwmenke/aonde.git
 cd aonde
 cp .env.example .env   # opcional — o site funciona sem nenhuma credencial
-node --test             # 949 testes, sem rede real
+node --test             # 960 testes, sem rede real
 node scripts/serve.js   # sobe o servidor (padrão: http://localhost:3333)
 ```
 
@@ -50,7 +50,7 @@ falta de chave.
 |---|---|
 | `/` | Home — busca, achados do dia, estilos de viagem |
 | `/hoje` | **A escolha do dia** — 1-2 ofertas com roteiro em tópicos, trocam por data |
-| `/ofertas`, `/ofertas/:id` | Feed dos 18 achados de passagem e o detalhe de cada um, com histórico de preço |
+| `/ofertas`, `/ofertas/:id` | Feed dos achados de passagem ativos e o detalhe de cada um, com histórico de preço |
 | `/guias`, `/guias/:id` | Índice (com filtro por destino) e os 22 roteiros (dia a dia, onde comer, hospedagem) |
 | `/resultados` | Busca de voos — ao vivo pela Amadeus quando há credencial, senão exemplos claramente rotulados |
 | `/mapa` | Mapa de destinos (Google Maps, com fallback sem chave) |
@@ -119,7 +119,7 @@ src/
   store/       persistência local (histórico de preço, ofertas, cliques)
   server.js    servidor HTTP (node:http, zero framework)
 scripts/       CLIs: render-samples, daily-pick, enviar-alertas, roteiro, serve
-test/          node:test — 775 casos
+test/          node:test — ver contagem atual com `node --test`
 samples/       páginas de amostra pré-renderizadas (abra direto no navegador)
 docs/          pesquisa de parceiros, Google Places, handoff do protótipo
 ```
@@ -134,7 +134,7 @@ Deploy one-click no Render (preferido) ou Railway: [`docs/DEPLOY-STAGING.md`](./
 node --test
 ```
 
-949 testes (14 pulados quando faltam Playwright ou os JPEGs de `public/og/` no checkout), sem
+960 testes (14 pulados quando faltam Playwright ou os JPEGs de `public/og/` no checkout), sem
 chamada de rede real (tudo mockado via `setFetchImpl` em `src/http.js` ou servidor local em
 porta efêmera). A contagem vem do total de `node --test`; atualize-a quando ela mudar.
 

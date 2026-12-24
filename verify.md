@@ -1,0 +1,131 @@
+# verify.md — como checar o Aonde de ponta a ponta
+
+Use este arquivo depois de qualquer mudança. Se um passo falhar, pare e corrija antes de abrir ou atualizar o PR.
+
+## 0. Ambiente
+
+```bash
+node -v          # >= 18 (CI usa 20)
+cp -n .env.example .env   # opcional; o site sobe sem credenciais
+```
+
+Credenciais úteis (não obrigatórias para os testes):
+
+| Variável | Efeito |
+|----------|--------|
+| `TRAVELPAYOUTS_MARKER` | Comissão e botão de saída com wrap `tp.media` |
+| `TRAVELPAYOUTS_TOKEN` | Monitor / Data API |
+| `AMADEUS_CLIENT_ID` / `SECRET` | Preços ao vivo em `/resultados` |
+| `AONDE_EMAIL_PROVIDER` + chave + from | Envio real de alertas |
+
+## 1. Testes automatizados
+
+```bash
+npm ci            # precisa de package-lock.json (mesmo fluxo do CI / PR #45)
+npm test          # alias de: node --test
+```
+
+Esperado: **0 fail**. Skips de Playwright/OG são aceitáveis sem Chrome ou sem JPEGs em `public/og/`.
+
+Com relógio fixo (datas de oferta):
+
+```bash
+AONDE_TEST_NOW=2027-06-01T12:00:00Z \
+  NODE_OPTIONS="--import ./scripts/test-support/relogio.js" \
+  npm test
+```
+
+## 2. Subir o servidor
+
+```bash
+AONDE_DATA_DIR=/tmp/aonde-verify PORT=3333 npm start
+```
+
+Health:
+
+```bash
+curl -s http://127.0.0.1:3333/api/health | head
+```
+
+## 3. Páginas-chave (navegador ou curl)
+
+Abra e confira título + CTA principal:
+
+| URL | O que deve aparecer |
+|-----|---------------------|
+| `/` | Hero, busca, ofertas ou prateleira de rotas se houver poucos achados |
+| `/ofertas` | Achados ativos **ou** rotas evergreen se a lista estiver vazia |
+| `/voos` | Índice de rotas **sem preço inventado** |
+| `/voos/gru-mco` | CTA “Ver preço atual no Aviasales” → `/saida/voo?...&pagina=/voos/gru-mco` |
+| `/guias/salvador` | Roteiro + CTA sticky |
+| `/resultados?origem=GRU&destino=SSA&ida=2027-02-10&volta=2027-02-17` | Exemplos rotulados **ou** voos reais se Amadeus estiver configurado |
+| `/alertas` | Formulário de inscrição / cancelamento |
+| `/sitemap.xml` | Contém `/voos` e `/voos/gru-mco` |
+
+## 4. Métrica norte — cliques de afiliado (obrigatório)
+
+O Aonde mede **cliques de afiliado por semana** (meta: 3× o baseline até 31 mar 2027). Cada saída para o parceiro grava uma linha em `affiliate_clicks.jsonl` com **parceiro, rota e página** — sem IP, sem User-Agent, sem e-mail.
+
+### 4.1 Disparar um clique
+
+```bash
+curl -s -o /dev/null -w "%{http_code}\n" \
+  "http://127.0.0.1:3333/saida/voo?origem=GRU&destino=MCO&ida=2027-02-10&volta=2027-02-17&pagina=/voos/gru-mco"
+# esperado: 200
+```
+
+### 4.2 Confirmar que gravou
+
+```bash
+# Agregado da semana (API)
+curl -s http://127.0.0.1:3333/api/metricas/cliques
+# esperado: ok:true, total >= 1, porParceiro.aviasales >= 1, porRota["GRU-MCO"], porPagina["/voos/gru-mco"]
+
+# CLI semanal (mesma fonte)
+AONDE_DATA_DIR=/tmp/aonde-verify node scripts/cliques-semana.js
+AONDE_DATA_DIR=/tmp/aonde-verify node scripts/cliques-semana.js --json
+
+# Arquivo bruto (não deve conter e-mail nem User-Agent)
+grep -E '@|userAgent|Mozilla' /tmp/aonde-verify/affiliate_clicks.jsonl && echo FAIL || echo OK_sem_PII
+```
+
+### 4.3 Health
+
+```bash
+curl -s http://127.0.0.1:3333/api/health | grep affiliateClicksThisWeek
+```
+
+## 5. Funil afiliado (manual)
+
+1. `/voos/gru-mco` → botão verde → `/saida/voo` (interstitial) → link do parceiro.
+2. Confirme no HTML da saída que o `href` é `https://` (Aviasales ou `tp.media` se houver marker).
+3. Rode o passo 4.2 de novo: o total da semana deve subir.
+
+Sem `TRAVELPAYOUTS_MARKER`, a busca Aviasales direta ainda funciona; o wrap `tp.media` (melhor atribuição) precisa do marker.
+
+## 6. Monitor → alertas (quando houver token)
+
+```bash
+# Gera rascunhos e enfileira alertas que casam regras confirmadas
+node scripts/monitor.js --routes GRU-MCO,GRU-EZE
+# Para pular a fila: --sem-alertas
+
+# Envio (modo registro sem provedor de e-mail — não finge envio)
+node scripts/enviar-alertas.js
+```
+
+## 7. Edge cases rápidos
+
+- `/voos/GRU-MCO` → 404 (slug só minúsculo).
+- `/voos/xxx-yyy` → 404.
+- `/saida/voo` sem origem/destino → 400.
+- Oferta encerrada → `noindex`, fora do sitemap.
+- Tema claro/escuro: ficha do hero e índice de `/guias` legíveis (texto não some).
+
+## 8. CI local (igual ao workflow)
+
+```bash
+npm ci && npm test
+```
+
+O workflow em `.github/workflows/test.yml` (Node 20, `npm ci`, `npm test`) é o mesmo desenho do PR #45.

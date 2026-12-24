@@ -16,6 +16,7 @@ import { toOffer } from "./offerAdapter.js";
 import { recordPrices, getRouteStats, routeKey } from "./store/priceHistory.js";
 import { detectFareError } from "./fareError.js";
 import { upsert } from "./store/offersStore.js";
+import { dispatchAlerts } from "./newsletter/alertMatcher.js";
 
 /** Escolhe o deal de menor preco (ignora precos nao numericos). */
 function bestDeal(deals) {
@@ -70,6 +71,7 @@ export async function runMonitor(options = {}) {
     draftStatus = "rascunho",
     searchOptions = {},
     mediaFallback = "none",
+    alertas = true,
   } = options;
 
   const startedAt = new Date().toISOString();
@@ -191,5 +193,17 @@ export async function runMonitor(options = {}) {
   const finishedAt = new Date().toISOString();
   const ok = Object.values(perRoute).some((r) => r.ok);
 
-  return { ok, offers, perRoute, startedAt, finishedAt };
+  // Fecha o ciclo do alerta: ofertas que o monitor acabou de achar entram na
+  // fila (hash do e-mail, sem PII). O envio real fica com scripts/enviar-alertas.js.
+  let alerts = { ok: true, queued: 0, items: [] };
+  if (alertas && offers.length) {
+    try {
+      alerts = dispatchAlerts(offers);
+    } catch (err) {
+      alerts = { ok: false, queued: 0, items: [], error: (err && err.message) || String(err) };
+      console.error("[aonde-affiliates] monitor: falha ao enfileirar alertas:", alerts.error);
+    }
+  }
+
+  return { ok, offers, perRoute, startedAt, finishedAt, alerts };
 }

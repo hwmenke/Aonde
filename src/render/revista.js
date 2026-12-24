@@ -16,6 +16,7 @@ import { cidadeDoIata } from "./aeroportos.js";
 import { escapeHtml } from "./texto.js";
 import { diaProduto, periodoDaOferta } from "../offerDeparture.js";
 import { datasSugeridas } from "../flights/consulta.js";
+import { hrefRota, rotaPorSlug, slugDaRota } from "./rotasEvergreen.js";
 
 const MESES = ["jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez"];
 const ISO_DIA = /^(\d{4})-(\d{2})-(\d{2})$/;
@@ -173,12 +174,17 @@ export function rotasParaPesquisarHtml({ origem = "GRU", hoje, max = 8, titulo =
   const itens = destinosComRoteiro()
     .filter((d) => d.iata !== saida && d.cidade !== cidade)
     .slice(0, max)
-    .map(
-      (d) =>
-        `<li><a href="${escapeHtml(saidaVoo(saida, d.iata, { ida, volta }))}" rel="nofollow">` +
+    .map((d) => {
+      const evergreen = rotaPorSlug(slugDaRota(saida, d.iata));
+      const href = evergreen ? hrefRota(saida, d.iata) : saidaVoo(saida, d.iata, { ida, volta });
+      const rel = evergreen ? "" : ` rel="nofollow"`;
+      const ver = evergreen ? "Ver a rota →" : "Pesquisar →";
+      return (
+        `<li><a href="${escapeHtml(href)}"${rel}>` +
         `<span>${escapeHtml(cidade)} <i aria-hidden="true">→</i><span class="so-leitor">para</span> <strong>${escapeHtml(d.cidade)}</strong></span>` +
-        `<span class="rotas-ver" aria-hidden="true">Pesquisar →</span></a></li>`
-    )
+        `<span class="rotas-ver" aria-hidden="true">${ver}</span></a></li>`
+      );
+    })
     .join("");
   if (!itens) return "";
   return (
@@ -576,6 +582,39 @@ export const estilosRevista = `
   @media (prefers-reduced-motion:no-preference){
     .det-barra{transition:transform .2s ease,opacity .2s ease;}
   }
+
+  /* Rotas evergreen */
+  .rotas-ever{margin-top:48px;padding-top:8px;}
+  .rotas-ever-h{margin:0 0 8px;font-size:clamp(28px,3.4vw,40px);}
+  .rotas-ever-sub{margin:0 0 24px;max-width:62ch;color:var(--muted);}
+  .rotas-ever-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(260px,100%),1fr));gap:18px;}
+  .rota-card{display:flex;flex-direction:column;gap:10px;padding:20px 22px;border:1px solid var(--border);border-radius:var(--r-lg);background:var(--surface);color:var(--text);transition:transform .2s,border-color .2s;}
+  .rota-card:hover{color:var(--text);transform:translateY(-2px);border-color:var(--border-2);}
+  .rota-card-k{font-size:12px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--muted-2);}
+  .rota-card-tit{font-family:var(--serif);font-size:24px;line-height:1.1;letter-spacing:-.4px;font-weight:400;}
+  .rota-card-txt{font-size:14px;line-height:1.45;color:var(--muted);flex:1;}
+  .rota-card-cta{font-size:14px;font-weight:700;color:var(--accent-ink,var(--green-2));}
+  .rotas-ever-mais{margin:20px 0 0;}
+  .voos-lista{list-style:none;margin:0;padding:0;display:grid;gap:14px;}
+  .voos-item a{display:grid;gap:6px;padding:18px 20px;border:1px solid var(--border);border-radius:var(--r-lg);background:var(--surface);color:var(--text);}
+  .voos-item a:hover{color:var(--text);border-color:var(--border-2);}
+  .voos-item-k{font-size:12px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--muted-2);}
+  .voos-item strong{font-family:var(--serif);font-size:26px;font-weight:400;letter-spacing:-.4px;}
+  .voos-item span:last-child{color:var(--muted);font-size:15px;line-height:1.45;}
+  .voos-chips{margin-top:22px;}
+  .rota-meses{margin-top:16px;max-width:62ch;color:var(--muted);font-size:15px;}
+  .rota-ctas{display:flex;flex-wrap:wrap;gap:10px;margin-top:24px;}
+  .rota-aviso{margin-top:14px;font-size:13px;color:var(--muted);max-width:62ch;}
+  .rota-faq{padding-top:8px;padding-bottom:40px;}
+  .rota-faq h2{margin:0 0 16px;font-size:28px;}
+  .rota-faq details{border-top:1px solid var(--border);padding:14px 0;}
+  .rota-faq summary{cursor:pointer;font-weight:600;}
+  .rota-faq p{margin:10px 0 0;color:var(--muted);max-width:62ch;}
+  @media (max-width:720px){
+    .rota-card-tit,.voos-item strong{font-size:22px;}
+    .rotas-ever{margin-top:36px;}
+  }
+
   @media print{
     .det-barra,.rotas,.hero-oferta{display:none !important;}
     .guia-url{display:block;}
