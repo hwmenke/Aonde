@@ -8,6 +8,10 @@ O mesmo arquivo Three.js r170 é o usado na seção “Rio em relevo” (quando
 presente). Aqui ele fica em `/voos3d/` para esta animação de rotas poder
 embarcar sem depender daquele PR.
 
+`land-dots.json` é amostrado de [Natural Earth](https://www.naturalearthdata.com/)
+110m land (domínio público). O script `scripts/voos3d/build_land_dots.py`
+regenera o arquivo.
+
 ## Three.js
 
 Copyright © 2010-2024 three.js authors

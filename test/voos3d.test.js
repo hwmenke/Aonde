@@ -90,12 +90,16 @@ test("CSS reduz movimento: tela some, fallback fica", () => {
   assert.match(html, /\.hero-globo \.voos3d-fallback/);
 });
 
-test("pagina de rota traz arco e fallback sem preco inventado", () => {
+test("pagina de rota traz banner, IATA, distancia km e fallback sem preco", () => {
   const html = renderRotaPage("gru-mco");
   assert.ok(html);
+  assert.match(html, /class="rota-banner voos3d"/);
   assert.match(html, /data-modo="arco"/);
   assert.match(html, /data-origem="GRU"/);
   assert.match(html, /data-destino="MCO"/);
+  assert.match(html, /rota-banner-iata--o">GRU</);
+  assert.match(html, /rota-banner-iata--d">MCO</);
+  assert.match(html, /rota-banner-dist">[\d.]+ km</);
   assert.match(html, /class="voos3d-fallback voos3d-fallback--arco"/);
   assert.match(html, /<canvas class="voos3d-tela" hidden aria-hidden="true">/);
   assert.doesNotMatch(html, /R\$\s*[\d.]+/);
@@ -134,6 +138,13 @@ test("assets voos3d com hash, JSON do catalogo e travessia recusada", async (t) 
   for (const r of json.rotas) {
     assert.ok(rotaPorSlug(r.slug), r.slug);
   }
+  assert.match(json.land, /\/voos3d\/land-dots\.[a-f0-9]{12}\.json/);
+  const land = await pedir(base, json.land);
+  assert.equal(land.status, 200);
+  const landJson = JSON.parse(land.body.toString("utf8"));
+  assert.ok(landJson.n > 1000);
+  assert.ok(Array.isArray(landJson.dots));
+  assert.ok(land.body.length < 60_000, "land-dots < 60KB");
 
   const errado = await pedir(base, man.moduloUrl.replace(/[a-f0-9]{12}/, "0123456789ab"));
   assert.equal(errado.status, 404);
@@ -168,7 +179,18 @@ test("modulo cliente nao puxa CDN e trata reduced-motion", () => {
   assert.match(fonte, /devicePixelRatio/);
   assert.match(fonte, /visibilitychange/);
   assert.match(fonte, /IntersectionObserver/);
+  assert.doesNotMatch(fonte, /IcosahedronGeometry|wireframe:\s*true/);
+  assert.match(fonte, /TubeGeometry/);
+  assert.match(fonte, /OrthographicCamera/);
   const aviso = readFileSync(new URL("../public/voos3d/THIRD_PARTY_NOTICES.md", import.meta.url), "utf8");
   assert.match(aviso, /Three\.js/);
   assert.match(aviso, /MIT/);
+  assert.match(aviso, /Natural Earth/);
+});
+
+test("distancia km usa coordenadas reais", async () => {
+  const { distanciaKm } = await import("../src/render/voos3dCoords.js");
+  const km = distanciaKm("GRU", "MCO");
+  assert.ok(km > 6000 && km < 8000, `GRU-MCO ~6900km, veio ${km}`);
+  assert.equal(distanciaKm("XX", "YY"), null);
 });

@@ -1,11 +1,11 @@
 /*
- * Globo de rotas (home) e arco origem→destino (/voos/:rota).
- * Three.js vendored (data-three). Sem CDN. Decorativo + links reais do catálogo.
+ * Globo de rotas (home) e banner plano origem→destino (/voos/:rota).
+ * Three.js vendored (data-three). Sem CDN. Land dots: Natural Earth 110m.
  */
 const DPR_MAX = 1.75;
-const RAIO = 1.15;
+const RAIO = 1.12;
+const HUBS = new Set(["GRU", "GIG", "CGH", "BSB", "CNF", "REC", "SSA", "FOR"]);
 
-/** Coordenadas aproximadas dos aeroportos do catálogo evergreen (+ hubs). */
 const COORDS = {
   GRU: [-23.4356, -46.4731],
   CGH: [-23.6273, -46.6566],
@@ -53,7 +53,12 @@ export function montar(secao) {
       if (!r.ok) throw new Error("dados");
       return r.json();
     })
-    .then((dados) => import(threeUrl).then((THREE) => iniciar(THREE, secao, dados)))
+    .then((dados) =>
+      Promise.all([
+        import(threeUrl),
+        dados.land ? fetch(dados.land).then((r) => (r.ok ? r.json() : null)) : Promise.resolve(null),
+      ]).then(([THREE, land]) => iniciar(THREE, secao, dados, land))
+    )
     .catch(() => {
       secao.classList.add("voos3d--plano");
     });
@@ -83,16 +88,65 @@ function latLonParaVec(THREE, lat, lon, r = RAIO) {
   );
 }
 
-function arcoPontos(THREE, a, b, altura = 0.28, n = 48) {
-  const mid = a.clone().add(b).multiplyScalar(0.5);
-  const dist = a.distanceTo(b);
-  mid.normalize().multiplyScalar(RAIO + altura * (0.55 + dist * 0.35));
-  const curva = new THREE.QuadraticBezierCurve3(a, mid, b);
-  return curva.getPoints(n);
+function unpackLand(land) {
+  if (!land || !Array.isArray(land.dots)) return [];
+  const scale = land.scale || 100;
+  const out = [];
+  for (let i = 0; i + 1 < land.dots.length; i += 2) {
+    out.push([land.dots[i] / scale, land.dots[i + 1] / scale]);
+  }
+  return out;
 }
 
-function iniciar(THREE, secao, dados) {
+function arcoEsferico(THREE, a, b, altura = 0.32, n = 64) {
+  const mid = a.clone().add(b).multiplyScalar(0.5);
+  const dist = a.distanceTo(b);
+  mid.normalize().multiplyScalar(RAIO + altura * (0.5 + dist * 0.4));
+  return new THREE.QuadraticBezierCurve3(a, mid, b);
+}
+
+function tuboBrilhante(THREE, curve, segs, raio, cor, opac) {
+  const geo = new THREE.TubeGeometry(curve, segs, raio, 8, false);
+  const mat = new THREE.MeshBasicMaterial({
+    color: new THREE.Color(cor),
+    transparent: true,
+    opacity: opac,
+    depthWrite: false,
+  });
+  return new THREE.Mesh(geo, mat);
+}
+
+function makePlane(THREE, cor) {
+  const g = new THREE.BufferGeometry();
+  const s = 0.045;
+  g.setAttribute(
+    "position",
+    new THREE.Float32BufferAttribute(
+      [
+        s * 1.6, 0, 0,
+        -s, s * 0.55, 0,
+        -s, -s * 0.55, 0,
+        -s * 0.2, 0, 0,
+        -s * 1.1, s * 0.95, 0,
+        -s * 0.55, 0, 0,
+        -s * 0.2, 0, 0,
+        -s * 1.1, -s * 0.95, 0,
+        -s * 0.55, 0, 0,
+      ],
+      3
+    )
+  );
+  g.setIndex([0, 1, 2, 3, 4, 5, 6, 7, 8]);
+  return new THREE.Mesh(g, new THREE.MeshBasicMaterial({ color: new THREE.Color(cor), side: THREE.DoubleSide }));
+}
+
+function iniciar(THREE, secao, dados, land) {
   const modo = secao.dataset.modo || "globo";
+  if (modo === "arco") return iniciarArco(THREE, secao, land);
+  return iniciarGlobo(THREE, secao, dados, land);
+}
+
+function iniciarGlobo(THREE, secao, dados, land) {
   const tela = secao.querySelector(".voos3d-tela");
   const palco = secao.querySelector(".voos3d-palco");
   const fallback = secao.querySelector(".voos3d-fallback");
@@ -103,7 +157,6 @@ function iniciar(THREE, secao, dados) {
 
   const lime = lerCor("--lime-2", "#a3e635");
   const limeEscuro = lerCor("--lime", "#84cc16");
-  const fundo = modo === "arco" ? 0x000000 : 0x18181b;
 
   const renderer = new THREE.WebGLRenderer({
     canvas: tela,
@@ -111,123 +164,132 @@ function iniciar(THREE, secao, dados) {
     alpha: true,
     powerPreference: "low-power",
   });
-  renderer.setClearColor(fundo, 0);
+  renderer.setClearColor(0x000000, 0);
   renderer.outputColorSpace = THREE.SRGBColorSpace;
 
   const scene = new THREE.Scene();
-  const camera = new THREE.PerspectiveCamera(modo === "arco" ? 42 : 38, 1, 0.1, 20);
-  if (modo === "arco") {
-    camera.position.set(0, 0.55, 2.55);
-  } else {
-    camera.position.set(0.15, 0.35, 3.05);
-  }
+  const camera = new THREE.PerspectiveCamera(36, 1, 0.1, 20);
+  camera.position.set(0.05, 0.12, 2.85);
 
   const raiz = new THREE.Group();
-  // Americas voltadas para a câmera (Brasil no centro aproximado).
-  if (modo === "arco") {
-    raiz.rotation.y = (-35 * Math.PI) / 180;
-    raiz.rotation.x = (18 * Math.PI) / 180;
-  } else {
-    raiz.rotation.y = (-48 * Math.PI) / 180;
-    raiz.rotation.x = (12 * Math.PI) / 180;
-  }
+  // América do Sul de frente (lon ≈ −50°).
+  raiz.rotation.y = (-50 * Math.PI) / 180;
+  raiz.rotation.x = (8 * Math.PI) / 180;
   scene.add(raiz);
 
-  scene.add(new THREE.AmbientLight(0xffffff, 0.85));
-  const luz = new THREE.DirectionalLight(0xffffff, 0.55);
-  luz.position.set(2, 3, 4);
-  scene.add(luz);
+  scene.add(new THREE.AmbientLight(0xffffff, 0.9));
 
-  // Esfera pontilhada (continentes estilizados via amostragem).
-  const dots = pontosContinente(THREE, modo === "arco" ? 900 : 2200);
-  const geoDots = new THREE.BufferGeometry().setFromPoints(dots);
-  const matDots = new THREE.PointsMaterial({
-    color: new THREE.Color(limeEscuro),
-    size: modo === "arco" ? 0.018 : 0.014,
-    sizeAttenuation: true,
-    transparent: true,
-    opacity: 0.55,
-    depthWrite: false,
-  });
-  raiz.add(new THREE.Points(geoDots, matDots));
-
-  // Wireframe suave.
-  const wire = new THREE.Mesh(
-    new THREE.IcosahedronGeometry(RAIO * 0.995, 2),
+  // Oceano escuro (sem wireframe) — contraste para a terra pontilhada.
+  const oceano = new THREE.Mesh(
+    new THREE.SphereGeometry(RAIO * 0.992, 64, 64),
     new THREE.MeshBasicMaterial({
-      color: new THREE.Color(limeEscuro),
-      wireframe: true,
+      color: new THREE.Color("#071208"),
       transparent: true,
-      opacity: 0.12,
+      opacity: 0.55,
     })
   );
-  raiz.add(wire);
+  raiz.add(oceano);
 
-  const rotasBrutas = Array.isArray(dados.rotas) ? dados.rotas : [];
-  const pagina = secao.dataset.pagina || "/";
-  let rotas = rotasBrutas.filter((r) => COORDS[r.o] && COORDS[r.d]);
+  // Atmosfera / rim.
+  const atm = new THREE.Mesh(
+    new THREE.SphereGeometry(RAIO * 1.07, 48, 48),
+    new THREE.MeshBasicMaterial({
+      color: new THREE.Color(lime),
+      transparent: true,
+      opacity: 0.2,
+      side: THREE.BackSide,
+      depthWrite: false,
+    })
+  );
+  raiz.add(atm);
 
-  if (modo === "arco") {
-    const o = (secao.dataset.origem || "").toUpperCase();
-    const d = (secao.dataset.destino || "").toUpperCase();
-    if (COORDS[o] && COORDS[d]) {
-      rotas = [{ o, d, href: secao.dataset.href || "", slug: `${o.toLowerCase()}-${d.toLowerCase()}` }];
-    } else {
-      secao.classList.add("voos3d--plano");
-      renderer.dispose();
-      return;
+  const landPts = unpackLand(land);
+  if (landPts.length) {
+    const pos = new Float32Array(landPts.length * 3);
+    for (let i = 0; i < landPts.length; i++) {
+      const v = latLonParaVec(THREE, landPts[i][0], landPts[i][1], RAIO * 1.005);
+      pos[i * 3] = v.x;
+      pos[i * 3 + 1] = v.y;
+      pos[i * 3 + 2] = v.z;
     }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute("position", new THREE.BufferAttribute(pos, 3));
+    raiz.add(
+      new THREE.Points(
+        geo,
+        new THREE.PointsMaterial({
+          color: new THREE.Color(lime),
+          size: 0.03,
+          sizeAttenuation: true,
+          transparent: true,
+          opacity: 1,
+          depthWrite: false,
+        })
+      )
+    );
   }
 
+  const rotas = (Array.isArray(dados.rotas) ? dados.rotas : []).filter((r) => COORDS[r.o] && COORDS[r.d]);
+  const pagina = secao.dataset.pagina || "/";
   const grupoArcos = new THREE.Group();
   raiz.add(grupoArcos);
   const hitMeshes = [];
   const viajantes = [];
+  const pulsos = [];
+  const hubsVistos = new Set();
 
-  for (const rota of rotas) {
+  rotas.forEach((rota, idx) => {
     const [latO, lonO] = COORDS[rota.o];
     const [latD, lonD] = COORDS[rota.d];
     const a = latLonParaVec(THREE, latO, lonO);
     const b = latLonParaVec(THREE, latD, lonD);
-    const pts = arcoPontos(THREE, a, b, modo === "arco" ? 0.38 : 0.26, modo === "arco" ? 64 : 40);
-    const curve = new THREE.CatmullRomCurve3(pts);
+    const curve = arcoEsferico(THREE, a, b, 0.3 + (idx % 3) * 0.04, 56);
 
-    const lineGeo = new THREE.BufferGeometry().setFromPoints(pts);
-    const lineMat = new THREE.LineBasicMaterial({
-      color: new THREE.Color(lime),
-      transparent: true,
-      opacity: modo === "arco" ? 0.85 : 0.45,
-    });
-    grupoArcos.add(new THREE.Line(lineGeo, lineMat));
+    // Glow largo + núcleo fino (lime + branco).
+    grupoArcos.add(tuboBrilhante(THREE, curve, 56, 0.018, lime, 0.3));
+    grupoArcos.add(tuboBrilhante(THREE, curve, 56, 0.007, "#ffffff", 0.85));
+    grupoArcos.add(tuboBrilhante(THREE, curve, 56, 0.0045, lime, 1));
 
-    // Hubs / destinos.
-    addPonto(THREE, raiz, a, lime, modo === "arco" ? 0.035 : 0.022);
-    addPonto(THREE, raiz, b, limeEscuro, modo === "arco" ? 0.032 : 0.016);
-
-    // Tubo invisível para clique (só no globo).
-    if (modo === "globo" && rota.href) {
-      const tubo = new THREE.Mesh(
-        new THREE.TubeGeometry(curve, 40, 0.028, 5, false),
+    if (rota.href) {
+      const hit = new THREE.Mesh(
+        new THREE.TubeGeometry(curve, 40, 0.032, 6, false),
         new THREE.MeshBasicMaterial({ visible: false })
       );
-      tubo.userData.href = comPagina(rota.href, pagina);
-      grupoArcos.add(tubo);
-      hitMeshes.push(tubo);
+      hit.userData.href = comPagina(rota.href, pagina);
+      grupoArcos.add(hit);
+      hitMeshes.push(hit);
     }
 
-    // Partícula viajante.
-    const part = new THREE.Mesh(
-      new THREE.SphereGeometry(modo === "arco" ? 0.028 : 0.018, 8, 8),
-      new THREE.MeshBasicMaterial({ color: new THREE.Color(lime) })
+    addHub(THREE, raiz, a, lime, HUBS.has(rota.o), pulsos, hubsVistos, rota.o);
+    addHub(THREE, raiz, b, "#ffffff", false, pulsos, hubsVistos, rota.d);
+
+    const plane = makePlane(THREE, lime);
+    raiz.add(plane);
+    // Cauda cometa (pontos).
+    const trailN = 14;
+    const trailGeo = new THREE.BufferGeometry();
+    trailGeo.setAttribute("position", new THREE.BufferAttribute(new Float32Array(trailN * 3), 3));
+    const trail = new THREE.Points(
+      trailGeo,
+      new THREE.PointsMaterial({
+        color: new THREE.Color(lime),
+        size: 0.02,
+        transparent: true,
+        opacity: 0.7,
+        depthWrite: false,
+        sizeAttenuation: true,
+      })
     );
-    raiz.add(part);
+    raiz.add(trail);
     viajantes.push({
-      mesh: part,
+      mesh: plane,
+      trail,
+      trailN,
       curve,
-      t: Math.random(),
-      vel: 0.08 + Math.random() * 0.06,
+      t: (idx * 0.13) % 1,
+      vel: 0.07 + (idx % 5) * 0.012,
     });
-  }
+  });
 
   if (fallback) fallback.hidden = true;
   tela.hidden = false;
@@ -240,12 +302,13 @@ function iniciar(THREE, secao, dados) {
   let visivel = true;
   let paginaVisivel = document.visibilityState !== "hidden";
   let ultimo = performance.now();
+  const baseY = (-50 * Math.PI) / 180;
+  const baseX = (8 * Math.PI) / 180;
 
   function tamanho() {
     const w = Math.max(1, palco.clientWidth);
     const h = Math.max(1, palco.clientHeight);
-    const dpr = Math.min(window.devicePixelRatio || 1, DPR_MAX);
-    renderer.setPixelRatio(dpr);
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, DPR_MAX));
     renderer.setSize(w, h, false);
     camera.aspect = w / h;
     camera.updateProjectionMatrix();
@@ -261,25 +324,39 @@ function iniciar(THREE, secao, dados) {
     const dt = Math.min(0.05, (agora - ultimo) / 1000);
     ultimo = agora;
 
-    if (modo === "globo") {
-      raiz.rotation.y += dt * 0.12;
-      pointer.x += (pointer.alvoX - pointer.x) * 0.06;
-      pointer.y += (pointer.alvoY - pointer.y) * 0.06;
-      raiz.rotation.x = (12 * Math.PI) / 180 + pointer.y * 0.18;
-      camera.position.x = 0.15 + pointer.x * 0.25;
-      camera.lookAt(0, 0, 0);
-    } else {
-      // Arco: oscilação leve, sem girar o planeta inteiro.
-      raiz.rotation.y = (-35 * Math.PI) / 180 + Math.sin(agora * 0.00035) * 0.08;
-      camera.lookAt(0, 0.15, 0);
-    }
+    // América do Sul de frente, com oscilação leve (não gira o globo inteiro).
+    raiz.rotation.y = baseY + Math.sin(agora * 0.00025) * 0.12;
+    pointer.x += (pointer.alvoX - pointer.x) * 0.06;
+    pointer.y += (pointer.alvoY - pointer.y) * 0.06;
+    raiz.rotation.x = baseX + pointer.y * 0.14;
+    camera.position.x = 0.05 + pointer.x * 0.22;
+    camera.lookAt(0, -0.05, 0);
 
     for (const v of viajantes) {
       v.t = (v.t + v.vel * dt) % 1;
       const p = v.curve.getPointAt(v.t);
+      const t2 = Math.min(0.999, v.t + 0.02);
+      const p2 = v.curve.getPointAt(t2);
       v.mesh.position.copy(p);
+      v.mesh.lookAt(p2);
+      const arr = v.trail.geometry.attributes.position.array;
+      for (let i = 0; i < v.trailN; i++) {
+        const tt = (v.t - i * 0.018 + 1) % 1;
+        const q = v.curve.getPointAt(tt);
+        arr[i * 3] = q.x;
+        arr[i * 3 + 1] = q.y;
+        arr[i * 3 + 2] = q.z;
+      }
+      v.trail.geometry.attributes.position.needsUpdate = true;
     }
 
+    for (const p of pulsos) {
+      const s = 1 + (Math.sin(agora * 0.003 + p.phase) * 0.5 + 0.5) * 0.85;
+      p.ring.scale.setScalar(s);
+      p.ring.material.opacity = 0.35 * (1.4 - s * 0.55);
+    }
+
+    atm.material.opacity = 0.12 + Math.sin(agora * 0.001) * 0.03;
     renderer.render(scene, camera);
   }
   animId = requestAnimationFrame(frame);
@@ -287,17 +364,15 @@ function iniciar(THREE, secao, dados) {
   function onPointer(e) {
     const rect = tela.getBoundingClientRect();
     if (!rect.width || !rect.height) return;
-    const nx = ((e.clientX - rect.left) / rect.width) * 2 - 1;
-    const ny = -((e.clientY - rect.top) / rect.height) * 2 + 1;
-    pointer.alvoX = nx;
-    pointer.alvoY = ny;
+    pointer.alvoX = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+    pointer.alvoY = -(((e.clientY - rect.top) / rect.height) * 2 - 1);
   }
 
   function onClick(e) {
     if (!hitMeshes.length) return;
     const rect = tela.getBoundingClientRect();
     mouse.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
-    mouse.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+    mouse.y = -(((e.clientY - rect.top) / rect.height) * 2 - 1);
     raycaster.setFromCamera(mouse, camera);
     const hits = raycaster.intersectObjects(hitMeshes, false);
     if (hits.length && hits[0].object.userData.href) {
@@ -309,15 +384,13 @@ function iniciar(THREE, secao, dados) {
     if (!hitMeshes.length) return;
     const rect = tela.getBoundingClientRect();
     mouse.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
-    mouse.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+    mouse.y = -(((e.clientY - rect.top) / rect.height) * 2 - 1);
     raycaster.setFromCamera(mouse, camera);
-    const hits = raycaster.intersectObjects(hitMeshes, false);
-    tela.style.cursor = hits.length ? "pointer" : "default";
+    tela.style.cursor = raycaster.intersectObjects(hitMeshes, false).length ? "pointer" : "default";
   }
 
   const ro = new ResizeObserver(tamanho);
   ro.observe(palco);
-
   const io = new IntersectionObserver(
     (ents) => {
       for (const ent of ents) visivel = ent.isIntersecting;
@@ -325,17 +398,13 @@ function iniciar(THREE, secao, dados) {
     { threshold: 0.05 }
   );
   io.observe(secao);
-
   function onVis() {
     paginaVisivel = document.visibilityState !== "hidden";
   }
   document.addEventListener("visibilitychange", onVis);
-
-  if (modo === "globo") {
-    palco.addEventListener("pointermove", onPointer, { passive: true });
-    tela.addEventListener("click", onClick);
-    tela.addEventListener("pointermove", onMoveCursor, { passive: true });
-  }
+  palco.addEventListener("pointermove", onPointer, { passive: true });
+  tela.addEventListener("click", onClick);
+  tela.addEventListener("pointermove", onMoveCursor, { passive: true });
 
   secao._voos3dDispose = () => {
     cancelAnimationFrame(animId);
@@ -349,13 +418,264 @@ function iniciar(THREE, secao, dados) {
   };
 }
 
-function addPonto(THREE, raiz, pos, cor, r) {
+function addHub(THREE, raiz, pos, cor, pulse, pulsos, vistos, code) {
+  if (vistos.has(code)) return;
+  vistos.add(code);
   const m = new THREE.Mesh(
-    new THREE.SphereGeometry(r, 10, 10),
+    new THREE.SphereGeometry(HUBS.has(code) ? 0.028 : 0.016, 12, 12),
     new THREE.MeshBasicMaterial({ color: new THREE.Color(cor) })
   );
   m.position.copy(pos);
   raiz.add(m);
+  if (pulse) {
+    const ring = new THREE.Mesh(
+      new THREE.RingGeometry(0.032, 0.042, 24),
+      new THREE.MeshBasicMaterial({
+        color: new THREE.Color(cor),
+        transparent: true,
+        opacity: 0.35,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      })
+    );
+    ring.position.copy(pos);
+    ring.lookAt(0, 0, 0);
+    raiz.add(ring);
+    pulsos.push({ ring, phase: Math.random() * Math.PI * 2 });
+  }
+}
+
+/** Banner: mapa plano zoomado às duas cidades + arco + avião. */
+function iniciarArco(THREE, secao, land) {
+  const tela = secao.querySelector(".voos3d-tela");
+  const palco = secao.querySelector(".voos3d-palco");
+  const fallback = secao.querySelector(".voos3d-fallback");
+  const o = (secao.dataset.origem || "").toUpperCase();
+  const d = (secao.dataset.destino || "").toUpperCase();
+  if (!tela || !palco || !COORDS[o] || !COORDS[d]) {
+    secao.classList.add("voos3d--plano");
+    return;
+  }
+
+  const lime = lerCor("--lime-2", "#a3e635");
+  const limeEscuro = lerCor("--lime", "#84cc16");
+  const [latO, lonO] = COORDS[o];
+  const [latD, lonD] = COORDS[d];
+
+  const midLat = (latO + latD) / 2;
+  const midLon = (lonO + lonD) / 2;
+  const spanLat = Math.max(14, Math.abs(latD - latO) * 1.2 + 12);
+  const spanLon = Math.max(16, Math.abs(lonD - lonO) * 1.2 + 14);
+  const halfLon = spanLon / 2;
+  const halfLat = spanLat / 2;
+  // Espaço normalizado do banner (preenche a faixa larga).
+  const NX = 1.75;
+  const NY = 0.92;
+
+  function toXY(lat, lon) {
+    return new THREE.Vector3(
+      ((lon - midLon) / halfLon) * NX,
+      ((lat - midLat) / halfLat) * NY,
+      0
+    );
+  }
+
+  const renderer = new THREE.WebGLRenderer({
+    canvas: tela,
+    antialias: true,
+    alpha: true,
+    powerPreference: "low-power",
+  });
+  renderer.setClearColor(0x000000, 0);
+  renderer.outputColorSpace = THREE.SRGBColorSpace;
+
+  const scene = new THREE.Scene();
+  const camera = new THREE.OrthographicCamera(-NX * 1.05, NX * 1.05, NY * 1.15, -NY * 1.15, 0.1, 40);
+  camera.position.set(0, 0, 10);
+  camera.lookAt(0, 0, 0);
+
+  const raiz = new THREE.Group();
+  scene.add(raiz);
+
+  const landPts = unpackLand(land).filter(
+    ([lat, lon]) =>
+      lat > midLat - halfLat * 1.2 &&
+      lat < midLat + halfLat * 1.2 &&
+      lon > midLon - halfLon * 1.2 &&
+      lon < midLon + halfLon * 1.2
+  );
+  if (landPts.length) {
+    const pos = new Float32Array(landPts.length * 3);
+    for (let i = 0; i < landPts.length; i++) {
+      const v = toXY(landPts[i][0], landPts[i][1]);
+      pos[i * 3] = v.x;
+      pos[i * 3 + 1] = v.y;
+      pos[i * 3 + 2] = 0;
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute("position", new THREE.BufferAttribute(pos, 3));
+    raiz.add(
+      new THREE.Points(
+        geo,
+        new THREE.PointsMaterial({
+          color: new THREE.Color(limeEscuro),
+          size: 0.045,
+          sizeAttenuation: true,
+          transparent: true,
+          opacity: 0.88,
+          depthWrite: false,
+        })
+      )
+    );
+  }
+
+  const a = toXY(latO, lonO);
+  const b = toXY(latD, lonD);
+  const mid = a.clone().add(b).multiplyScalar(0.5);
+  mid.y += Math.max(0.28, a.distanceTo(b) * 0.22);
+  const curve = new THREE.QuadraticBezierCurve3(a, mid, b);
+
+  raiz.add(tuboBrilhante(THREE, curve, 72, 0.045, lime, 0.35));
+  raiz.add(tuboBrilhante(THREE, curve, 72, 0.018, "#ffffff", 0.95));
+  raiz.add(tuboBrilhante(THREE, curve, 72, 0.011, lime, 1));
+
+  const hubO = new THREE.Mesh(
+    new THREE.SphereGeometry(0.055, 14, 14),
+    new THREE.MeshBasicMaterial({ color: new THREE.Color(lime) })
+  );
+  hubO.position.copy(a);
+  raiz.add(hubO);
+  const hubD = new THREE.Mesh(
+    new THREE.SphereGeometry(0.055, 14, 14),
+    new THREE.MeshBasicMaterial({ color: new THREE.Color("#ffffff") })
+  );
+  hubD.position.copy(b);
+  raiz.add(hubD);
+
+  const plane = makePlane(THREE, lime);
+  plane.scale.setScalar(4.2);
+  raiz.add(plane);
+
+  const trailN = 18;
+  const trailGeo = new THREE.BufferGeometry();
+  trailGeo.setAttribute("position", new THREE.BufferAttribute(new Float32Array(trailN * 3), 3));
+  const trail = new THREE.Points(
+    trailGeo,
+    new THREE.PointsMaterial({
+      color: new THREE.Color(lime),
+      size: 0.05,
+      transparent: true,
+      opacity: 0.75,
+      depthWrite: false,
+      sizeAttenuation: true,
+    })
+  );
+  raiz.add(trail);
+
+  const uiO = secao.querySelector(".rota-banner-iata--o");
+  const uiD = secao.querySelector(".rota-banner-iata--d");
+  const uiDist = secao.querySelector(".rota-banner-dist");
+  const camL = camera.left;
+  const camR = camera.right;
+  const camT = camera.top;
+  const camB = camera.bottom;
+  function posUi() {
+    const map = (v) => ({
+      x: ((v.x - camL) / (camR - camL)) * 100,
+      y: ((camT - v.y) / (camT - camB)) * 100,
+    });
+    const place = (el, v, dy = 0) => {
+      if (!el) return;
+      const p = map(v);
+      el.style.position = "absolute";
+      el.style.left = `${p.x}%`;
+      el.style.top = `${Math.min(90, Math.max(8, p.y + dy))}%`;
+      el.style.right = "auto";
+      el.style.bottom = "auto";
+      el.style.margin = "0";
+      el.style.transform = "translate(-50%, -50%)";
+    };
+    place(uiO, a, 8);
+    place(uiD, b, 8);
+    place(uiDist, mid, -6);
+  }
+
+  if (fallback) fallback.hidden = true;
+  tela.hidden = false;
+  secao.classList.add("voos3d--vivo");
+
+  let animId = 0;
+  let visivel = true;
+  let paginaVisivel = document.visibilityState !== "hidden";
+  let ultimo = performance.now();
+  let t = 0;
+
+  function tamanho() {
+    const w = Math.max(1, palco.clientWidth);
+    const h = Math.max(1, palco.clientHeight);
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, DPR_MAX));
+    renderer.setSize(w, h, false);
+    // Mantém o espaço normalizado; só ajusta o aspecto da câmera.
+    const aspect = w / Math.max(1, h);
+    const viewH = NY * 1.15;
+    const viewW = Math.max(NX * 1.05, viewH * aspect);
+    camera.left = -viewW;
+    camera.right = viewW;
+    camera.top = viewH;
+    camera.bottom = -viewH;
+    camera.updateProjectionMatrix();
+    posUi();
+  }
+  tamanho();
+
+  function frame(agora) {
+    animId = requestAnimationFrame(frame);
+    if (!visivel || !paginaVisivel) {
+      ultimo = agora;
+      return;
+    }
+    const dt = Math.min(0.05, (agora - ultimo) / 1000);
+    ultimo = agora;
+    t = (t + dt * 0.22) % 1;
+    const p = curve.getPointAt(t);
+    const p2 = curve.getPointAt(Math.min(0.999, t + 0.02));
+    plane.position.copy(p);
+    plane.position.z = 0.1;
+    plane.lookAt(p2.x, p2.y, 0.1);
+    const arr = trail.geometry.attributes.position.array;
+    for (let i = 0; i < trailN; i++) {
+      const tt = (t - i * 0.015 + 1) % 1;
+      const q = curve.getPointAt(tt);
+      arr[i * 3] = q.x;
+      arr[i * 3 + 1] = q.y;
+      arr[i * 3 + 2] = 0.05;
+    }
+    trail.geometry.attributes.position.needsUpdate = true;
+    renderer.render(scene, camera);
+  }
+  animId = requestAnimationFrame(frame);
+
+  const ro = new ResizeObserver(tamanho);
+  ro.observe(palco);
+  const io = new IntersectionObserver(
+    (ents) => {
+      for (const ent of ents) visivel = ent.isIntersecting;
+    },
+    { threshold: 0.05 }
+  );
+  io.observe(secao);
+  function onVis() {
+    paginaVisivel = document.visibilityState !== "hidden";
+  }
+  document.addEventListener("visibilitychange", onVis);
+
+  secao._voos3dDispose = () => {
+    cancelAnimationFrame(animId);
+    ro.disconnect();
+    io.disconnect();
+    document.removeEventListener("visibilitychange", onVis);
+    renderer.dispose();
+  };
 }
 
 function comPagina(href, pagina) {
@@ -363,46 +683,4 @@ function comPagina(href, pagina) {
   if (!pagina || !/^\/[A-Za-z0-9/_-]{0,80}$/.test(pagina)) return href;
   const sep = href.includes("?") ? "&" : "?";
   return `${href}${sep}pagina=${encodeURIComponent(pagina)}`;
-}
-
-/** Amostragem esparsa de "terra" nas Américas + um pouco da Europa/África. */
-function pontosContinente(THREE, n) {
-  const out = [];
-  let tentativas = 0;
-  while (out.length < n && tentativas < n * 40) {
-    tentativas++;
-    const u = Math.random();
-    const v = Math.random();
-    const lat = 55 - u * 110; // 55N .. -55S
-    const lon = -120 + v * 130; // -120 .. 10
-    if (!terraAmericas(lat, lon)) continue;
-    out.push(latLonParaVec(THREE, lat, lon, RAIO * 1.002));
-  }
-  // Preenche o resto com pontos esparsos no oceano (atmosfera).
-  while (out.length < n) {
-    const lat = 70 - Math.random() * 140;
-    const lon = -180 + Math.random() * 360;
-    if (Math.random() > 0.08) continue;
-    out.push(latLonParaVec(THREE, lat, lon, RAIO * 1.001));
-  }
-  return out;
-}
-
-/** Máscara grosseira (não geográfica) — só aparência. */
-function terraAmericas(lat, lon) {
-  // América do Norte
-  if (lat > 15 && lat < 55 && lon > -130 && lon < -60) {
-    if (lon < -100 || lat > 25) return Math.random() > 0.35;
-  }
-  // América Central / Caribe
-  if (lat > 7 && lat < 25 && lon > -100 && lon < -60) return Math.random() > 0.45;
-  // América do Sul
-  if (lat > -55 && lat < 12 && lon > -82 && lon < -34) {
-    const eixo = -60 + (lat + 10) * 0.15;
-    if (Math.abs(lon - eixo) < 22 + Math.max(0, -lat) * 0.15) return Math.random() > 0.28;
-  }
-  // Europa Ocidental / NW África (rotas LIS etc.)
-  if (lat > 30 && lat < 52 && lon > -12 && lon < 8) return Math.random() > 0.5;
-  if (lat > 10 && lat < 35 && lon > -18 && lon < 0) return Math.random() > 0.7;
-  return false;
 }

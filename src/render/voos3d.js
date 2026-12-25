@@ -1,6 +1,6 @@
-// Globo de rotas (home) e arco origem→destino (/voos/:rota).
-// HTML no renderer; arquivos em public/voos3d/ servidos com hash (src/server.js).
-// Three.js r170 vendored — mesma abordagem do relevo do Rio (CSP 'self', sem CDN).
+// Globo de rotas (home) e banner de arco (/voos/:rota).
+// HTML no renderer; arquivos em public/voos3d/ com hash (src/server.js).
+// Three.js r170 vendored — CSP 'self', sem CDN.
 
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -8,6 +8,7 @@ import path from "node:path";
 import { escapeHtml } from "./texto.js";
 import { ROTAS_EVERGREEN, hrefRota, slugDaRota } from "./rotasEvergreen.js";
 import { cidadeDoIata } from "./aeroportos.js";
+import { distanciaKm } from "./voos3dCoords.js";
 
 const DIR = path.join(process.cwd(), "public", "voos3d");
 
@@ -15,6 +16,7 @@ let cache = null;
 
 function tipoDe(ext) {
   if (ext === ".js") return "application/javascript; charset=utf-8";
+  if (ext === ".json") return "application/json; charset=utf-8";
   if (ext === ".md") return "text/markdown; charset=utf-8";
   return "application/octet-stream";
 }
@@ -28,7 +30,7 @@ function publicar(nome) {
     buf,
     url: `/voos3d/${base}.${hash}${ext}`,
     tipo: tipoDe(ext),
-    comprimir: ext === ".js",
+    comprimir: ext === ".js" || ext === ".json",
   };
 }
 
@@ -49,7 +51,7 @@ export function rotasParaGlobo() {
 
 export function manifestoVoos3d() {
   if (cache) return cache;
-  const nomes = ["voos3d.js", "three-r170.module.min.js"];
+  const nomes = ["voos3d.js", "three-r170.module.min.js", "land-dots.json"];
   const porNome = new Map();
   const arquivos = new Map();
   for (const nome of nomes) {
@@ -59,73 +61,65 @@ export function manifestoVoos3d() {
   }
   const url = (nome) => porNome.get(nome).url;
   const rotas = rotasParaGlobo();
-  const corpo = Buffer.from(JSON.stringify({ rotas }));
+  const corpo = Buffer.from(JSON.stringify({ rotas, land: url("land-dots.json") }));
   const hash = createHash("sha256").update(corpo).digest("hex").slice(0, 12);
   const jsonUrl = `/voos3d/rotas.${hash}.json`;
   arquivos.set(jsonUrl, {
     buf: corpo,
     url: jsonUrl,
-    tipo: "application/json; charset=utf-8",
+    tipo: tipoDe(".json"),
     comprimir: true,
   });
   cache = {
     jsonUrl,
     moduloUrl: url("voos3d.js"),
     threeUrl: url("three-r170.module.min.js"),
+    landUrl: url("land-dots.json"),
     rotas,
     arquivos,
   };
   return cache;
 }
 
-/** Fallback 2D decorativo (sem WebGL / reduced-motion) — SVG estatico. */
 function fallbackSvgGlobo() {
-  const arcs = [
-    "M70 118 C110 70, 170 55, 210 78",
-    "M78 125 C130 95, 190 100, 228 140",
-    "M72 130 C100 160, 140 175, 175 168",
-    "M80 122 C145 40, 220 30, 255 70",
-  ];
-  const paths = arcs
-    .map(
-      (d, i) =>
-        `<path d="${d}" fill="none" stroke="rgba(163,230,53,${0.35 + i * 0.08})" stroke-width="1.2" stroke-linecap="round"/>`
-    )
-    .join("");
+  // Silhueta estilizada das Américas + arcos (estático / reduced-motion).
   return (
-    `<svg class="voos3d-fallback" viewBox="0 0 320 220" width="320" height="220" aria-hidden="true" focusable="false">` +
-    `<circle cx="150" cy="115" r="78" fill="none" stroke="rgba(132,204,22,.28)" stroke-width="1"/>` +
-    `<circle cx="150" cy="115" r="58" fill="none" stroke="rgba(132,204,22,.16)" stroke-width="1"/>` +
-    `<ellipse cx="150" cy="115" rx="78" ry="28" fill="none" stroke="rgba(132,204,22,.18)" stroke-width="1"/>` +
-    `<circle cx="118" cy="128" r="3.2" fill="#a3e635"/>` +
-    `<circle cx="128" cy="118" r="2.4" fill="#84cc16"/>` +
-    `<circle cx="210" cy="78" r="2.2" fill="#a3e635"/>` +
-    `<circle cx="228" cy="140" r="2" fill="#84cc16"/>` +
-    `<circle cx="175" cy="168" r="2" fill="#84cc16"/>` +
-    `<circle cx="255" cy="70" r="2" fill="#a3e635"/>` +
-    paths +
+    `<svg class="voos3d-fallback" viewBox="0 0 360 280" width="360" height="280" aria-hidden="true" focusable="false">` +
+    `<defs><radialGradient id="voos3d-atm" cx="50%" cy="45%" r="55%">` +
+    `<stop offset="70%" stop-color="rgba(132,204,22,0)"/><stop offset="100%" stop-color="rgba(163,230,53,.22)"/>` +
+    `</radialGradient></defs>` +
+    `<circle cx="175" cy="145" r="108" fill="url(#voos3d-atm)"/>` +
+    `<circle cx="175" cy="145" r="96" fill="none" stroke="rgba(132,204,22,.2)" stroke-width="1"/>` +
+    `<ellipse cx="130" cy="100" rx="28" ry="38" fill="rgba(163,230,53,.35)"/>` +
+    `<ellipse cx="118" cy="165" rx="22" ry="48" fill="rgba(132,204,22,.4)"/>` +
+    `<ellipse cx="155" cy="205" rx="16" ry="22" fill="rgba(163,230,53,.3)"/>` +
+    `<ellipse cx="250" cy="95" rx="14" ry="10" fill="rgba(132,204,22,.28)"/>` +
+    `<path d="M125 155 C165 90, 220 70, 255 95" fill="none" stroke="#a3e635" stroke-width="2.2" stroke-linecap="round" opacity=".75"/>` +
+    `<path d="M128 160 C180 120, 230 140, 248 175" fill="none" stroke="#a3e635" stroke-width="1.8" stroke-linecap="round" opacity=".55"/>` +
+    `<path d="M122 168 C150 200, 190 210, 210 195" fill="none" stroke="#84cc16" stroke-width="1.6" stroke-linecap="round" opacity=".5"/>` +
+    `<circle cx="125" cy="155" r="4" fill="#a3e635"/><circle cx="255" cy="95" r="3" fill="#fff"/>` +
     `</svg>`
   );
 }
 
-function fallbackSvgArco(origem, destino) {
+function fallbackSvgArco(origem, destino, km) {
   const o = escapeHtml(origem);
   const d = escapeHtml(destino);
+  const dist = km != null ? `${km.toLocaleString("pt-BR")} km` : "";
   return (
-    `<svg class="voos3d-fallback voos3d-fallback--arco" viewBox="0 0 360 90" width="360" height="90" aria-hidden="true" focusable="false">` +
-    `<path d="M40 70 C120 10, 240 10, 320 70" fill="none" stroke="rgba(132,204,22,.55)" stroke-width="1.6" stroke-linecap="round"/>` +
-    `<circle cx="40" cy="70" r="4" fill="#a3e635"/>` +
-    `<circle cx="320" cy="70" r="4" fill="#84cc16"/>` +
-    `<text x="40" y="88" text-anchor="middle" fill="currentColor" font-size="11" font-family="system-ui,sans-serif">${o}</text>` +
-    `<text x="320" y="88" text-anchor="middle" fill="currentColor" font-size="11" font-family="system-ui,sans-serif">${d}</text>` +
+    `<svg class="voos3d-fallback voos3d-fallback--arco" viewBox="0 0 720 160" width="720" height="160" aria-hidden="true" focusable="false">` +
+    `<path d="M80 110 C220 20, 500 20, 640 110" fill="none" stroke="rgba(132,204,22,.35)" stroke-width="6" stroke-linecap="round"/>` +
+    `<path d="M80 110 C220 20, 500 20, 640 110" fill="none" stroke="#a3e635" stroke-width="2.4" stroke-linecap="round"/>` +
+    `<circle cx="80" cy="110" r="6" fill="#a3e635"/><circle cx="640" cy="110" r="6" fill="#fff"/>` +
+    `<text x="80" y="140" text-anchor="middle" fill="currentColor" font-size="14" font-weight="700" font-family="system-ui,sans-serif">${o}</text>` +
+    `<text x="640" y="140" text-anchor="middle" fill="currentColor" font-size="14" font-weight="700" font-family="system-ui,sans-serif">${d}</text>` +
+    (dist
+      ? `<text x="360" y="48" text-anchor="middle" fill="currentColor" font-size="13" font-family="system-ui,sans-serif" opacity=".7">${escapeHtml(dist)}</text>`
+      : "") +
     `</svg>`
   );
 }
 
-/**
- * Bloco do globo no hero da home. Decorativo: canvas aria-hidden; rotas
- * clicaveis tambem listadas no HTML (lista so-leitor + grade evergreen).
- */
 export function heroGloboHtml({ pagina = "/" } = {}) {
   const man = manifestoVoos3d();
   const lista = man.rotas
@@ -147,26 +141,33 @@ export function heroGloboHtml({ pagina = "/" } = {}) {
   );
 }
 
-/** Arco origem→destino no cabeçalho de /voos/:rota. */
+/** Banner full-width origem→destino no cabeçalho de /voos/:rota. */
 export function rotaArcoHtml(origem, destino, { pagina = "" } = {}) {
   const o = String(origem || "").toUpperCase();
   const d = String(destino || "").toUpperCase();
   if (!/^[A-Z]{3}$/.test(o) || !/^[A-Z]{3}$/.test(d)) return "";
   const man = manifestoVoos3d();
   const pathPagina = pagina || hrefRota(o, d);
+  const km = distanciaKm(o, d);
+  const kmTxt = km != null ? `${km.toLocaleString("pt-BR")} km` : "";
   return (
-    `<div class="rota-arco voos3d" data-voos3d data-modo="arco" data-origem="${escapeHtml(o)}" data-destino="${escapeHtml(d)}" ` +
+    `<div class="rota-banner voos3d" data-voos3d data-modo="arco" data-origem="${escapeHtml(o)}" data-destino="${escapeHtml(d)}" ` +
     `data-pagina="${escapeHtml(pathPagina)}" ` +
     `data-modulo="${escapeHtml(man.moduloUrl)}" data-three="${escapeHtml(man.threeUrl)}" data-dados="${escapeHtml(man.jsonUrl)}">` +
     `<div class="voos3d-palco voos3d-palco--arco">` +
-    fallbackSvgArco(o, d) +
+    fallbackSvgArco(o, d, km) +
     `<canvas class="voos3d-tela" hidden aria-hidden="true"></canvas>` +
+    `<div class="rota-banner-ui" aria-hidden="true">` +
+    `<span class="rota-banner-iata rota-banner-iata--o">${escapeHtml(o)}</span>` +
+    (kmTxt ? `<span class="rota-banner-dist">${escapeHtml(kmTxt)}</span>` : "") +
+    `<span class="rota-banner-iata rota-banner-iata--d">${escapeHtml(d)}</span>` +
     `</div>` +
+    `</div>` +
+    `<p class="so-leitor">Distância aproximada entre ${escapeHtml(o)} e ${escapeHtml(d)}${kmTxt ? `: ${escapeHtml(kmTxt)}` : ""}.</p>` +
     `</div>`
   );
 }
 
-/** Lazy-load depois da primeira pintura, quando o bloco chega perto da tela. */
 export function voos3dBootScript() {
   return (
     `(function(){` +
