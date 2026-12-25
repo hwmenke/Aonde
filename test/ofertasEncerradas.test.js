@@ -33,7 +33,7 @@ function cardsDe(html) {
 
 function cardIds(html) {
   return cardsDe(html)
-    .map((c) => (c.match(/href="\/(?:saida|ofertas)\/([a-z0-9-]+)"/) || [])[1])
+    .map((c) => (c.match(/href="\/(?:saida|ofertas)\/([a-z0-9-]+)(?:\?[^"]*)?"/) || [])[1])
     .filter(Boolean);
 }
 
