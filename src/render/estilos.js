@@ -852,8 +852,20 @@ export function pageStyles() {
   .news-msg--claro.news-msg--info{color:var(--muted);}
   .news-msg--claro.news-msg--ok{color:var(--green-2);}
   .news-msg--claro.news-msg--erro{color:var(--erro-campo);}
-  .alerts-form{max-width:420px;}
-  .alerts-form input[aria-invalid="true"]{border-color:var(--erro-campo);outline:2px solid var(--erro-campo);outline-offset:1px;}
+  .alerts-form{max-width:420px;display:flex;flex-direction:column;gap:8px;}
+  .alerts-form input,.alerts-form select{width:100%;border:1px solid var(--border-2);background:var(--input-bg);border-radius:10px;padding:12px 14px;font-family:var(--sans);font-size:14px;color:var(--text);}
+  .alerts-form .news-label,.alerts-form .unsub-lab{font-size:12px;font-weight:600;color:var(--muted);margin:4px 0 0;}
+  .alerts-form-row{display:grid;grid-template-columns:1fr 1fr;gap:12px;}
+  @media (max-width:560px){.alerts-form-row{grid-template-columns:1fr;}}
+  .alerts-form--signup{max-width:520px;background:var(--surface);border:1px solid var(--border);border-radius:var(--r-lg);padding:22px 24px 20px;}
+  .alerts-form--signup .btn{margin-top:8px;align-self:flex-start;}
+  .news-whatsapp-note--claro{color:var(--muted);margin:4px 0 0;line-height:1.45;}
+  .news-whatsapp-note--claro a{color:var(--green-2);text-decoration:underline;}
+  .news-fine--claro{color:var(--muted);font-size:12px;}
+  .alerts-signup-section{padding-top:8px;}
+  .alerts-unsub-section{padding-top:8px;padding-bottom:40px;border-top:1px solid var(--border);margin-top:8px;}
+  .alerts-unsub-section .map-sub{margin:0 0 14px;max-width:520px;}
+  .alerts-form input[aria-invalid="true"],.alerts-form select[aria-invalid="true"]{border-color:var(--erro-campo);outline:2px solid var(--erro-campo);outline-offset:1px;}
   .alerts-form .news-msg{text-align:left;}
   .hoje-aviso{margin:14px 0 0;padding:10px 14px;border:1px solid var(--border);border-radius:var(--r);background:var(--tint);font-size:14px;line-height:1.5;}
   .hoje-confianca{padding-top:8px;padding-bottom:0;}
