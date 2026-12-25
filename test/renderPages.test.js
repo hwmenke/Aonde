@@ -70,7 +70,7 @@ test("renderOfferPage de oferta AO VIVO leva ao interstitial /saida (com trackin
     datas_sugeridas: "12–24 out", affiliate_url: "https://tp.media/r?p=gru-rec", status: "publicada",
   };
   const html = renderOfferPage(live, {});
-  assert.ok(html.includes('href="/saida/gru-rec"'), "CTA passa pela página de saída");
+  assert.match(html, /href="\/saida\/gru-rec\?pagina=%2Fofertas%2Fgru-rec"/, "CTA passa pela página de saída com pagina=");
   // O buy-box nao afirma mais "12x sem juros" como se fosse condicao do Aonde.
   // Quem processa o pagamento e sempre o parceiro — o proprio FAQ diz isso.
   assert.match(html, /Parcelamento e desconto no Pix variam conforme o parceiro/, "condicao de pagamento atribuida ao parceiro");
