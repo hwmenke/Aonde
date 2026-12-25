@@ -33,7 +33,7 @@ async function withServer(t) {
 }
 
 test("catalogo evergreen nao traz preco nem urgencia", () => {
-  assert.ok(ROTAS_EVERGREEN.length >= 12);
+  assert.ok(ROTAS_EVERGREEN.length >= 28);
   for (const r of ROTAS_EVERGREEN) {
     assert.match(r.origem, /^[A-Z]{3}$/);
     assert.match(r.destino, /^[A-Z]{3}$/);

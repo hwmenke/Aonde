@@ -66,6 +66,8 @@ import {
   renderRegiaoPage,
   renderRotasIndexPage,
   renderRotaPage,
+  renderDestinosIndexPage,
+  renderDestinoPage,
   styleAssetPath,
   scriptAssetPath,
   pageStylesCss,
@@ -75,6 +77,7 @@ import {
 import { renderExitFlightPage, montarBuscaAviasales } from "./render/exitFlight.js";
 import { OFFERS as CONTENT_OFFERS, GUIDES } from "./render/aondeContent.js";
 import { ROTAS_EVERGREEN, hrefRota } from "./render/rotasEvergreen.js";
+import { DESTINOS_EVERGREEN, hrefDestino } from "./render/destinosEvergreen.js";
 import { ofertaEncerrada, ofertasAtivas } from "./offerDeparture.js";
 import { buscarVoosAoVivo } from "./flights/buscarVoos.js";
 import { escolhaDoDia, pacoteDoDia, chaveDoDia } from "./daily/dailyPick.js";
@@ -1006,6 +1009,7 @@ function handleSitemap(res) {
     { loc: "/ofertas" },
     { loc: "/guias" },
     { loc: "/voos" },
+    { loc: "/destinos" },
     { loc: "/mapa" },
     { loc: "/ajuda" },
     { loc: "/cancelamentos" },
@@ -1017,6 +1021,10 @@ function handleSitemap(res) {
   for (const hub of catalogoDescoberta().hubs) entradas.push({ loc: `/regioes/${hub.slug}` });
   for (const rota of ROTAS_EVERGREEN) {
     const path = hrefRota(rota.origem, rota.destino);
+    if (path) entradas.push({ loc: path });
+  }
+  for (const destino of DESTINOS_EVERGREEN) {
+    const path = hrefDestino(destino.id);
     if (path) entradas.push({ loc: path });
   }
   let ofertas = CONTENT_OFFERS;
@@ -1497,6 +1505,20 @@ export function createServer() {
       const vooRotaMatch = pathname.match(/^\/voos\/([a-z]{3}-[a-z]{3})$/);
       if (publicRead && vooRotaMatch) {
         const html = renderRotaPage(vooRotaMatch[1]);
+        if (!html) {
+          sendHtml(res, 404, renderNotFoundPage({ caminho: pathname }));
+          return;
+        }
+        sendHtml(res, 200, html);
+        return;
+      }
+      if (publicRead && pathname === "/destinos") {
+        sendHtml(res, 200, renderDestinosIndexPage());
+        return;
+      }
+      const destinoMatch = pathname.match(/^\/destinos\/([a-z0-9-]+)$/);
+      if (publicRead && destinoMatch) {
+        const html = renderDestinoPage(destinoMatch[1]);
         if (!html) {
           sendHtml(res, 404, renderNotFoundPage({ caminho: pathname }));
           return;
