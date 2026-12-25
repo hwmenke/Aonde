@@ -258,6 +258,7 @@ export function pageStyles() {
   .hero-bg.is-active{opacity:1;}
   .hero-scrim{position:absolute;inset:0;background:linear-gradient(90deg,rgba(24,24,27,.82) 0%,rgba(24,24,27,.55) 40%,rgba(24,24,27,.15) 100%);}
   .hero-in{position:relative;min-height:620px;display:flex;flex-direction:column;justify-content:center;padding:72px 0 120px;}
+  .hero-copy{position:relative;z-index:2;max-width:560px;}
   .hero-title{font-size:clamp(40px,7vw,76px);color:#fbfbfa;max-width:760px;line-height:1;text-shadow:0 2px 30px rgba(0,0,0,.35);}
   .hero-title em{font-style:italic;}
   .hero-sub{margin:22px 0 0;font-size:19px;color:#e7e7e3;max-width:540px;line-height:1.5;}
@@ -271,6 +272,24 @@ export function pageStyles() {
   .hero-bar{width:40%;height:3px;border-radius:2px;background:var(--lime-2);transition:width .4s;}
   .hero-tab.is-active .hero-bar{width:100%;}
   .hero-legenda{position:absolute;bottom:20px;right:32px;background:rgba(24,24,27,.6);backdrop-filter:blur(8px);color:#f7f7f5;border-radius:12px;padding:9px 15px;font-size:13px;font-weight:600;}
+  /* Globo 3D de rotas (Three.js lazy) — fora do grid do hero-in (revista). */
+  .hero-globo{position:absolute;inset:8% 2% 12% 42%;z-index:1;pointer-events:none;opacity:.92;}
+  .hero-globo .voos3d-palco{position:relative;width:100%;height:100%;pointer-events:auto;}
+  .hero-globo .voos3d-tela{position:absolute;inset:0;width:100%;height:100%;display:block;}
+  .hero-globo .voos3d-fallback{position:absolute;inset:0;width:100%;height:100%;margin:auto;opacity:.95;}
+  .hero-globo.voos3d--vivo .voos3d-fallback{display:none;}
+  .hero-in{position:relative;z-index:2;}
+  .rota-arco{margin:18px 0 8px;max-width:480px;}
+  .rota-arco .voos3d-palco--arco{position:relative;width:100%;height:110px;border-radius:14px;background:linear-gradient(180deg,rgba(24,24,27,.03),rgba(132,204,22,.07));overflow:hidden;}
+  .rota-arco .voos3d-tela{position:absolute;inset:0;width:100%;height:100%;display:block;}
+  .rota-arco .voos3d-fallback{display:block;width:100%;height:100%;color:var(--muted-2);}
+  .rota-arco.voos3d--vivo .voos3d-fallback{display:none;}
+  .voos3d--plano .voos3d-tela{display:none !important;}
+  .voos3d--plano .voos3d-fallback{display:block !important;}
+  @media (prefers-reduced-motion:reduce){
+    .hero-globo .voos3d-tela,.rota-arco .voos3d-tela{display:none !important;}
+    .hero-globo .voos3d-fallback,.rota-arco .voos3d-fallback{display:block !important;}
+  }
 
   /* Search card */
   .search-wrap{margin-top:-52px;position:relative;z-index:10;padding-bottom:24px;}
@@ -1021,6 +1040,9 @@ export function pageStyles() {
     .hero,.hero-in{min-height:0;height:auto;}
     .hero-in{padding:48px 0 96px;}
     .hero-ctas .btn{width:100%;}
+    .hero-globo{inset:auto 0 8% 0;height:240px;opacity:.9;}
+    .rota-arco .voos3d-palco--arco{height:96px;}
+
     .dia{grid-template-columns:1fr;gap:16px;}
     .dia-num{flex-direction:row;gap:6px;width:auto;padding:8px 14px;height:auto;}
     .res-grid{grid-template-columns:1fr;}
