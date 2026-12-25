@@ -92,6 +92,7 @@ import {
   rotuloCidade,
   tituloDaRota,
 } from "./rotasEvergreen.js";
+import { heroGloboHtml, rotaArcoHtml, voos3dBootScript } from "./voos3d.js";
 
 // ---------------------------------------------------------------------------
 // Atendimento — WhatsApp so quando ha um numero REAL configurado
@@ -1690,6 +1691,7 @@ function heroHtml(slides, { destaque = "", temEscolhaDoDia = true, temOfertas = 
     `<section class="hero">` +
     `<div class="hero-bgs">${layers}</div>` +
     `<div class="hero-scrim"></div>` +
+    heroGloboHtml({ pagina: "/" }) +
     `<div class="wrap hero-in">` +
     `<div class="hero-copy">` +
     `<p class="eyebrow eyebrow--lime">Passagens e roteiros</p>` +
@@ -2254,7 +2256,7 @@ export function renderHomePage(opts = {}) {
   return htmlDocument({
     title: "Aonde — passagens, hotéis e roteiros pelo Brasil e América do Sul",
     body,
-    script: enhancementScript(),
+    script: [voos3dBootScript(), enhancementScript()].filter(Boolean).join("\n"),
     canonical: "/",
     jsonld: [buildOrganization(), buildWebSite()],
   });
@@ -3404,6 +3406,7 @@ export function renderRotaPage(slug, { hoje } = {}) {
     `<p class="breadcrumb"><a href="/">Início</a> · <a href="/voos">Rotas</a> · <span>${escapeHtml(de)} → ${escapeHtml(para)}</span></p>` +
     `<p class="eyebrow eyebrow--green">${escapeHtml(rota.origem)} → ${escapeHtml(rota.destino)}</p>` +
     `<h1 class="map-title">${escapeHtml(titulo)}</h1>` +
+    rotaArcoHtml(rota.origem, rota.destino, { pagina: path }) +
     `<p class="map-sub">${escapeHtml(rota.resumo)}</p>` +
     `<p class="rota-meses"><strong>Quando o brasileiro costuma ir:</strong> ${escapeHtml(rota.meses)}. Isso não é uma janela de tarifa medida — só orientação editorial.</p>` +
     `<p class="rota-ctas">` +
@@ -3428,7 +3431,7 @@ export function renderRotaPage(slug, { hoje } = {}) {
     title: `${titulo} · Aonde`,
     description: descricaoDaRota(rota),
     body,
-    script: enhancementScript(),
+    script: [voos3dBootScript(), enhancementScript()].filter(Boolean).join("\n"),
     canonical: path,
     jsonld: [
       buildBreadcrumbList([
