@@ -582,10 +582,16 @@ function normalizeLiveOffer(offer) {
     affiliateUrl,
     href,
     fontePreco: offer.fontePreco || offer.fonte_preco || "",
-    fontePrecoEm: offer.fontePrecoEm || offer.fonte_preco_em || "",
+    // visto_em (pipeline) alimenta o rotulo "Visto em …" sem inventar data.
+    fontePrecoEm:
+      offer.fontePrecoEm ||
+      offer.fonte_preco_em ||
+      (typeof offer.visto_em === "string" ? offer.visto_em.slice(0, 10) : "") ||
+      (typeof offer.updated_at === "string" ? offer.updated_at.slice(0, 10) : "") ||
+      "",
     ida: offer.ida || offer.dataIda || "",
     volta: offer.volta || offer.dataVolta || "",
-    publicadoEm: offer.publicadoEm || "",
+    publicadoEm: offer.publicadoEm || offer.created_at || "",
     aviasalesBuy: offer.aviasalesBuy !== false,
   };
 }

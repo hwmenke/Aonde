@@ -110,6 +110,11 @@ import {
   rotaDoClique,
   totalSemanaAtual,
 } from "./analytics/affiliateClicks.js";
+import { feedCurado, filtrarOfertasReais } from "./offers/emptyFeed.js";
+import { providerStatus } from "./flights/fareProviders.js";
+import { isSafeRedirectUrl, isSafeInternalPath } from "./security/redirect.js";
+
+export { isSafeRedirectUrl, isSafeInternalPath };
 
 let inboundAtual = null;
 
@@ -132,6 +137,8 @@ function securityHeaders() {
     "X-Content-Type-Options": "nosniff",
     "Referrer-Policy": "strict-origin-when-cross-origin",
     "X-Frame-Options": "SAMEORIGIN",
+    "Permissions-Policy": "camera=(), microphone=(), geolocation=(), payment=()",
+    "Cross-Origin-Opener-Policy": "same-origin",
     // script-src/style-src explicitos: sem eles nao havia restricao NENHUMA
     // sobre execucao de script — mais fraco que declarar 'unsafe-inline'. Hoje
     // nao ha XSS conhecido (foi atacado com payload real e seguraram), mas isto
@@ -149,6 +156,7 @@ function securityHeaders() {
       "object-src 'none'",
       "base-uri 'self'",
       "frame-ancestors 'self'",
+      "form-action 'self'",
     ].join("; "),
   };
 }
@@ -298,21 +306,6 @@ function sendJson(res, status, payload, extraHeaders) {
   res.end(body);
 }
 
-// Esquemas aceitos como destino de redirecionamento para o link do parceiro.
-// Bloqueia esquemas perigosos (ex.: "javascript:") caso um affiliate_url mal
-// formado ou adulterado chegue ate aqui — defesa em profundidade, o dado
-// tambem deveria ser validado na curadoria/entrada.
-const SAFE_REDIRECT_SCHEMES = new Set(["http:", "https:"]);
-
-function isSafeRedirectUrl(url) {
-  if (!url || typeof url !== "string") return false;
-  try {
-    return SAFE_REDIRECT_SCHEMES.has(new URL(url).protocol);
-  } catch {
-    return false;
-  }
-}
-
 /**
  * Le o corpo da requisicao e faz parse como JSON. Resolve para { ok, body } ou
  * { ok: false, error } (JSON invalido / corpo grande demais). Limite defensivo
@@ -418,6 +411,13 @@ function handleHealth(res) {
     });
     return;
   }
+  let feed = { empty: true, activeCount: 0, expiredCount: 0, reason: "sem-publicadas" };
+  try {
+    feed = feedCurado(listOffers({ status: "publicada" }), CONTENT_OFFERS, chaveDoDia(new Date()));
+  } catch (err) {
+    console.error("[aonde-affiliates] health: falha ao avaliar feed curado:", err && err.message);
+  }
+  const providers = providerStatus();
   sendJson(res, 200, {
     ok: true,
     config,
@@ -425,6 +425,19 @@ function handleHealth(res) {
     storedOffers,
     storage,
     affiliateClicksThisWeek: totalSemanaAtual(),
+    farePipeline: {
+      monitorReady: providers.travelpayouts.canSearch,
+      liveSearchReady: providers.amadeus.canSearch,
+      affiliateLinksReady: providers.travelpayouts.canAffiliateLinks,
+      travelpayouts: providers.travelpayouts,
+      amadeus: providers.amadeus,
+    },
+    feed: {
+      empty: feed.empty,
+      activeCount: feed.activeCount,
+      expiredCount: feed.expiredCount,
+      reason: feed.reason,
+    },
     memoria: {
       cache: httpCacheStats(),
       inbound: inboundAtual ? inboundAtual.stats() : { baldes: 0, expurgos: 0, expirados: 0 },
@@ -778,7 +791,9 @@ function handleOffersHtml(res, url) {
   const q = url.searchParams.get("q") || "";
   const tipo = url.searchParams.get("tipo") || "";
   const hoje = chaveDoDia(new Date());
-  sendHtml(res, 200, renderOffersPage(publishedLiveOffers(), { origem, q, tipo, hoje, editoriais: editoriaisPublicas() }));
+  // Rede de seguranca: nunca envia ao renderer ofertas sem rota/preco reais.
+  const live = filtrarOfertasReais(publishedLiveOffers());
+  sendHtml(res, 200, renderOffersPage(live, { origem, q, tipo, hoje, editoriais: editoriaisPublicas() }));
 }
 
 // Ofertas semelhantes: mesmo `tipo`, exceto a propria, no maximo 3.
