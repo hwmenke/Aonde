@@ -322,6 +322,9 @@ export function pageStyles() {
   .of-iv{font-size:13px;color:var(--muted-2);}
   .of-erro-note{font-size:12px;line-height:1.4;color:#9a3412;background:#fff7ed;border:1px solid #fed7aa;border-radius:8px;padding:6px 9px;margin-top:2px;}
   .of-cta{margin-top:8px;font-size:14px;font-weight:700;color:var(--green);}
+  .of-economia{font-size:13px;font-weight:600;color:var(--green-2);line-height:1.35;}
+  .of-card:focus-visible{outline:3px solid var(--green);outline-offset:3px;}
+  .of-card:focus:not(:focus-visible){outline:none;}
 
   /* Styles / estilos de viagem */
   .styles-grid{display:grid;grid-template-columns:1fr 1.1fr;gap:56px;margin-top:40px;align-items:start;}
@@ -761,8 +764,11 @@ export function pageStyles() {
   .res-preco-label{margin:0;font-size:13px;color:var(--muted-2);}
   .res-preco-val{margin:4px 0 0;font-size:24px;font-weight:700;color:var(--green-2);}
   .res-parcela{margin:2px 0 0;font-size:13px;color:var(--muted);}
-  .res-sel{background:#18181b;color:#fff;padding:14px 24px;white-space:nowrap;}
-  .res-sel:hover{background:var(--green-2);}
+  .res-sel{padding:14px 24px;white-space:nowrap;min-height:48px;justify-content:center;}
+  .res-vazio{display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:8px 12px;}
+  .res-vazio-limpar{appearance:none;border:0;background:none;padding:0;font:inherit;font-weight:700;color:var(--green);text-decoration:underline;cursor:pointer;min-height:44px;}
+  .res-vazio-limpar:focus-visible{outline:3px solid var(--green);outline-offset:2px;border-radius:4px;}
+  .res-list[aria-busy="true"]{opacity:.72;}
   .res-pix{background:var(--tint);border:1px solid #d9edb8;border-radius:var(--r);padding:18px 24px;display:flex;align-items:center;gap:14px;font-size:15px;color:var(--green-2);}
   .res-pix>strong:first-child{font-size:18px;}
 
@@ -894,8 +900,11 @@ export function pageStyles() {
   .exit{padding:48px 32px 72px;max-width:920px;}
   .exit-card{background:var(--surface);border:1px solid var(--border);border-radius:var(--r-lg);padding:36px;text-align:center;}
   .exit-card h1{font-size:32px;margin:8px 0 12px;}
-  .exit-sub{color:var(--muted);max-width:52ch;margin:0 auto 24px;}
-  .exit-cta{font-size:17px;padding:16px 28px;}
+  .exit-sub{color:var(--muted);max-width:52ch;margin:0 auto 8px;}
+  .exit-trust{list-style:none;margin:18px auto 22px;padding:0;display:flex;flex-wrap:wrap;justify-content:center;gap:8px 18px;max-width:36rem;font-size:13px;font-weight:600;color:var(--muted);line-height:1.4;}
+  .exit-trust li{display:flex;align-items:center;gap:8px;}
+  .exit-trust li::before{content:"";width:7px;height:7px;border-radius:50%;background:var(--lime);flex-shrink:0;}
+  .exit-cta{font-size:17px;padding:16px 28px;min-height:52px;width:min(100%,360px);}
   .exit-fine{margin:14px 0 0;font-size:13px;color:var(--muted-2);}
   .exit-grid{display:grid;grid-template-columns:1fr 1fr;gap:32px;margin-top:40px;}
   .exit-steps{margin:12px 0 0;padding-left:20px;color:var(--muted);line-height:1.6;}
@@ -1041,9 +1050,12 @@ export function pageStyles() {
   .feed-resumo{margin:0;}
   .feed-total{font-size:14px;color:var(--muted-2);}
   .of-fonte{font-size:12px;color:var(--muted);line-height:1.4;}
-  .of-card .of-cta{align-self:flex-start;margin-top:10px;background:var(--green);color:var(--on-green);border-radius:var(--pill);padding:9px 16px;font-size:14px;font-weight:700;}
+  .of-card .of-cta{align-self:flex-start;margin-top:10px;background:var(--green);color:var(--on-green);border-radius:var(--pill);padding:11px 18px;font-size:14px;font-weight:700;min-height:44px;display:inline-flex;align-items:center;}
   .of-card:hover .of-cta{background:var(--green-2);color:var(--on-green);}
-  .of-cta-nota{font-size:12px;color:var(--muted);line-height:1.4;}
+  .of-cta-nota{font-size:12px;color:var(--muted);line-height:1.4;margin-top:6px;}
+  @media (max-width:560px){
+    .of-card .of-cta{align-self:stretch;justify-content:center;width:100%;}
+  }
   .feed-filtros{display:flex;flex-wrap:wrap;align-items:flex-end;gap:12px 16px;margin:0 0 4px;}
   .feed-campo{display:flex;flex-direction:column;gap:6px;min-width:0;}
   .feed-campo--busca{flex:1 1 260px;}

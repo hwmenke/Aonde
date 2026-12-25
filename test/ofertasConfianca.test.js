@@ -88,7 +88,7 @@ test("nenhuma pagina de oferta mostra 'USD $' na tela", async (t) => {
 test("preco em dolar aparece como US$ no card, no hero e no buy box", () => {
   const scl = byId("gru-scl");
   const feed = renderOffersPage([]);
-  const card = feed.match(/<a class="of-card[^"]*" href="\/saida\/gru-scl">[\s\S]*?<\/a>/);
+  const card = feed.match(/<a class="of-card[^"]*" href="\/saida\/gru-scl(?:\?[^"]*)?">[\s\S]*?<\/a>/);
   assert.ok(card, "card do gru-scl no feed");
   assert.match(card[0], /<span class="of-preco">US\$ 268<\/span>/);
   const pagina = renderOfferPage(scl, { related: [] });
@@ -118,7 +118,7 @@ test("JSON-LD continua em USD com o numero certo (dado estruturado nao muda)", (
 
 test("card com link de parceiro diz para onde vai e que a compra termina la", () => {
   const html = renderOfferCard(AO_VIVO);
-  assert.match(html, /href="\/saida\/gru-rec"/);
+  assert.match(html, /href="\/saida\/gru-rec\?pagina=%2Fofertas"/);
   assert.match(html, /<span class="of-cta">Ver no Aviasales →<\/span>/);
   assert.match(html, /A compra termina no site do parceiro/);
   assert.doesNotMatch(html, /Ver oferta →/);
@@ -137,11 +137,11 @@ test("card sem botao Buy (gru-fln) nao finge reserva", () => {
   const fln = byId("gru-fln");
   assert.equal(fln.aviasalesBuy, false, "premissa: gru-fln e so busca");
   const feed = renderOffersPage([], { hoje: "2026-08-01" });
-  const card = feed.match(/<a class="of-card[^"]*" href="\/saida\/gru-fln">[\s\S]*?<\/a>/);
+  const card = feed.match(/<a class="of-card[^"]*" href="\/saida\/gru-fln\?pagina=%2Fofertas">[\s\S]*?<\/a>/);
   assert.ok(card, "card do gru-fln no feed enquanto a ida ainda não passou");
   assert.match(card[0], /Ver busca no Aviasales →/);
   assert.doesNotMatch(card[0], /Reservar/);
-  assert.doesNotMatch(renderOffersPage([], { hoje: "2026-10-19" }), /href="\/saida\/gru-fln"/, "ida já passada sai do feed público");
+  assert.doesNotMatch(renderOffersPage([], { hoje: "2026-10-19" }), /href="\/saida\/gru-fln/, "ida já passada sai do feed público");
 });
 
 test("card so mostra 'Visto no ...' quando a oferta traz fonte/data", () => {
