@@ -144,9 +144,10 @@ Deploy one-click no Render (preferido) ou Railway: [`docs/DEPLOY-STAGING.md`](./
 node --test
 ```
 
-A contagem atual vem de `node --test` (14 pulados quando faltam Playwright ou os JPEGs de
-`public/og/` no checkout), sem chamada de rede real (tudo mockado via `setFetchImpl` em
-`src/http.js` ou servidor local em porta efêmera). Atualize o número quando ela mudar.
+1018 testes (1004 pass, 14 pulados quando faltam Playwright ou os JPEGs de `public/og/` no
+checkout), sem chamada de rede real (tudo mockado via `setFetchImpl` em `src/http.js` ou
+servidor local em porta efêmera). A contagem vem do total de `node --test`; atualize-a quando
+ela mudar.
 
 ## Configuração
 

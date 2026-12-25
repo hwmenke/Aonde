@@ -32,6 +32,7 @@ export function feedCurado(storeOffers = [], editoriais = [], hoje = new Date())
   const cta = {
     alertas: "/alertas",
     rotas: "/voos",
+    destinos: "/destinos",
     busca: "/#busca",
   };
 

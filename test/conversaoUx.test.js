@@ -123,6 +123,8 @@ test("/voos: lista com CTA claro; rota tem barra fixa e pagina no link", () => {
   assert.match(rota, /\/saida\/voo\?[^"]*pagina=%2Fvoos%2Fgru-mco/);
   assert.match(rota, /class="det-barra"[^>]*data-barra-fixa="\.rota-cta-principal"/);
   assert.match(rota, /Ver preço no Aviasales →/);
+  const barra = rota.match(/<aside class="det-barra"[\s\S]*?<\/aside>/)[0];
+  assert.match(barra, /rel="nofollow"/);
 });
 
 test("CSS de conversao: CTA do card tocavel, saida e filtro de resultados", () => {

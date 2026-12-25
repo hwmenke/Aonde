@@ -47,6 +47,7 @@ test("feedCurado: apos janela encerrada → items vazios, sem preco inventado", 
   assert.ok(feed.activeCount === 0);
   assert.ok(feed.cta.alertas === "/alertas");
   assert.ok(feed.cta.rotas === "/voos");
+  assert.ok(feed.cta.destinos === "/destinos");
   assert.match(feed.message, /encerraram|válidas/i);
 });
 

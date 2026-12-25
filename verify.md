@@ -57,10 +57,12 @@ Abra e confira título + CTA principal:
 | `/ofertas` | Achados ativos **ou** rotas evergreen se a lista estiver vazia |
 | `/voos` | Índice de rotas **sem preço inventado** |
 | `/voos/gru-mco` | CTA “Ver preço atual no Aviasales” → `/saida/voo?...&pagina=/voos/gru-mco` |
+| `/destinos` | Índice de guias de planejamento **sem preço inventado** |
+| `/destinos/orlando` | CTA Aviasales com `?pagina=/destinos/orlando` + barra sticky no celular |
 | `/guias/salvador` | Roteiro + CTA sticky |
 | `/resultados?origem=GRU&destino=SSA&ida=2027-02-10&volta=2027-02-17` | Exemplos rotulados **ou** voos reais se Amadeus estiver configurado |
-| `/alertas` | Formulário de inscrição / cancelamento |
-| `/sitemap.xml` | Contém `/voos` e `/voos/gru-mco` |
+| `/alertas` | Formulário de inscrição (rota + preço) / cancelamento |
+| `/sitemap.xml` | Contém `/voos`, `/voos/gru-mco`, `/destinos`, `/destinos/orlando` |
 
 ## 4. Métrica norte — cliques de afiliado (obrigatório)
 
@@ -114,12 +116,16 @@ node scripts/monitor.js --routes GRU-MCO,GRU-EZE --media-fallback amadeus
 
 # Envio (modo registro sem provedor de e-mail — não finge envio)
 node scripts/enviar-alertas.js
+
+# Digest semanal (só ofertas publicadas; sem credencial de e-mail, não finge envio)
+node scripts/enviar-digest-semanal.js
 ```
 
 ## 7. Edge cases rápidos
 
 - `/voos/GRU-MCO` → 404 (slug só minúsculo).
 - `/voos/xxx-yyy` → 404.
+- `/destinos/nao-existe` → 404.
 - `/saida/voo` sem origem/destino → 400.
 - Oferta encerrada → `noindex`, fora do sitemap.
 - Tema claro/escuro: ficha do hero e índice de `/guias` legíveis (texto não some).

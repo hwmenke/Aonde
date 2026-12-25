@@ -873,6 +873,7 @@ export function pageStyles() {
   .alerts-unsub-section .map-sub{margin:0 0 14px;max-width:520px;}
   .alerts-form input[aria-invalid="true"],.alerts-form select[aria-invalid="true"]{border-color:var(--erro-campo);outline:2px solid var(--erro-campo);outline-offset:1px;}
   .alerts-form .news-msg{text-align:left;}
+  #alertas-signup-destino{text-transform:uppercase;}
   .hoje-aviso{margin:14px 0 0;padding:10px 14px;border:1px solid var(--border);border-radius:var(--r);background:var(--tint);font-size:14px;line-height:1.5;}
   .hoje-confianca{padding-top:8px;padding-bottom:0;}
   .hoje-confianca ul{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(260px,100%),1fr));gap:12px;}
@@ -934,8 +935,6 @@ export function pageStyles() {
   .faq-item[open] summary::after{content:"–";}
   .faq-item p{margin:10px 0 0;color:var(--muted);line-height:1.55;}
   .help-fine{font-size:13px;color:var(--muted-2);}
-  .alerts-form{display:flex;flex-direction:column;gap:12px;max-width:420px;}
-  .alerts-form input[type=email]{border:1px solid var(--border-2);border-radius:12px;padding:13px 14px;font-family:var(--sans);font-size:15px;}
   .status-page{max-width:720px;}
   .status-page .btn{margin-top:8px;}
 

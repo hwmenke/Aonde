@@ -254,10 +254,11 @@ export function barraDaOfertaHtml({
     : `<p><strong>${escapeHtml(sub || "Preço no parceiro")}</strong><span>${escapeHtml(
         datas || "Confira datas e tarifa no Aviasales"
       )}</span></p>`;
+  const relSaida = String(href || "").startsWith("/saida/") ? ` rel="nofollow"` : "";
   return (
     `<aside class="det-barra" data-barra-fixa="${escapeHtml(forma)}" aria-label="${escapeHtml(ariaLabel)}">` +
     linhaPreco +
-    `<a class="btn btn-green" href="${escapeHtml(href)}">${escapeHtml(rotulo)}</a>` +
+    `<a class="btn btn-green" href="${escapeHtml(href)}"${relSaida}>${escapeHtml(rotulo)}</a>` +
     `</aside>`
   );
 }
@@ -625,7 +626,7 @@ export const estilosRevista = `
   .rota-card-k{font-size:12px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--muted-2);}
   .rota-card-tit{font-family:var(--serif);font-size:24px;line-height:1.1;letter-spacing:-.4px;font-weight:400;}
   .rota-card-txt{font-size:14px;line-height:1.45;color:var(--muted);flex:1;}
-  .rota-card-cta{font-size:14px;font-weight:700;color:var(--accent-ink,var(--green-2));}
+  .rota-card-cta{display:inline-flex;align-items:center;min-height:44px;font-size:14px;font-weight:700;color:var(--accent-ink,var(--green-2));}
   .rotas-ever-mais{margin:20px 0 0;}
   .voos-lista{list-style:none;margin:0;padding:0;display:grid;gap:14px;}
   .voos-item a{display:grid;gap:6px;padding:18px 20px;border:1px solid var(--border);border-radius:var(--r-lg);background:var(--surface);color:var(--text);transition:border-color .2s,transform .2s;}
@@ -640,7 +641,6 @@ export const estilosRevista = `
   .rota-ctas{display:flex;flex-wrap:wrap;gap:10px;margin-top:24px;}
   .rota-cta-principal{min-height:48px;padding:14px 22px;font-size:16px;}
   .rota-aviso{margin-top:14px;font-size:13px;color:var(--muted);max-width:62ch;}
-  .rota-card-cta{display:inline-flex;align-items:center;min-height:44px;}
   .rota-card:focus-visible{outline:3px solid var(--green);outline-offset:2px;}
   .rota-faq{padding-top:8px;padding-bottom:40px;}
   .rota-faq h2{margin:0 0 16px;font-size:28px;}

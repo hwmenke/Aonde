@@ -90,6 +90,7 @@ import {
   gradeRotasHtml,
   guiaDaRota,
   hrefBuscaParceiro,
+  hrefRota,
   listarRotas,
   rotaPorSlug,
   rotuloCidade,
@@ -2532,7 +2533,7 @@ export function renderOffersPage(
       (tipoAtivo ? ` do tipo <strong>${escapeHtml(tipoAtivo)}</strong>` : "");
     cards =
       `<p class="feed-vazio" role="status">Nenhum achado${partes} hoje. ` +
-      `<a href="/ofertas">Limpar filtros</a> para ver todos, ou <a href="/alertas">crie um alerta grátis</a> e a gente avisa quando aparecer um.</p>`;
+      `<a href="/ofertas">Limpar filtros</a> para ver todos, <a href="/voos">pesquise uma rota</a> ou <a href="/alertas">crie um alerta grátis</a> e a gente avisa quando aparecer um.</p>`;
   }
 
   const contagem = filtered.length === 1 ? "1 oferta ativa" : `${filtered.length} ofertas ativas`;
@@ -3545,6 +3546,7 @@ export function renderDestinosIndexPage() {
         `<span class="voos-item-k">${escapeHtml((d.iatas || []).join(" · ") || d.pais || "")}</span>` +
         `<strong>${escapeHtml(d.nome)}</strong>` +
         `<span>${escapeHtml(d.resumo)}</span>` +
+        `<span class="voos-item-cta">Ver guia do destino →</span>` +
         `</a></li>`
       );
     })
@@ -3602,14 +3604,17 @@ export function renderDestinoPage(id, { hoje } = {}) {
     `<p class="map-sub">${escapeHtml(d.resumo)}</p>` +
     `<p class="rota-ctas">` +
     (busca
-      ? `<a class="btn btn-green" href="${escapeHtml(busca)}" rel="nofollow" data-evento="saida" data-local="lista" data-alvo="voo:${escapeHtml(primeira.origem)}-${escapeHtml(primeira.destino)}">Ver preço atual no Aviasales →</a> `
+      ? `<a class="btn btn-green rota-cta-principal" href="${escapeHtml(busca)}" rel="nofollow" data-evento="saida" data-local="lista" data-alvo="voo:${escapeHtml(primeira.origem)}-${escapeHtml(primeira.destino)}">Ver preço atual no Aviasales →</a> `
       : "") +
     (guia
       ? `<a class="btn btn-ghost" href="/guias/${escapeHtml(guia.id)}">Roteiro de 5 dias →</a> `
       : "") +
-    `<a class="btn btn-ghost" href="/voos">Ver rotas →</a>` +
+    (primeira && hrefRota(primeira.origem, primeira.destino)
+      ? `<a class="btn btn-ghost" href="${escapeHtml(hrefRota(primeira.origem, primeira.destino))}">Ver a rota →</a>`
+      : `<a class="btn btn-ghost" href="/voos">Ver rotas →</a>`) +
     `</p>` +
-    `<p class="rota-aviso">Nesta página não há tarifa. O botão abre a busca do parceiro com atribuição <code>?pagina=</code> para o Aonde registrar o clique.</p>` +
+    `<p class="rota-aviso">A reserva é no site do parceiro. O Aonde registra o clique e pode receber comissão, sem custo extra para você. ` +
+    `<a href="/alertas">Crie um alerta grátis</a> se quiser aviso quando a tarifa baixar.</p>` +
     `</section>` +
     `<section class="wrap section destino-bloco" id="quando-ir">` +
     `<h2 class="destino-h2">Quando ir</h2>` +
@@ -3646,6 +3651,16 @@ export function renderDestinoPage(id, { hoje } = {}) {
           sub: "Sem preço inventado — só o caminho até o parceiro.",
           max: 6,
         })}</section>`
+      : "") +
+    (busca
+      ? barraDaOfertaHtml({
+          href: busca,
+          rotulo: "Ver preço no Aviasales →",
+          forma: ".rota-cta-principal",
+          ariaLabel: "Pesquisar preço deste destino",
+          sub: d.nome,
+          datas: "Tarifa atual no parceiro",
+        })
       : "") +
     `</main>` +
     siteFooter();
@@ -4509,7 +4524,7 @@ export function renderAlertsPage() {
     `</div>` +
     `<div>` +
     `<label class="news-label" for="alertas-signup-destino">Destino (opcional)</label>` +
-    `<input id="alertas-signup-destino" name="destino" autocomplete="off" maxlength="3" placeholder="REC" inputmode="text" spellcheck="false" aria-describedby="alertas-destino-dica">` +
+    `<input id="alertas-signup-destino" name="destino" autocomplete="off" maxlength="3" placeholder="REC" inputmode="text" spellcheck="false" autocapitalize="characters" pattern="[A-Za-z]{3}" aria-describedby="alertas-destino-dica">` +
     `<span class="help-fine" id="alertas-destino-dica">Código IATA de 3 letras, se quiser uma rota específica.</span>` +
     `</div>` +
     `</div>` +
@@ -4570,6 +4585,8 @@ export function renderNotFoundPage({ caminho = "" } = {}) {
     }. O site continua inteiro — é só escolher por onde seguir.</p>` +
     `<p class="nf-saidas">` +
     `<a class="btn btn-green" href="/ofertas">Ver os achados de hoje →</a> ` +
+    `<a class="btn btn-ghost" href="/voos">Rotas populares</a> ` +
+    `<a class="btn btn-ghost" href="/destinos">Destinos</a> ` +
     `<a class="btn btn-ghost" href="/guias">Roteiros de 5 dias</a> ` +
     `<a class="btn btn-ghost" href="/">Página inicial</a>` +
     `</p>` +
@@ -4808,7 +4825,7 @@ export function renderMapPage({ apiKey = "" } = {}) {
     `<section class="wrap map-head">` +
     `<p class="eyebrow eyebrow--green">Explore o mundo</p>` +
     `<h1 class="map-title">Onde a gente já tem roteiro pronto</h1>` +
-    `<p class="map-sub">Navegue pelo mapa e clique num destino para abrir o roteiro de 5 dias, dia a dia, com onde comer.</p>` +
+    `<p class="map-sub">Navegue pelo mapa e clique num destino para abrir o roteiro de 5 dias, dia a dia, com onde comer. Para quando ir, aeroportos e visto, veja os <a href="/destinos">guias de planejamento</a>.</p>` +
     `</section>`;
 
   let panel;

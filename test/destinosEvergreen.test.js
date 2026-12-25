@@ -2,7 +2,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 
@@ -36,7 +36,7 @@ async function withServer(t) {
     else process.env.AONDE_DATA_DIR = original;
     await rm(dir, { recursive: true, force: true });
   });
-  return `http://127.0.0.1:${server.address().port}`;
+  return { base: `http://127.0.0.1:${server.address().port}`, dir };
 }
 
 function extractJsonLd(html) {
@@ -115,6 +115,10 @@ test("renderDestinoPage: CTA com pagina=, JSON-LD valido, sem preco", () => {
   assert.ok(objs.some((o) => o["@type"] === "BreadcrumbList"));
   assert.ok(!objs.some((o) => o["@type"] === "Product" || o["@type"] === "AggregateOffer"));
   assert.doesNotMatch(html, /R\$\s*[\d.]+/);
+  assert.match(html, /class="btn btn-green rota-cta-principal"/);
+  assert.match(html, /class="det-barra"[^>]*data-barra-fixa="\.rota-cta-principal"/);
+  assert.match(html, /href="\/alertas"/);
+  assert.doesNotMatch(html, /<code>\?pagina=/);
 });
 
 test("renderDestinosIndexPage lista o catalogo", () => {
@@ -122,12 +126,16 @@ test("renderDestinosIndexPage lista o catalogo", () => {
   assert.match(html, /Destinos para planejar/);
   assert.match(html, /\/destinos\/orlando/);
   assert.match(html, /\/destinos\/buenos-aires/);
+  assert.match(html, /class="voos-item-cta">Ver guia do destino →/);
   assert.match(html, /hreflang="pt-BR"/);
 });
 
 test("rota evergreen aponta para destino e mantem pagina= no CTA", () => {
   const html = renderRotaPage("gru-mco");
   assert.match(html, /\/destinos\/orlando/);
+  assert.match(html, /Guia de Orlando/);
+  assert.match(html, /class="btn btn-green rota-cta-principal"/);
+  assert.match(html, /class="det-barra"[^>]*data-barra-fixa="\.rota-cta-principal"/);
   assert.match(html, /\/saida\/voo\?[^"]*pagina=%2Fvoos%2Fgru-mco|pagina=\/voos\/gru-mco/);
   assert.match(html, /hreflang="pt-BR"/);
 });
@@ -138,7 +146,7 @@ test("indice de rotas inclui bloco de destinos", () => {
 });
 
 test("GET /destinos, /destinos/orlando e sitemap", async (t) => {
-  const base = await withServer(t);
+  const { base } = await withServer(t);
   const idx = await fetch(`${base}/destinos`);
   assert.equal(idx.status, 200);
   assert.match(await idx.text(), /orlando/);
@@ -159,4 +167,15 @@ test("GET /destinos, /destinos/orlando e sitemap", async (t) => {
   assert.match(xml, /\/voos\/gru-nat</);
   assert.match(xml, /\/voos\/gig-eze</);
   assert.match(xml, /\/voos\/gru-jfk</);
+});
+
+test("GET /saida/voo a partir de /destinos/orlando grava pagina no JSONL", async (t) => {
+  const { base, dir } = await withServer(t);
+  const res = await fetch(
+    `${base}/saida/voo?origem=GRU&destino=MCO&ida=2027-03-01&volta=2027-03-08&pagina=/destinos/orlando`
+  );
+  assert.equal(res.status, 200);
+  const aff = await readFile(path.join(dir, "affiliate_clicks.jsonl"), "utf8");
+  assert.match(aff, /"page":"\/destinos\/orlando"/);
+  assert.match(aff, /"route":"GRU-MCO"/);
 });
