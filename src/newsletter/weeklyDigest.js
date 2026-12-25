@@ -1,0 +1,163 @@
+// ---------------------------------------------------------------------------
+// RESUMO SEMANAL — melhores ofertas/rotas JA PUBLICADAS.
+//
+// Regra dura do produto: NUNCA inventar preco. Se o store nao tem ofertas
+// publicadas, o digest nao envia nada (ok: true, enviados: 0, motivo
+// "sem_ofertas"). A curadoria editorial de aondeContent NAO entra aqui — so
+// o que passou pelo fluxo de publicacao.
+// ---------------------------------------------------------------------------
+
+import { listOffers } from "../store/offersStore.js";
+import { listSubscribers, hashEmail } from "./subscriberStore.js";
+import { buildWeeklyDigestEmail } from "./emailTemplates.js";
+import { enviarEmail, provedorConfigurado } from "./sender.js";
+import { attributedOfferUrl } from "./attribution.js";
+import { getConfig } from "../config.js";
+import { cidadeDoIata } from "../render/aeroportos.js";
+
+/**
+ * Escolhe ate `limite` ofertas publicadas, preferindo a origem do assinante
+ * e depois as mais baratas. Puro sobre a lista recebida.
+ *
+ * @param {object[]} ofertas
+ * @param {{origemPreferida?: string|null, limite?: number}} [opts]
+ */
+export function selecionarOfertasDigest(ofertas, { origemPreferida = null, limite = 5 } = {}) {
+  const pub = (Array.isArray(ofertas) ? ofertas : []).filter(
+    (o) =>
+      o &&
+      o.status === "publicada" &&
+      typeof o.preco_centavos === "number" &&
+      o.preco_centavos > 0 &&
+      o.origem &&
+      o.destino
+  );
+  const pref = origemPreferida ? String(origemPreferida).toUpperCase() : null;
+  const ordenadas = [...pub].sort((a, b) => {
+    if (pref) {
+      const aMatch = String(a.origem).toUpperCase() === pref ? 0 : 1;
+      const bMatch = String(b.origem).toUpperCase() === pref ? 0 : 1;
+      if (aMatch !== bMatch) return aMatch - bMatch;
+    }
+    return a.preco_centavos - b.preco_centavos;
+  });
+  // Dedup por rota ORIGEM-DESTINO (fica a mais barata).
+  const visto = new Set();
+  const escolhidas = [];
+  for (const o of ordenadas) {
+    const chave = `${String(o.origem).toUpperCase()}-${String(o.destino).toUpperCase()}`;
+    if (visto.has(chave)) continue;
+    visto.add(chave);
+    escolhidas.push(o);
+    if (escolhidas.length >= limite) break;
+  }
+  return escolhidas;
+}
+
+function labelSemana(agora = new Date()) {
+  try {
+    return new Intl.DateTimeFormat("pt-BR", {
+      day: "2-digit",
+      month: "short",
+    }).format(agora);
+  } catch {
+    return "";
+  }
+}
+
+/**
+ * Envia o digest para assinantes confirmados (e-mail). Dry-run quando nao ha
+ * provedor de e-mail: nao finge envio.
+ *
+ * @returns {Promise<{ok:boolean, candidatos:number, enviados:number, pulados:number, falhas:number, modo:string, motivo?:string}>}
+ */
+export async function enviarDigestSemanal({
+  limitePorPessoa = 5,
+  agora = new Date(),
+  ofertas = null,
+  assinantes = null,
+  enviar = enviarEmail,
+} = {}) {
+  const prov = provedorConfigurado();
+  const modo = !prov || prov.erro ? "registro" : prov.nome;
+
+  const storeOffers = ofertas != null ? ofertas : listOffers({ status: "publicada" });
+  const pool = selecionarOfertasDigest(storeOffers, { limite: 40 });
+  if (!pool.length) {
+    return {
+      ok: true,
+      candidatos: 0,
+      enviados: 0,
+      pulados: 0,
+      falhas: 0,
+      modo,
+      motivo: "sem_ofertas",
+    };
+  }
+
+  const subs = (assinantes != null ? assinantes : listSubscribers()).filter(
+    (s) => s && s.email && s.double_optin_confirmed && !s.unsubscribed_at
+  );
+
+  const base = getConfig().siteUrl;
+  const semana = labelSemana(agora);
+  let enviados = 0;
+  let pulados = 0;
+  let falhas = 0;
+
+  for (const sub of subs) {
+    const escolhidas = selecionarOfertasDigest(pool, {
+      origemPreferida: sub.origem_preferida,
+      limite: limitePorPessoa,
+    });
+    if (!escolhidas.length) {
+      pulados++;
+      continue;
+    }
+
+    const payload = escolhidas.map((o) => ({
+      origem: o.origem,
+      destino: o.destino,
+      cidade: o.cidade || cidadeDoIata(o.destino) || "",
+      precoCentavos: o.preco_centavos,
+      offerUrl: attributedOfferUrl(base, o.id, {
+        medium: "email",
+        campaign: "weekly-digest",
+        content: o.id,
+      }),
+    }));
+
+    const { assunto, textoPlano, html } = buildWeeklyDigestEmail({
+      email: sub.email,
+      origemPreferida: sub.origem_preferida,
+      ofertas: payload,
+      unsubscribeUrl: `${base}/api/newsletter/unsubscribe?email=${encodeURIComponent(sub.email)}`,
+      semanaLabel: semana,
+    });
+
+    const r = await enviar({ para: sub.email, assunto, textoPlano, html });
+    if (r && r.ok) {
+      enviados++;
+    } else if (r && r.estado === "sem_provedor") {
+      // Modo registro: conta como pulado, nao como falha — nao ha o que reenviar
+      // ate o Caspar ligar o provedor.
+      pulados++;
+    } else if (r && r.estado === "falha_temporaria") {
+      falhas++;
+    } else {
+      pulados++;
+    }
+    // emailHash so para deixar rastreavel em testes sem PII no retorno.
+    void hashEmail(sub.email);
+  }
+
+  return {
+    ok: true,
+    candidatos: subs.length,
+    enviados,
+    pulados,
+    falhas,
+    modo,
+    motivo: modo === "registro" ? "sem_provedor" : undefined,
+  };
+}

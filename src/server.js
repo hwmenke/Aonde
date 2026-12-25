@@ -94,6 +94,8 @@ import {
   enviarConfirmacaoOptin,
   enviarConfirmacaoNovaRota,
 } from "./newsletter/optinMail.js";
+import { enviarEmail, suprimir } from "./newsletter/sender.js";
+import { buildWelcomeEmail } from "./newsletter/emailTemplates.js";
 import { validarConsulta } from "./flights/consulta.js";
 import { viagemAindaVale, offersParaEscolha } from "./offers/elegibilidade.js";
 import { catalogoDescoberta } from "./render/descoberta.js";
@@ -545,7 +547,23 @@ async function handleNewsletterSubscribe(req, res) {
     else sendJson(res, 400, { error: parsed.error });
     return;
   }
-  const { email, whatsapp, origem, destino, precoAlvoCentavos } = parsed.body || {};
+  const body = parsed.body || {};
+  const { email, whatsapp, origem, destino } = body;
+  // Formulario de /alertas manda preco em reais (UX); a API interna usa centavos.
+  let precoAlvoCentavos = body.precoAlvoCentavos;
+  if (
+    (precoAlvoCentavos === undefined || precoAlvoCentavos === null || precoAlvoCentavos === "") &&
+    body.precoAlvoReais !== undefined &&
+    body.precoAlvoReais !== null &&
+    String(body.precoAlvoReais).trim() !== ""
+  ) {
+    const reais = Number(String(body.precoAlvoReais).replace(",", "."));
+    if (Number.isFinite(reais) && reais > 0) {
+      precoAlvoCentavos = Math.round(reais * 100);
+    } else {
+      precoAlvoCentavos = body.precoAlvoReais; // deixa o store rejeitar com mensagem clara
+    }
+  }
   const newsletterContext = {
     email: typeof email === "string" ? email : "",
     origem: typeof origem === "string" ? origem : "GRU",
@@ -685,10 +703,41 @@ function handleConfirmRota(req, res, url) {
   sendJson(res, 200, { ok: true, message: "Rota confirmada. O alerta passa a valer para essa inscrição." });
 }
 
+function agendarEmailBoasVindas(subscriber) {
+  if (!envioDeEmailDisponivel() || !subscriber || !subscriber.email) return;
+  const base = String(getConfig().siteUrl || "").replace(/\/+$/, "");
+  const pending = subscriber.pending_alert || {};
+  try {
+    const { assunto, textoPlano, html } = buildWelcomeEmail({
+      email: subscriber.email,
+      origem: subscriber.origem_preferida,
+      destino: pending.destino || null,
+      precoAlvoCentavos: pending.preco_alvo_centavos || null,
+      unsubscribeUrl: `${base}/api/newsletter/unsubscribe?email=${encodeURIComponent(subscriber.email)}`,
+    });
+    // Fire-and-forget: a pagina de confirmacao nao espera a rede.
+    Promise.resolve(enviarEmail({ para: subscriber.email, assunto, textoPlano, html })).catch((err) => {
+      console.error(
+        "[aonde-affiliates] Falha ao enviar e-mail de boas-vindas:",
+        err && err.message
+      );
+    });
+  } catch (err) {
+    console.error(
+      "[aonde-affiliates] Não foi possível montar o e-mail de boas-vindas:",
+      err && err.message
+    );
+  }
+}
+
 function handleNewsletterConfirm(req, res, url) {
   const token = url.searchParams.get("token");
   const result = confirmNewsletter(token);
-  if (result.ok) activatePendingAlert(result.subscriber);
+  if (result.ok) {
+    // Boas-vindas ANTES de limpar pending_alert (o template usa destino/preço).
+    agendarEmailBoasVindas(result.subscriber);
+    activatePendingAlert(result.subscriber);
+  }
   // Este link e aberto no navegador (vindo do e-mail): quando o cliente aceita
   // HTML, devolvemos uma pagina de verdade; senao, mantemos o contrato JSON.
   const wantsHtml = (req.headers.accept || "").includes("text/html");
@@ -724,6 +773,13 @@ async function handleNewsletterUnsubscribe(req, res) {
     if (veioDeForm) sendHtml(res, 400, renderNewsletterStatusPage({ ok: false, error: result.error }));
     else sendJson(res, 400, { error: result.error });
     return;
+  }
+  // Lista de supressao: garante que o worker nao tente reenviar mesmo se
+  // sobrar linha na fila. Idempotente; e-mail invalido ja foi rejeitado acima.
+  try {
+    if (typeof email === "string" && email.trim()) suprimir(email, "descadastro");
+  } catch {
+    /* nunca derruba o descadastro */
   }
   // Idempotente e sem vazar existencia: sempre a mesma resposta.
   if (veioDeForm) {

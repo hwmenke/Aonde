@@ -9,6 +9,9 @@
 // o worker duas vezes seguidas NAO reenvia o que ja saiu. Isso importa porque
 // o cron pode disparar em paralelo com uma execucao manual, e e-mail repetido
 // e a forma mais rapida de perder um assinante.
+//
+// CANAIS: item.canal === "whatsapp" vai para whatsappSender (dry-run sem
+// credenciais); o restante continua em e-mail.
 // ---------------------------------------------------------------------------
 
 import { readFileSync, writeFileSync, openSync, closeSync, writeSync, unlinkSync, existsSync, statSync } from "node:fs";
@@ -19,6 +22,13 @@ import { enviarEmail, provedorConfigurado } from "./sender.js";
 import { buildPriceAlertEmail } from "./emailTemplates.js";
 import { listSubscribers, hashEmail } from "./subscriberStore.js";
 import { getConfig } from "../config.js";
+import { attributedOfferUrl } from "./attribution.js";
+import {
+  enviarWhatsapp,
+  montarTextoAlertaWhatsapp,
+  provedorWhatsappConfigurado,
+} from "./whatsappSender.js";
+import { formatBRL } from "../render/texto.js";
 
 function arquivoFila() {
   return path.join(resolveDataDir(), "alert_queue.jsonl");
@@ -140,13 +150,17 @@ export async function processarFila({ limite = 200, agora = new Date() } = {}) {
 }
 
 async function processarFilaInterna({ limite = 200, agora = new Date() } = {}) {
+  void agora;
   const linhas = lerFila();
   const jaFeitos = lerCheckpoint();
   const pendentes = linhas.slice(jaFeitos, jaFeitos + limite);
   const estados = lerEstados();
 
-  const prov = provedorConfigurado();
-  const modo = !prov || prov.erro ? "registro" : prov.nome;
+  const provEmail = provedorConfigurado();
+  const provWa = provedorWhatsappConfigurado();
+  // `modo` permanece o do e-mail (compat com scripts/enviar-alertas.js e testes).
+  const modo = !provEmail || provEmail.erro ? "registro" : provEmail.nome;
+  const modoWhatsapp = !provWa || provWa.erro ? "registro" : provWa.nome;
 
   let enviados = 0;
   let pulados = 0;
@@ -176,25 +190,64 @@ async function processarFilaInterna({ limite = 200, agora = new Date() } = {}) {
     const sub = assinantePorHash(item.subscriberEmailHash, assinantes);
     // Assinante apagado, descadastrado ou com a PII removida: nao ha para quem
     // mandar, e isso NAO e falha — e o sistema respeitando o descadastro.
-    if (!sub || !sub.email || !sub.double_optin_confirmed || sub.unsubscribed_at) {
+    if (!sub || !sub.double_optin_confirmed || sub.unsubscribed_at) {
       pulados++;
       continue;
     }
 
+    const canal = String(item.canal || "email").toLowerCase();
+    const base = getConfig().siteUrl;
+    const origem = item.offerRoute ? String(item.offerRoute).split("-")[0] : sub.origem_preferida;
+    const destino = item.offerRoute ? String(item.offerRoute).split("-")[1] : null;
+    const offerUrl = attributedOfferUrl(base, item.offerId, {
+      medium: canal === "whatsapp" ? "whatsapp" : "email",
+      campaign: "price-alert",
+      content: item.offerId || null,
+    });
+    const unsubscribeUrl = sub.email
+      ? `${base}/api/newsletter/unsubscribe?email=${encodeURIComponent(sub.email)}`
+      : `${base}/alertas`;
+
     estados[chave] = "reivindicado";
     gravarEstados(estados);
 
-    const base = getConfig().siteUrl;
-    const { assunto, textoPlano, html } = buildPriceAlertEmail({
-      email: sub.email,
-      origem: item.offerRoute ? String(item.offerRoute).split("-")[0] : sub.origem_preferida,
-      destino: item.offerRoute ? String(item.offerRoute).split("-")[1] : null,
-      precoCentavos: item.precoCentavos,
-      offerUrl: item.offerId ? `${base}/ofertas/${encodeURIComponent(item.offerId)}` : base,
-      unsubscribeUrl: `${base}/api/newsletter/unsubscribe?email=${encodeURIComponent(sub.email)}`,
-    });
+    let r;
+    if (canal === "whatsapp") {
+      if (!sub.whatsapp) {
+        pulados++;
+        estados[chave] = "pulado";
+        gravarEstados(estados);
+        continue;
+      }
+      const texto = montarTextoAlertaWhatsapp({
+        origem,
+        destino,
+        precoLabel: formatBRL(item.precoCentavos),
+        offerUrl,
+      });
+      r = await enviarWhatsapp({
+        para: sub.whatsapp,
+        texto,
+        emailHash: item.subscriberEmailHash,
+      });
+    } else {
+      if (!sub.email) {
+        pulados++;
+        estados[chave] = "pulado";
+        gravarEstados(estados);
+        continue;
+      }
+      const { assunto, textoPlano, html } = buildPriceAlertEmail({
+        email: sub.email,
+        origem,
+        destino,
+        precoCentavos: item.precoCentavos,
+        offerUrl,
+        unsubscribeUrl,
+      });
+      r = await enviarEmail({ para: sub.email, assunto, textoPlano, html });
+    }
 
-    const r = await enviarEmail({ para: sub.email, assunto, textoPlano, html });
     if (r.ok) {
       enviados++;
       estados[chave] = "enviado";
@@ -204,10 +257,19 @@ async function processarFilaInterna({ limite = 200, agora = new Date() } = {}) {
       // rodada ela e retentada, em vez de ser perdida.
       delete estados[chave];
       gravarEstados(estados);
-      console.error("[aonde-affiliates] Falha temporária ao enviar alerta; a linha volta para a fila.", r.motivo || r.estado || "");
+      console.error(
+        "[aonde-affiliates] Falha temporária ao enviar alerta; a linha volta para a fila.",
+        r.motivo || r.estado || ""
+      );
       falhas++;
       processadas--;
       break;
+    } else if (r.estado === "sem_provedor") {
+      // Dry-run: credenciais ausentes. Avanca o checkpoint para nao travar a
+      // fila, mas NAO marca como enviado — o log do canal registra o dry-run.
+      estados[chave] = "registro";
+      gravarEstados(estados);
+      pulados++;
     } else {
       estados[chave] = "falha";
       gravarEstados(estados);
@@ -225,6 +287,7 @@ async function processarFilaInterna({ limite = 200, agora = new Date() } = {}) {
     pulados,
     falhas,
     modo,
+    modoWhatsapp,
     pendentesRestantes: Math.max(0, linhas.length - (jaFeitos + processadas)),
   };
 }

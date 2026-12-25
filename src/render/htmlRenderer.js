@@ -4294,10 +4294,38 @@ export function renderTermsPage() {
 export function renderAlertsPage() {
   const body =
     `<main id="conteudo" tabindex="-1">` +
-    `<section class="wrap map-head"><p class="eyebrow eyebrow--green">Sua inscrição</p>` +
-    `<h1 class="map-title">Gerenciar meus alertas</h1>` +
-    `<p class="map-sub">Alertas de preço chegam só para quem confirmou a inscrição pelo link que enviamos por e-mail. Cancele quando quiser abaixo.</p></section>` +
-    `<section class="wrap section">` +
+    `<section class="wrap map-head"><p class="eyebrow eyebrow--green">Alertas de preço</p>` +
+    `<h1 class="map-title">Receba quando a passagem baixar</h1>` +
+    `<p class="map-sub">Escolha a rota e, se quiser, um preço máximo. Enviamos um link de confirmação por e-mail — sem clicar nele, nada é enviado (LGPD). WhatsApp é opcional e só depois da confirmação.</p></section>` +
+    `<section class="wrap section alerts-signup-section">` +
+    `<form class="alerts-form alerts-form--signup" data-newsletter action="/api/newsletter/subscribe" method="post" aria-describedby="alertas-lgpd">` +
+    `<label class="news-label" for="alertas-signup-email">Seu e-mail</label>` +
+    `<input id="alertas-signup-email" name="email" type="email" required autocomplete="email" inputmode="email" placeholder="nome@exemplo.com.br">` +
+    `<label class="news-label" for="alertas-signup-whatsapp">WhatsApp (opcional)</label>` +
+    `<input id="alertas-signup-whatsapp" name="whatsapp" autocomplete="tel" inputmode="tel" placeholder="(11) 91234-5678">` +
+    `<div class="alerts-form-row">` +
+    `<div>` +
+    `<label class="news-label" for="alertas-signup-origem">Cidade de saída</label>` +
+    `<select id="alertas-signup-origem" name="origem" autocomplete="off" required>${originOptionsHtml("GRU")}</select>` +
+    `</div>` +
+    `<div>` +
+    `<label class="news-label" for="alertas-signup-destino">Destino (opcional)</label>` +
+    `<input id="alertas-signup-destino" name="destino" autocomplete="off" maxlength="3" placeholder="REC" inputmode="text" spellcheck="false" aria-describedby="alertas-destino-dica">` +
+    `<span class="help-fine" id="alertas-destino-dica">Código IATA de 3 letras, se quiser uma rota específica.</span>` +
+    `</div>` +
+    `</div>` +
+    `<label class="news-label" for="alertas-signup-preco">Preço máximo (R$, opcional)</label>` +
+    `<input id="alertas-signup-preco" name="precoAlvoReais" type="number" min="1" step="1" inputmode="numeric" placeholder="ex.: 800">` +
+    `<p class="news-whatsapp-note news-whatsapp-note--claro" id="alertas-lgpd">Ao continuar, você pede para receber alertas do Aonde. O consentimento LGPD só vale depois que você confirmar o link no e-mail. Sem confirmação, nada é enviado. Política em <a href="/privacidade">/privacidade</a>.</p>` +
+    `<button class="btn btn-green" type="submit">Criar alerta de preço</button>` +
+    `<span class="news-fine news-fine--claro">Grátis. Sem spam. Cancele quando quiser.</span>` +
+    `<p class="news-msg news-msg--claro" data-newsletter-msg role="status" aria-live="polite" hidden></p>` +
+    `<noscript><p class="help-fine">Sem JavaScript o formulário também funciona: abrimos uma página de confirmação.</p></noscript>` +
+    `</form>` +
+    `</section>` +
+    `<section class="wrap section alerts-unsub-section">` +
+    `<h2 class="det-h2">Cancelar inscrição</h2>` +
+    `<p class="map-sub">Já está inscrito e quer parar? Use o e-mail cadastrado. Também dá pelo link de cada mensagem.</p>` +
     `<form class="alerts-form" data-unsubscribe action="/api/newsletter/unsubscribe" method="post">` +
     `<label class="unsub-lab" for="alertas-email">E-mail cadastrado</label>` +
     `<input id="alertas-email" name="email" type="email" required autocomplete="email" inputmode="email" placeholder="nome@exemplo.com.br">` +
@@ -4305,11 +4333,10 @@ export function renderAlertsPage() {
     `<p class="news-msg news-msg--claro" data-unsubscribe-msg role="status" aria-live="polite" hidden></p>` +
     `<noscript><p class="help-fine">Sem JavaScript, o botão também funciona: o cancelamento abre uma página de confirmação.</p></noscript>` +
     `</form>` +
-    `<p class="help-fine">Quer mudar a rota ou o preço-alvo em vez de cancelar tudo? Fale com a gente pelo <strong>${escapeHtml(telLabel())}</strong> ou pela <a href="/ajuda">Central de ajuda</a> — ajustamos manualmente por enquanto.</p>` +
     `</section></main>` +
     siteFooter();
   return htmlDocument({ title: "Alertas de preço · Aonde", body, script: enhancementScript(), canonical: "/alertas",
-    description: "Avisamos por e-mail quando a passagem da sua rota ficar mais barata. Sem frequência fixa, sem spam, cancela quando quiser." });
+    description: "Crie um alerta com rota e preço máximo. Confirmamos por e-mail (LGPD). Sem spam, cancela quando quiser." });
 }
 
 /**
@@ -4855,8 +4882,15 @@ function enhancementScript() {
       var body={email:email};
       if(form.whatsapp&&form.whatsapp.value)body.whatsapp=form.whatsapp.value;
       if(form.origem&&form.origem.value)body.origem=form.origem.value;
-      if(form.destino&&form.destino.value)body.destino=form.destino.value;
+      if(form.destino&&form.destino.value){
+        var dest=String(form.destino.value).trim().toUpperCase();
+        if(dest)body.destino=dest;
+      }
       if(form.precoAlvoCentavos&&form.precoAlvoCentavos.value)body.precoAlvoCentavos=Number(form.precoAlvoCentavos.value);
+      else if(form.precoAlvoReais&&form.precoAlvoReais.value){
+        var reais=Number(String(form.precoAlvoReais.value).replace(",","."));
+        if(reais>0)body.precoAlvoCentavos=Math.round(reais*100);
+      }
       ocupado=true;
       if(btn){btn.disabled=true;btn.setAttribute('aria-busy','true');btn.textContent='Enviando…';}
       fala('info','Enviando seu pedido…');
