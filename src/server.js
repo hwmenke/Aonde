@@ -75,6 +75,7 @@ import {
 import { renderExitFlightPage, montarBuscaAviasales } from "./render/exitFlight.js";
 import { OFFERS as CONTENT_OFFERS, GUIDES } from "./render/aondeContent.js";
 import { ROTAS_EVERGREEN, hrefRota } from "./render/rotasEvergreen.js";
+import { manifestoVoos3d } from "./render/voos3d.js";
 import { ofertaEncerrada, ofertasAtivas } from "./offerDeparture.js";
 import { buscarVoosAoVivo } from "./flights/buscarVoos.js";
 import { escolhaDoDia, pacoteDoDia, chaveDoDia } from "./daily/dailyPick.js";
@@ -935,6 +936,43 @@ function handleStyleAsset(res, pathname) {
   res.end(buf);
 }
 
+const VOOS3D_NOME = /^\/voos3d\/([a-z0-9][a-z0-9.-]*)\.([a-f0-9]{12})\.(js|json)$/;
+const voos3dComprimido = new Map();
+
+function handleVoos3d(res, pathname) {
+  if (!VOOS3D_NOME.test(pathname)) {
+    sendText(res, 400, "Nome de arquivo inválido", "text/plain; charset=utf-8");
+    return;
+  }
+  const item = manifestoVoos3d().arquivos.get(pathname);
+  if (!item) {
+    sendText(res, 404, "Arquivo não encontrado", "text/plain; charset=utf-8");
+    return;
+  }
+  let buf = item.buf;
+  let encoding = null;
+  if (item.comprimir) {
+    const pedido = negociarEncoding(res.aceitaEncoding);
+    const chave = `${pathname}:${pedido || "id"}`;
+    if (!voos3dComprimido.has(chave)) {
+      voos3dComprimido.set(chave, comprimir(pedido, item.buf, BROTLI_NIVEL_DINAMICO));
+    }
+    const comprimido = voos3dComprimido.get(chave);
+    buf = comprimido.buf;
+    encoding = comprimido.encoding;
+  }
+  res.writeHead(200, {
+    "Content-Type": item.tipo,
+    "Content-Length": buf.length,
+    ...(encoding ? { "Content-Encoding": encoding } : {}),
+    Vary: "Accept-Encoding",
+    "Cache-Control": "public, max-age=31536000, immutable",
+    ...securityHeaders(),
+    ...corsHeaders(),
+  });
+  res.end(buf);
+}
+
 function handleScriptAsset(res, pathname) {
   if (pathname !== scriptAssetPath()) {
     sendText(res, 404, "/* asset nao encontrado */", "application/javascript; charset=utf-8");
@@ -1429,6 +1467,17 @@ export function createServer() {
       }
       if (publicRead && pathname.startsWith("/assets/site-") && pathname.endsWith(".js")) {
         handleScriptAsset(res, pathname);
+        return;
+      }
+
+      // Globo/arco de rotas: arquivos com hash. ".." no URL cru e recusado.
+      const brutoVoos3d = String(req.url || "");
+      if (brutoVoos3d.includes("/voos3d") && (brutoVoos3d.includes("..") || /%2e%2e/i.test(brutoVoos3d))) {
+        sendText(res, 400, "Nome de arquivo inválido", "text/plain; charset=utf-8");
+        return;
+      }
+      if (publicRead && pathname.startsWith("/voos3d/")) {
+        handleVoos3d(res, pathname);
         return;
       }
 

@@ -33,8 +33,9 @@ test("globo 3D de arame no fundo da secao de roteiros", () => {
   assert.equal((home.match(/class="g3-par"/g) || []).length, 5, "5 paralelos");
   assert.ok(home.includes("g3-orbit-dot"), "ponto orbitando o globo");
   assert.ok(home.includes("g3Spin"), "keyframes de rotacao presentes");
-  // CSS 3D puro: nada de canvas/WebGL nem script de terceiro (a CSP barraria).
-  assert.ok(!/<canvas/.test(home), "sem canvas");
+  // O wireframe das secoes escuras continua CSS 3D puro (sem canvas proprio).
+  const bloco = home.slice(home.indexOf('class="globe3d"'), home.indexOf("g3-orbit-dot") + 80);
+  assert.ok(!/<canvas[\s>]/i.test(bloco), "globo de arame sem canvas");
   assert.ok(home.includes("transform-style:preserve-3d"), "usa 3D de verdade");
 });
 
@@ -45,13 +46,13 @@ test("cenario 3D das estacoes forra todas as paginas", () => {
     assert.equal((html.match(/class="s3-orb"/g) || []).length, 12, `${nome}: 3 esferas por estacao`);
     assert.ok(html.includes("s3-veil"), `${nome}: veu de legibilidade`);
   }
-  // 3D de verdade: perspectiva + profundidade, sem canvas/WebGL.
+  // 3D de verdade: perspectiva + profundidade. O unico <canvas> da home e o
+  // globo de rotas (voos3d), lazy e aria-hidden — nao o cenario das estacoes.
   assert.ok(home.includes("perspective:900px"), "perspectiva por estacao");
   assert.ok(/translateZ\(-\d+px\)/.test(home), "esferas em profundidades diferentes");
-  // Sem canvas/WebGL de verdade (o texto "canvas" aparece em .map-canvas, do
-  // container do Google Maps — por isso o teste olha o ELEMENTO e a chamada).
-  assert.ok(!/<canvas[\s>]/i.test(home), "nenhum elemento <canvas>");
-  assert.ok(!/getContext\s*\(/.test(home), "nenhum contexto 2d/WebGL criado");
+  const canvas = home.match(/<canvas[\s>][^>]*>/gi) || [];
+  assert.ok(canvas.every((c) => /voos3d-tela/.test(c) && /aria-hidden="true"/.test(c)), "canvas so no voos3d decorativo");
+  assert.ok(!/getContext\s*\(/.test(home), "nenhum contexto 2d/WebGL no HTML inline");
 });
 
 test("a estacao das cores segue o hemisferio SUL", () => {
