@@ -251,6 +251,19 @@ export async function getDestinationImageSafe(params = {}) {
 export { getDestinationImage, enrichOfferWithImage, enrichOffersWithImages };
 // Health-check de configuracao (sem rede) — ver src/health.js.
 export { validateConfig };
+export {
+  searchCachedFares,
+  searchLiveFares,
+  typicalFareFallback,
+  providerStatus,
+} from "./flights/fareProviders.js";
+export {
+  rotuloVistoEm,
+  camposDeStaleness,
+  tarifaAntiga,
+} from "./flights/staleness.js";
+export { feedCurado, filtrarOfertasReais } from "./offers/emptyFeed.js";
+export { isSafeRedirectUrl, isSafeInternalPath } from "./security/redirect.js";
 // Curadoria: historico de precos, monitor de tarifas, deteccao de erro de
 // tarifa, store de ofertas e API REST. Ver README (secao "Curadoria: historico,
 // monitoramento e API").

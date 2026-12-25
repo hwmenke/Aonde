@@ -33,9 +33,17 @@ pontos, os dois inegociáveis:
 git clone https://github.com/hwmenke/aonde.git
 cd aonde
 cp .env.example .env   # opcional — o site funciona sem nenhuma credencial
-node --test             # 960 testes, sem rede real
-node scripts/serve.js   # sobe o servidor (padrão: http://localhost:3333)
+npm ci && npm test     # suite completa, sem rede real / sem API paga
+node scripts/serve.js  # sobe o servidor (padrão: http://localhost:3333)
 ```
+
+Tarifas ao vivo (Travelpayouts + Amadeus): depois de preencher o `.env`,
+
+```bash
+npm run setup-fares    # valida credenciais sem chamar API paga
+```
+
+Detalhes, cron do monitor e lista de variáveis: [`docs/FARE-PIPELINE.md`](./docs/FARE-PIPELINE.md).
 
 Sem nenhuma variável de ambiente configurada, o site inteiro funciona: as
 ofertas e roteiros vêm do conteúdo editorial, o mapa cai para links de busca
@@ -134,9 +142,10 @@ Deploy one-click no Render (preferido) ou Railway: [`docs/DEPLOY-STAGING.md`](./
 node --test
 ```
 
-960 testes (14 pulados quando faltam Playwright ou os JPEGs de `public/og/` no checkout), sem
-chamada de rede real (tudo mockado via `setFetchImpl` em `src/http.js` ou servidor local em
-porta efêmera). A contagem vem do total de `node --test`; atualize-a quando ela mudar.
+986 testes (972 pass, 14 pulados quando faltam Playwright ou os JPEGs de `public/og/` no
+checkout), sem chamada de rede real (tudo mockado via `setFetchImpl` em `src/http.js` ou
+servidor local em porta efêmera). A contagem vem do total de `node --test`; atualize-a quando
+ela mudar.
 
 ## Configuração
 

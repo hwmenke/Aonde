@@ -8,6 +8,7 @@
 // pt-BR e apontam a variavel que falta e onde obte-la.
 
 import { getConfig } from "./config.js";
+import { providerStatus } from "./flights/fareProviders.js";
 
 /**
  * Valida a configuracao atual (env vars) de todos os parceiros, sem tocar a
@@ -17,7 +18,8 @@ import { getConfig } from "./config.js";
  *   ready: string[],
  *   partial: string[],
  *   notConfigured: string[],
- *   partners: Record<string, { ready: boolean, missing: string[], notes: string }>
+ *   partners: Record<string, { ready: boolean, missing: string[], notes: string }>,
+ *   farePipeline?: { travelpayouts: object, amadeus: object, liveSearchReady: boolean, monitorReady: boolean }
  * }}
  */
 export function validateConfig() {
@@ -25,6 +27,7 @@ export function validateConfig() {
 
   const partners = {
     travelpayouts: checkTravelpayouts(config.travelpayouts),
+    amadeus: checkAmadeus(config.amadeus),
     awin: checkAwin(config.awin),
     hurb: checkManual("hurb", config.hurb, {
       linkVar: "HURB_TRACKED_LINK",
@@ -59,7 +62,49 @@ export function validateConfig() {
     };
   }
 
-  return { ready, partial, notConfigured, partners: partnersPublic };
+  const fare = providerStatus();
+  const farePipeline = {
+    travelpayouts: fare.travelpayouts,
+    amadeus: fare.amadeus,
+    // Monitor (curadoria) precisa do token Travelpayouts.
+    monitorReady: fare.travelpayouts.canSearch,
+    // /resultados ao vivo precisa das credenciais Amadeus.
+    liveSearchReady: fare.amadeus.canSearch,
+    // Links de afiliado rastreaveis precisam do marker.
+    affiliateLinksReady: fare.travelpayouts.canAffiliateLinks,
+  };
+
+  return { ready, partial, notConfigured, partners: partnersPublic, farePipeline };
+}
+
+// -----------------------------------------------------------------------------
+// Amadeus Self-Service: client id + secret habilitam preco tipico (monitor
+// fallback) e Flight Offers Search (/resultados ao vivo).
+// -----------------------------------------------------------------------------
+function checkAmadeus(amadeus) {
+  const hasId = Boolean(amadeus && amadeus.clientId);
+  const hasSecret = Boolean(amadeus && amadeus.clientSecret);
+  const env = (amadeus && amadeus.env) || "test";
+
+  if (hasId && hasSecret) {
+    return {
+      status: "ready",
+      missing: [],
+      notes:
+        `Flight Offers Search (/resultados) e Flight Price Analysis (fallback do monitor) disponiveis. Ambiente: ${env}.`,
+    };
+  }
+
+  const missing = [];
+  if (!hasId) missing.push("AMADEUS_CLIENT_ID");
+  if (!hasSecret) missing.push("AMADEUS_CLIENT_SECRET");
+
+  return {
+    status: "notConfigured",
+    missing,
+    notes:
+      "Sem Amadeus, /resultados nao consulta tarifas ao vivo (mostra empty state / exemplos rotulados) e o monitor nao tem mediana externa. Cadastre em developers.amadeus.com (Self-Service).",
+  };
 }
 
 // -----------------------------------------------------------------------------

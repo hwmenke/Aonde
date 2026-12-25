@@ -107,7 +107,9 @@ Sem `TRAVELPAYOUTS_MARKER`, a busca Aviasales direta ainda funciona; o wrap `tp.
 
 ```bash
 # Gera rascunhos e enfileira alertas que casam regras confirmadas
-node scripts/monitor.js --routes GRU-MCO,GRU-EZE
+node scripts/setup-fares.js   # valida env sem chamar API paga
+node scripts/monitor.js --routes GRU-MCO,GRU-EZE --media-fallback amadeus
+# docs/FARE-PIPELINE.md — cron, staleness, empty feed, credenciais
 # Para pular a fila: --sem-alertas
 
 # Envio (modo registro sem provedor de e-mail — não finge envio)

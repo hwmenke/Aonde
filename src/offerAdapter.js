@@ -214,6 +214,14 @@ export function toOffer(deal, options = {}) {
   const precoCentavos = centavosFromPrice(deal.price);
   const { desconto_pct, economia_centavos } = computeDiscount(precoCentavos, options.mediaCentavos);
 
+  // Staleness: propaga o instante em que a tarifa foi vista (nunca inventa).
+  const vistoEm =
+    deal.visto_em ||
+    deal.foundAt ||
+    deal.found_at ||
+    options.vistoEm ||
+    null;
+
   return {
     id: options.id || `${(deal.origin || "").toLowerCase()}-${(deal.destination || "").toLowerCase()}`,
     origem: deal.origin,
@@ -233,6 +241,11 @@ export function toOffer(deal, options = {}) {
     // Para preencher com imagem real do Wikimedia, use enrichOfferWithImage.
     thumb_url: options.thumbUrl ?? null,
     status: options.status || "rascunho",
+    visto_em: vistoEm,
+    fonte_preco: deal.fonte_preco || options.fontePreco || null,
+    fonte_preco_em: deal.fonte_preco_em || null,
+    fontePreco: deal.fonte_preco || options.fontePreco || null,
+    fontePrecoEm: deal.fonte_preco_em || null,
   };
 }
 
