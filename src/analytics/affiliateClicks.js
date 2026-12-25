@@ -12,6 +12,8 @@ const PARCEIROS = new Set(["aviasales", "hurb", "passagens-promo", "awin", "outr
 const ALVO_RE = /^[A-Za-z0-9:_-]{1,80}$/;
 const ROTA_RE = /^[A-Z]{3}-[A-Z]{3}$/;
 const PAGINA_RE = /^\/[A-Za-z0-9/_-]{0,80}$/;
+/** Mesma lista fechada de src/render/saidaAfiliado.js — sem import cruzado. */
+const LOCAIS = new Set(["home", "feed", "oferta", "rota", "guia", "barra", "resultados", "lista"]);
 const MAX_LINHAS = 50_000;
 
 function arquivo() {
@@ -85,6 +87,12 @@ export function paginaDoPedido(req, url) {
   return "";
 }
 
+/** Superficie do CTA (?local=). Lista fechada; o resto vira "". */
+export function localDoPedido(url) {
+  const raw = url && typeof url.searchParams?.get === "function" ? url.searchParams.get("local") || "" : "";
+  return LOCAIS.has(raw) ? raw : "";
+}
+
 /**
  * Grava um clique. Rejeita campos estranhos; nunca persiste UA/IP/e-mail.
  * @returns {{ ok: boolean, motivo?: string }}
@@ -102,6 +110,8 @@ export function registrarCliqueAfiliado(evento, agora = new Date()) {
   const alvo = evento.alvo === undefined || evento.alvo === null ? "" : String(evento.alvo);
   if (alvo && !ALVO_RE.test(alvo)) return { ok: false, motivo: "alvo" };
   const kind = evento.kind === "oferta" || evento.kind === "busca" ? evento.kind : "busca";
+  const local = String(evento.local || "");
+  if (local && !LOCAIS.has(local)) return { ok: false, motivo: "local" };
 
   const when = agora instanceof Date && !Number.isNaN(agora.getTime()) ? agora : new Date();
   const linha = JSON.stringify({
@@ -111,6 +121,7 @@ export function registrarCliqueAfiliado(evento, agora = new Date()) {
     page,
     alvo,
     kind,
+    local,
   });
 
   try {
@@ -181,7 +192,7 @@ function bump(map, key) {
  * Agrega cliques entre [desde, ate) (Date). Default: semana ISO atual.
  * @returns {{ semana: string, desde: string, ate: string, total: number,
  *   porParceiro: Record<string,number>, porRota: Record<string,number>,
- *   porPagina: Record<string,number> }}
+ *   porPagina: Record<string,number>, porLocal: Record<string,number> }}
  */
 export function resumoSemanal({ desde, ate, agora = new Date() } = {}) {
   const start = desde instanceof Date && !Number.isNaN(desde.getTime()) ? desde : inicioSemanaIso(agora);
@@ -193,6 +204,7 @@ export function resumoSemanal({ desde, ate, agora = new Date() } = {}) {
   const porParceiro = {};
   const porRota = {};
   const porPagina = {};
+  const porLocal = {};
   let total = 0;
   for (const c of lerLinhas()) {
     const t = Date.parse(c.ts);
@@ -202,6 +214,8 @@ export function resumoSemanal({ desde, ate, agora = new Date() } = {}) {
     if (c.route) bump(porRota, c.route);
     if (c.page) bump(porPagina, c.page);
     else bump(porPagina, "(sem página)");
+    if (c.local) bump(porLocal, c.local);
+    else bump(porLocal, "(sem local)");
   }
   const sortDesc = (obj) =>
     Object.fromEntries(Object.entries(obj).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])));
@@ -213,6 +227,7 @@ export function resumoSemanal({ desde, ate, agora = new Date() } = {}) {
     porParceiro: sortDesc(porParceiro),
     porRota: sortDesc(porRota),
     porPagina: sortDesc(porPagina),
+    porLocal: sortDesc(porLocal),
   };
 }
 

@@ -77,7 +77,7 @@ test("roteiro nao aponta para oferta que ja embarcou", () => {
     for (const o of ofertasDoRoteiro(g, { dia: TUDO_EMBARCOU })) assert.ok(!ofertaEncerrada(o, TUDO_EMBARCOU), `${g.id}: ${o.id}`);
   }
   const barra = roteiroStickyCtaHtml(GUIDES.salvador, { offers: OFFERS.filter((o) => o.id === "gig-ssa"), dia: "2026-12-21" });
-  assert.match(barra, /href="\/ofertas"/);
+  assert.match(barra, /\/saida\/voo\?/);
   assert.doesNotMatch(barra, /gig-ssa/);
 });
 

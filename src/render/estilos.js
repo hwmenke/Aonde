@@ -700,7 +700,8 @@ export function pageStyles() {
   }
   .guia-sticky-cta-tit{margin:0;font-size:13px;font-weight:600;line-height:1.35;color:var(--muted);}
   .guia-sticky-cta-link{pointer-events:auto;width:100%;justify-content:center;text-align:center;min-height:44px;}
-  main#conteudo:has(.guia-sticky-cta){
+  main#conteudo:has(.guia-sticky-cta),
+  body:has(.guia-sticky-cta) main#conteudo{
     padding-bottom:calc(88px + env(safe-area-inset-bottom,0px));
   }
   @media (prefers-reduced-motion:no-preference){
@@ -715,7 +716,8 @@ export function pageStyles() {
       box-shadow:0 12px 32px rgba(0,0,0,.12);
       background:var(--surface);
     }
-    main#conteudo:has(.guia-sticky-cta){padding-bottom:0;}
+    main#conteudo:has(.guia-sticky-cta),
+    body:has(.guia-sticky-cta) main#conteudo{padding-bottom:0;}
     .guia-sticky-cta-tit{font-size:14px;color:var(--text);}
   }
 

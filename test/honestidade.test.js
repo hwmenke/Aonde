@@ -116,18 +116,20 @@ test('"Selecionar" aponta para /saida/voo com origem/destino, nunca direto pro p
   const links = [...html.matchAll(/<a class="btn res-sel"([^>]*)>Buscar esta rota no parceiro<\/a>/g)];
   assert.equal(links.length, FLIGHTS.length, "todo voo tem um botao de busca no parceiro");
   for (const [, attrs] of links) {
-    assert.match(attrs, /href="\/saida\/voo\?origem=GRU&amp;destino=REC"/, "vai para a interstitial do proprio site, com a rota certa");
+    assert.match(attrs, /href="\/saida\/voo\?origem=GRU&amp;destino=REC(&amp;[^"]*)?"/, "vai para a interstitial do proprio site, com a rota certa");
     assert.ok(!attrs.includes("target="), 'a interstitial e do proprio site: sem target="_blank"');
     assert.ok(!attrs.includes("aviasales.com"), "nunca aponta direto para o site do parceiro");
   }
 });
 
-test('"Selecionar" escapa origem/destino corretamente na URL (sem quebrar o atributo href)', () => {
+test('"Selecionar" recusa IATA invalido em vez de jogar lixo na URL', () => {
   const html = renderResultsPage({
     rota: { origem: "G&U", destino: "R U", resumo: "" },
     voos: [FLIGHTS[0]],
   });
-  assert.match(html, /href="\/saida\/voo\?origem=G%26U&amp;destino=R%20U"/, "parametros vao percent-encoded, e o separador & vira &amp; no atributo");
+  assert.equal([...html.matchAll(/<a class="btn res-sel"/g)].length, 0, "sem CTA de saida quando a rota nao e IATA");
+  assert.ok(!html.includes("/saida/voo?origem=G&U"), "nao quebra o atributo com & cru");
+  assert.ok(!html.includes("origem=G%26U"), "nao percent-encodeia codigo que nao e IATA");
   assertNoUndefinedNull(html, "renderResultsPage com rota com caracteres especiais");
 });
 
@@ -136,7 +138,7 @@ test('"Selecionar" usa a rota informada mesmo quando nao e a rota padrao', () =>
     rota: { origem: "CNF", destino: "SSA", resumo: "" },
     voos: [FLIGHTS[0]],
   });
-  assert.match(html, /href="\/saida\/voo\?origem=CNF&amp;destino=SSA"/);
+  assert.match(html, /href="\/saida\/voo\?origem=CNF&amp;destino=SSA(&amp;[^"]*)?"/);
   assert.ok(!html.includes(`origem=${RESULTS_ROUTE.origem}&amp;destino=${RESULTS_ROUTE.destino}`), "nao fica preso na rota padrao");
 });
 

@@ -83,6 +83,15 @@ import {
   rotasParaPesquisarHtml,
 } from "./revista.js";
 import {
+  attrsCliqueHtml,
+  barraReservaHtml,
+  hrefSaidaDoGuia,
+  hrefSaidaVoo,
+  iataDeDestName,
+  janelaDatasTexto,
+  pillsValorHtml,
+} from "./saidaAfiliado.js";
+import {
   descricaoDaRota,
   gradeRotasHtml,
   guiaDaRota,
@@ -204,17 +213,18 @@ function originSelectorHtml(offerId, origemPadrao, aviasalesUrl) {
 // ofertas com link de afiliado — "voce esta indo para X, quem processa a
 // reserva e o parceiro". O "Selecionar" da lista de resultados NUNCA pula
 // direto para o parceiro; ele sempre passa por aqui primeiro.
-function saidaVooHref(origem, destino, consulta) {
-  const partes = [
-    ["origem", origem],
-    ["destino", destino],
-  ];
-  if (consulta && consulta.ida) partes.push(["ida", consulta.ida]);
-  if (consulta && consulta.volta) partes.push(["volta", consulta.volta]);
-  if (consulta && consulta.adultos) partes.push(["adultos", String(consulta.adultos)]);
-  if (consulta && Number(consulta.criancas) > 0) partes.push(["criancas", String(consulta.criancas)]);
-  if (consulta && Number(consulta.bebes) > 0) partes.push(["bebes", String(consulta.bebes)]);
-  return `/saida/voo?${partes.map(([chave, valor]) => `${encodeURIComponent(chave)}=${encodeURIComponent(valor)}`).join("&")}`;
+function saidaVooHref(origem, destino, consulta, { pagina = "/resultados", local = "resultados" } = {}) {
+  return hrefSaidaVoo({
+    origem,
+    destino,
+    ida: consulta && consulta.ida,
+    volta: consulta && consulta.volta,
+    adultos: consulta && consulta.adultos,
+    criancas: consulta && consulta.criancas,
+    bebes: consulta && consulta.bebes,
+    pagina,
+    local,
+  });
 }
 // Busca de hospedagem no parceiro (Hotellook), com marker de comissao.
 function hotellookSearch(destino) {
@@ -587,6 +597,7 @@ function normalizeLiveOffer(offer) {
     volta: offer.volta || offer.dataVolta || "",
     publicadoEm: offer.publicadoEm || "",
     aviasalesBuy: offer.aviasalesBuy !== false,
+    paradas: offer.paradas || "",
   };
 }
 
@@ -716,13 +727,13 @@ function offerCardVM(vm, { hoje = "" } = {}) {
 
 // Com ate dois achados no ar a grade ficaria com um buraco do lado: as rotas
 // para pesquisar no parceiro ocupam esse espaco. Com mais, vem abaixo da grade.
-function gradeDeOfertasHtml(cards, quantas, { origem, hoje, titulo }) {
+function gradeDeOfertasHtml(cards, quantas, { origem, hoje, titulo, pagina = "" }) {
   const grade = `<div class="of-grid">${cards}</div>`;
   if (!hoje) return grade;
   if (quantas === 1) {
-    return `<div class="of-dupla">${grade}${rotasParaPesquisarHtml({ origem, hoje, titulo, max: 7 })}</div>`;
+    return `<div class="of-dupla">${grade}${rotasParaPesquisarHtml({ origem, hoje, titulo, max: 7, pagina })}</div>`;
   }
-  return grade + rotasParaPesquisarHtml({ origem, hoje, titulo, max: 9, classe: "rotas--solta" });
+  return grade + rotasParaPesquisarHtml({ origem, hoje, titulo, max: 9, classe: "rotas--solta", pagina });
 }
 
 /**
@@ -1869,7 +1880,7 @@ function homeOffersHtml(offers, { hoje = "", temEscolhaDoDia = true } = {}) {
     `<a class="section-link" href="/ofertas">Ver todos os achados →</a>` +
     `</div>` +
     `</div>` +
-    gradeDeOfertasHtml(cards || semCards, offers.length, { hoje, titulo: "Quer ir para outro lugar?" }) +
+    gradeDeOfertasHtml(cards || semCards, offers.length, { hoje, titulo: "Quer ir para outro lugar?", pagina: "/" }) +
     (offers.length < 3
       ? gradeRotasHtml(listarRotas(), {
           titulo: "Rotas que o brasileiro mais pesquisa",
@@ -2529,7 +2540,7 @@ export function renderOffersPage(
     `<p class="feed-resumo"><span class="feed-count">${contagem}</span>${totalTxt}</p>` +
     `</div>` +
     filtrosOfertasHtml({ q: busca, tipo: tipoAtivo, tipos, origem: origemAtiva, ativo: filtroAtivo }) +
-    gradeDeOfertasHtml(cards, filtered.length, { origem: origemAtiva, hoje: dia }) +
+    gradeDeOfertasHtml(cards, filtered.length, { origem: origemAtiva, hoje: dia, pagina: "/ofertas" }) +
     (filtered.length > 0 && filtered.length < 3
       ? gradeRotasHtml(listarRotas(), {
           titulo: "Mais rotas para pesquisar",
@@ -2616,7 +2627,8 @@ export function renderOfferPage(offer, { related = [], apiKey = "", noindex = fa
       : "/resultados";
   // Achado sem link proprio mas com ida e volta conhecidas: abre a busca do
   // parceiro nessas datas em vez de voos de exemplo.
-  const buscaParceiro = vm.affiliateUrl || encerrada ? "" : buscaNoParceiroHref(vm, dia);
+  const paginaOferta = vm.id ? `/ofertas/${encodeURIComponent(vm.id)}` : "/ofertas";
+  const buscaParceiro = vm.affiliateUrl || encerrada ? "" : buscaNoParceiroHref(vm, dia, { pagina: paginaOferta, local: "oferta" });
   const ctaHref = vm.affiliateUrl ? `/saida/${encodeURIComponent(vm.id)}` : buscaParceiro || rotaQS;
   // Honestidade: dizer "Ver oferta na SWISS" quando o link vai pro Aviasales
   // (agregador) e nao pra SWISS e enganoso. A cia pode ficar na linha do voo
@@ -2829,8 +2841,22 @@ export function renderOfferPage(offer, { related = [], apiKey = "", noindex = fa
   const ctaBloco = encerrada
     ? ""
     : `<p class="det-buy-passo">${escapeHtml(passoCompra)}</p>` +
+      pillsValorHtml({
+        datas: vm.datas,
+        paradas: vm.paradas,
+        economia: vm.economia,
+        media: vm.media,
+      }) +
       `<div class="det-buy-cta-row">` +
-      `<a class="btn btn-green det-buy-cta" href="${escapeHtml(ctaHref)}"${buscaParceiro ? ' rel="nofollow"' : ""}>${ctaLabel}</a>` +
+      `<a class="btn btn-green det-buy-cta" href="${escapeHtml(ctaHref)}"${buscaParceiro ? ' rel="nofollow"' : ""}${
+        vm.origem && vm.destino
+          ? attrsCliqueHtml({
+              evento: "saida",
+              local: "oferta",
+              alvo: `voo:${vm.origem}-${vm.destino}`,
+            })
+          : ""
+      }>${ctaLabel}</a>` +
       fonteBuy +
       `</div>`;
   const comparo = vm.media
@@ -2898,9 +2924,13 @@ export function renderOfferPage(offer, { related = [], apiKey = "", noindex = fa
       : barraDaOfertaHtml({
           preco: vm.preco,
           datas: vm.datas,
-          href: ctaHref,
+          href: buscaParceiro
+            ? buscaNoParceiroHref(vm, dia, { pagina: paginaOferta, local: "barra" }) || ctaHref
+            : ctaHref,
           rotulo: vm.affiliateUrl || buscaParceiro ? "Ver no Aviasales →" : "Ver voos →",
           atributoPreco: priceDataAttr,
+          local: "barra",
+          alvo: vm.origem && vm.destino ? `voo:${vm.origem}-${vm.destino}` : "",
         })) +
     `</main>` +
     siteFooter();
@@ -3118,6 +3148,17 @@ function renderGuideVM(g, apiKey, { hoje = new Date(), offers } = {}) {
       `</div></section>`
     : "";
 
+  const destIata = iataDeDestName(g.opt && g.opt.destName);
+  const saidaGuia = hrefSaidaDoGuia(g, { hoje, local: "guia" });
+  const saidaGuiaBarra = hrefSaidaDoGuia(g, { hoje, local: "barra" });
+  const hrefVoosGuia = saidaGuia || guideResultsHref(g.opt);
+  const alvoVooGuia = destIata ? `voo:GRU-${destIata}` : "";
+  const janelaGuia = (() => {
+    if (!saidaGuia) return "";
+    const u = new URL(saidaGuia, "https://aonde.local");
+    return janelaDatasTexto(u.searchParams.get("ida"), u.searchParams.get("volta"));
+  })();
+
   const body =
     `<main id="conteudo" tabindex="-1">` +
     `<section class="wrap guia-top">` +
@@ -3141,7 +3182,12 @@ function renderGuideVM(g, apiKey, { hoje = new Date(), offers } = {}) {
     `</div>` +
     `<aside class="guia-aside">` +
     `<h2 class="guia-aside-h">Na prática</h2><dl class="guia-meta">${meta}</dl>` +
-    `<a class="btn btn-green" href="${escapeHtml(guideResultsHref(g.opt))}">${escapeHtml(g.ctaVoos)}</a>` +
+    `<a class="btn btn-green" href="${escapeHtml(hrefVoosGuia)}"${saidaGuia ? ' rel="nofollow"' : ""}${attrsCliqueHtml({
+      evento: "saida",
+      local: "guia",
+      alvo: alvoVooGuia,
+    })}>${escapeHtml(g.ctaVoos)}</a>` +
+    (janelaGuia ? `<span class="guia-aside-janela">${escapeHtml(janelaGuia)} · preço do momento no parceiro</span>` : "") +
     (g.id
       ? `<button type="button" class="btn btn-ghost no-print" data-salvar data-tipo="guia" data-id="${escapeHtml(g.id)}" aria-pressed="false">Salvar</button>` +
         `<button type="button" class="btn btn-ghost no-print" data-imprimir>Imprimir / salvar PDF</button>` +
@@ -3173,12 +3219,29 @@ function renderGuideVM(g, apiKey, { hoje = new Date(), offers } = {}) {
     `<section class="wrap section">` +
     `<div class="guia-cta"><div><h2>${escapeHtml(g.ctaTitulo)}</h2>` +
     `<p>Voo e hospedagem são reservados nos sites dos parceiros, cada um com as próprias condições de pagamento.</p></div>` +
-    `<div class="guia-cta-btns"><a class="btn btn-lime" href="${escapeHtml(guideResultsHref(g.opt))}">${escapeHtml(g.ctaVoos)}</a>` +
+    `<div class="guia-cta-btns"><a class="btn btn-lime" href="${escapeHtml(hrefVoosGuia)}"${saidaGuia ? ' rel="nofollow"' : ""}${attrsCliqueHtml({
+      evento: "saida",
+      local: "guia",
+      alvo: alvoVooGuia,
+    })}>${escapeHtml(g.ctaVoos)}</a>` +
     `<a class="btn btn-ghost" href="/guias">Outros roteiros</a></div></div>` +
     `</section>` +
-    (guiaEditorial ? roteiroStickyCtaHtml(GUIDES[g.id], opcoesOfertaGuia(hoje, offers)) : "") +
     `</main>` +
-    siteFooter({ places: g.places, attribution: g.attribution });
+    siteFooter({ places: g.places, attribution: g.attribution }) +
+    (saidaGuiaBarra
+      ? barraReservaHtml({
+          href: saidaGuiaBarra,
+          rotulo: "Ver preço atual no Aviasales →",
+          titulo: `Passagens para ${g.breadcrumb || g.titulo || "este destino"}`,
+          sub: janelaGuia ? `Busca com ${janelaGuia}` : "Preço do momento no parceiro",
+          seletor: ".guia-aside .btn-green",
+          depois: true,
+          local: "barra",
+          alvo: alvoVooGuia,
+        })
+      : guiaEditorial
+        ? roteiroStickyCtaHtml(GUIDES[g.id], opcoesOfertaGuia(hoje, offers))
+        : "");
 
   const guideJsonld = [
     buildTouristTrip(g),
@@ -3385,11 +3448,16 @@ export function renderRotaPage(slug, { hoje } = {}) {
   const para = rotuloCidade(rota.destino);
   const titulo = tituloDaRota(rota);
   const path = `/voos/${String(rota.origem).toLowerCase()}-${String(rota.destino).toLowerCase()}`;
-  const busca = hrefBuscaParceiro(rota.origem, rota.destino, hoje || new Date(), path);
+  const busca = hrefBuscaParceiro(rota.origem, rota.destino, hoje || new Date(), path, "rota");
+  const buscaBarra = hrefBuscaParceiro(rota.origem, rota.destino, hoje || new Date(), path, "barra");
   const guia = guiaDaRota(rota);
   const irmas = listarRotas({ intencao: rota.intencao })
     .filter((r) => !(r.origem === rota.origem && r.destino === rota.destino))
     .slice(0, 4);
+  const janela = (() => {
+    const u = new URL(busca, "https://aonde.local");
+    return janelaDatasTexto(u.searchParams.get("ida"), u.searchParams.get("volta"));
+  })();
   const faqHtml =
     `<section class="rota-faq wrap" aria-labelledby="rota-faq-h">` +
     `<h2 id="rota-faq-h">Perguntas frequentes</h2>` +
@@ -3406,13 +3474,20 @@ export function renderRotaPage(slug, { hoje } = {}) {
     `<h1 class="map-title">${escapeHtml(titulo)}</h1>` +
     `<p class="map-sub">${escapeHtml(rota.resumo)}</p>` +
     `<p class="rota-meses"><strong>Quando o brasileiro costuma ir:</strong> ${escapeHtml(rota.meses)}. Isso não é uma janela de tarifa medida — só orientação editorial.</p>` +
+    `<div class="rota-cta-bloco">` +
+    pillsValorHtml({ janela, paradas: rota.paradas || "" }) +
     `<p class="rota-ctas">` +
-    `<a class="btn btn-green" href="${escapeHtml(busca)}" rel="nofollow" data-evento="saida" data-local="lista" data-alvo="voo:${escapeHtml(rota.origem)}-${escapeHtml(rota.destino)}">Ver preço atual no Aviasales →</a> ` +
+    `<a class="btn btn-green" href="${escapeHtml(busca)}" rel="nofollow"${attrsCliqueHtml({
+      evento: "saida",
+      local: "rota",
+      alvo: `voo:${rota.origem}-${rota.destino}`,
+    })}>Ver preço atual no Aviasales →</a> ` +
     (guia
       ? `<a class="btn btn-ghost" href="/guias/${escapeHtml(guia.id)}">Ler o roteiro de ${escapeHtml(guia.breadcrumb || guia.titulo)} →</a>`
       : "") +
     `</p>` +
-    `<p class="rota-aviso">A reserva é no site do parceiro. O Aonde registra o clique e pode receber comissão, sem custo extra para você.</p>` +
+    `</div>` +
+    `<p class="rota-aviso">A reserva é no site do parceiro. O Aonde registra o clique e pode receber comissão, sem custo extra para você.${janela ? ` A busca abre com ida e volta em ${escapeHtml(janela)} — você troca as datas lá.` : ""}</p>` +
     `</section>` +
     faqHtml +
     (irmas.length
@@ -3423,7 +3498,17 @@ export function renderRotaPage(slug, { hoje } = {}) {
         })}</section>`
       : "") +
     `</main>` +
-    siteFooter();
+    siteFooter() +
+    barraReservaHtml({
+      href: buscaBarra,
+      rotulo: "Ver preço atual no Aviasales →",
+      titulo: `${de} → ${para}`,
+      sub: janela ? `Busca com ${janela}` : "Preço do momento no parceiro",
+      seletor: ".rota-ctas .btn-green",
+      depois: true,
+      local: "barra",
+      alvo: `voo:${rota.origem}-${rota.destino}`,
+    });
   return htmlDocument({
     title: `${titulo} · Aonde`,
     description: descricaoDaRota(rota),
@@ -3967,7 +4052,9 @@ export function renderResultsPage(opts = {}) {
         `<div class="res-preco"><p class="res-preco-label">${escapeHtml(v.precoRotulo || "ida e volta, por pessoa")}</p>` +
         `<p class="res-preco-val">${escapeHtml(v.preco)}</p>` +
         `</div>` +
-        `<a class="btn res-sel" href="${escapeHtml(selecionarHref)}">Buscar esta rota no parceiro</a>` +
+        (selecionarHref
+          ? `<a class="btn res-sel" href="${escapeHtml(selecionarHref)}">Buscar esta rota no parceiro</a>`
+          : "") +
         detalhesVooHtml(v) +
         `</article>`
       );
@@ -4082,7 +4169,9 @@ export function renderExitPage(offer, { affiliateUrl, notaExtra = "", ctaLabel =
     `<p class="eyebrow eyebrow--lime">Redirecionando</p>` +
     `<h1>Você está indo para ${escapeHtml(parceiro)}</h1>` +
     `<p class="exit-sub">${exitSub}</p>` +
-    `<a class="btn btn-green exit-cta" href="${escapeHtml(affiliateUrl)}" target="_blank" rel="noopener sponsored" data-evento="parceiro" data-local="saida" data-alvo="${escapeHtml(vm.id || "")}">${escapeHtml(ctaLabel || `Continuar para ${parceiro} →`)}</a>` +
+    `<a class="btn btn-green exit-cta" href="${escapeHtml(affiliateUrl)}" target="_blank" rel="noopener sponsored" data-evento="parceiro" data-local="saida" data-alvo="${escapeHtml(
+      vm.id || (vm.origem && vm.destino ? `voo:${vm.origem}-${vm.destino}` : "")
+    )}">${escapeHtml(ctaLabel || `Continuar para ${parceiro} →`)}</a>` +
     `<p class="exit-fine">Preço e disponibilidade podem mudar no site do parceiro — as vagas e as tarifas são controladas por eles, não pelo Aonde.</p>` +
     `</div>` +
     `<div class="exit-grid">` +

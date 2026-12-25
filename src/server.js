@@ -103,6 +103,7 @@ import { httpCacheStats } from "./httpCache.js";
 import { estatisticasBuscaAoVivo } from "./flights/buscaAoVivoLimite.js";
 import { registrarEvento } from "./analytics/events.js";
 import {
+  localDoPedido,
   paginaDoPedido,
   parceiroDoUrl,
   registrarCliqueAfiliado,
@@ -382,8 +383,9 @@ function recordAffiliateClick({ id, partnerUrl, origem, destino, kind, req, url 
   const partner = parceiroDoUrl(partnerUrl);
   const route = rotaDoClique({ alvo, origem, destino });
   const page = paginaDoPedido(req, url);
+  const local = localDoPedido(url);
   try {
-    registrarCliqueAfiliado({ partner, route, page, alvo, kind: kind || "busca" });
+    registrarCliqueAfiliado({ partner, route, page, alvo, kind: kind || "busca", local });
   } catch (err) {
     console.error("[aonde] clique afiliado:", err && err.message);
   }
@@ -1337,7 +1339,8 @@ function handleExitFlightHtml(req, res, url) {
       url,
     });
     try {
-      registrarEvento({ tipo: "saida", local: "saida", alvo: `voo:${origem}-${destino}` });
+      const localEvento = localDoPedido(url) || "saida";
+      registrarEvento({ tipo: "saida", local: localEvento, alvo: `voo:${origem}-${destino}` });
     } catch (err) {
       console.error("[aonde] saída voo sem evento:", err && err.message);
     }

@@ -60,6 +60,9 @@ test("renderRotaPage: CTA no parceiro, sem Offer/Product com preco", () => {
   assert.ok(html);
   assert.match(html, /<link rel="canonical" href="[^"]*\/voos\/gru-mco"/);
   assert.match(html, /\/saida\/voo\?[^"]*origem=GRU[^"]*destino=MCO/);
+  assert.match(html, /pagina=%2Fvoos%2Fgru-mco/);
+  assert.match(html, /local=rota/);
+  assert.match(html, /class="guia-sticky-cta"/);
   assert.match(html, /Ver preço atual no Aviasales/);
   assert.match(html, /application\/ld\+json/);
   assert.match(html, /"@type":"FAQPage"/);

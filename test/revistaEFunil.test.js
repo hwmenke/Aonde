@@ -90,8 +90,18 @@ test("oferta sem link proprio: botao e barra abrem o Aviasales nas mesmas datas"
   const destino = buscaNoParceiroHref(orlando, HOJE);
   const compra = html.match(/<a class="btn btn-green det-buy-cta"[^>]*>[^<]*/)[0];
   const barra = html.match(/<aside class="det-barra"[\s\S]*?<\/aside>/)[0];
-  assert.ok(links(compra).includes(destino));
-  assert.ok(links(barra).includes(destino));
+  const qDe = (href) => new URL(href, "http://x").searchParams;
+  const qCompra = qDe(links(compra)[0]);
+  const qBarra = qDe(links(barra)[0]);
+  const qDestino = qDe(destino);
+  assert.equal(qCompra.get("origem"), qDestino.get("origem"));
+  assert.equal(qCompra.get("destino"), qDestino.get("destino"));
+  assert.equal(qCompra.get("ida"), qDestino.get("ida"));
+  assert.equal(qCompra.get("volta"), qDestino.get("volta"));
+  assert.equal(qCompra.get("pagina"), "/ofertas/gru-mco");
+  assert.equal(qCompra.get("local"), "oferta");
+  assert.equal(qBarra.get("ida"), qDestino.get("ida"));
+  assert.equal(qBarra.get("local"), "barra");
   assert.match(compra, /rel="nofollow"/);
   assert.match(html, /Pode ter mudado desde então/);
   assert.doesNotMatch(html, /voos de exemplo desta rota/);
@@ -156,7 +166,15 @@ test("/resultados: com voos de exemplo, a saida para o preco real vem primeiro",
   const consulta = { origem: "GRU", destino: "SSA", ida: "2027-02-10", volta: "2027-02-17", adultos: 2 };
   const html = renderResultsPage({ rota, consulta, searched: true, hoje: HOJE });
   assert.ok(html.indexOf('class="res-real"') < html.indexOf("data-res-voo"));
-  assert.ok(links(html).includes("/saida/voo?origem=GRU&destino=SSA&ida=2027-02-10&volta=2027-02-17&adultos=2"));
+  const saidaRes = links(html).find((h) => h.startsWith("/saida/voo?"));
+  const qRes = new URL(saidaRes, "http://x").searchParams;
+  assert.equal(qRes.get("origem"), "GRU");
+  assert.equal(qRes.get("destino"), "SSA");
+  assert.equal(qRes.get("ida"), "2027-02-10");
+  assert.equal(qRes.get("volta"), "2027-02-17");
+  assert.equal(qRes.get("adultos"), "2");
+  assert.equal(qRes.get("pagina"), "/resultados");
+  assert.equal(qRes.get("local"), "resultados");
   assert.match(html, /EXEMPLO MAIS BARATO/);
 
   const voos = [{ cia: "GOL", numero: "G3 1", saida: "06:15", chegada: "08:35", duracao: "2h20", paradas: "Direto", direto: true, preco: "R$ 587", melhor: true }];
