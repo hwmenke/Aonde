@@ -10,13 +10,27 @@
 // interrompe as demais. Sequencial de proposito: respeita o rate limiter ja
 // embutido na camada HTTP (a Data API tem cota por hora/IP).
 
-import { searchDealsTravelpayouts } from "./partners/travelpayouts.js";
-import { getTypicalPrices, hasAmadeusCredentials } from "./partners/amadeus.js";
+import { searchCachedFares, typicalFareFallback, providerStatus } from "./flights/fareProviders.js";
+import { hasAmadeusCredentials } from "./partners/amadeus.js";
 import { toOffer } from "./offerAdapter.js";
 import { recordPrices, getRouteStats, routeKey } from "./store/priceHistory.js";
 import { detectFareError } from "./fareError.js";
 import { upsert } from "./store/offersStore.js";
 import { dispatchAlerts } from "./newsletter/alertMatcher.js";
+import { camposDeStaleness } from "./flights/staleness.js";
+
+function logMonitor(level, msg, extra) {
+  const line = {
+    ts: new Date().toISOString(),
+    level,
+    component: "monitor",
+    msg,
+    ...(extra && typeof extra === "object" ? extra : {}),
+  };
+  const text = JSON.stringify(line);
+  if (level === "error") console.error(text);
+  else console.log(text);
+}
 
 /** Escolhe o deal de menor preco (ignora precos nao numericos). */
 function bestDeal(deals) {
@@ -77,6 +91,22 @@ export async function runMonitor(options = {}) {
   const startedAt = new Date().toISOString();
   const offers = [];
   const perRoute = {};
+  const providers = providerStatus();
+
+  logMonitor("info", "monitor.start", {
+    routes: routes.length,
+    currency,
+    mediaFallback,
+    travelpayouts: providers.travelpayouts.canSearch,
+    amadeus: providers.amadeus.canSearch,
+  });
+
+  if (!providers.travelpayouts.canSearch) {
+    logMonitor("warn", "monitor.sem-credencial-travelpayouts", {
+      missing: providers.travelpayouts.missing,
+      hint: "Sem TRAVELPAYOUTS_TOKEN o monitor nao encontra deals ao vivo (nao inventa precos).",
+    });
+  }
 
   for (const route of routes) {
     const origin = route && route.origin;
@@ -90,11 +120,13 @@ export async function runMonitor(options = {}) {
           dealsFound: 0,
           statsUsed: null,
           error: "Rota invalida: origin e destination sao obrigatorios.",
+          motivo: "entrada-invalida",
         };
+        logMonitor("warn", "monitor.rota-invalida", { route: key });
         continue;
       }
 
-      const search = await searchDealsTravelpayouts({ ...searchOptions, origin, destination, currency });
+      const search = await searchCachedFares({ ...searchOptions, origin, destination, currency });
 
       if (!search.ok) {
         perRoute[key] = {
@@ -102,7 +134,14 @@ export async function runMonitor(options = {}) {
           dealsFound: 0,
           statsUsed: null,
           error: search.error || "Falha ao buscar deals.",
+          motivo: search.motivo || "erro",
+          provider: search.provider,
         };
+        logMonitor("warn", "monitor.rota-falha", {
+          route: key,
+          motivo: search.motivo,
+          error: search.error,
+        });
         continue;
       }
 
@@ -122,7 +161,11 @@ export async function runMonitor(options = {}) {
           statsUsed: stats.ok ? stats : null,
           statsSource: stats.ok ? "own-history" : null,
           error: null,
+          motivo: "sem-resultados",
+          provider: search.provider,
+          fetchedAt: search.fetchedAt,
         };
+        logMonitor("info", "monitor.rota-sem-deals", { route: key, provider: search.provider });
         continue;
       }
 
@@ -138,20 +181,35 @@ export async function runMonitor(options = {}) {
         if (departureDate) {
           // Falha da Amadeus NAO derruba a rota: em qualquer erro a rota segue
           // sem media (comportamento atual), sem statsSource "amadeus-median".
-          const typical = await getTypicalPrices({
+          const typical = await typicalFareFallback({
             origin,
             destination,
             departureDate,
             currency,
           });
-          if (typical.ok && typeof typical.quartiles?.median === "number") {
-            mediaCentavos = typical.quartiles.median;
+          if (typical.ok && typeof typical.mediaCentavos === "number") {
+            mediaCentavos = typical.mediaCentavos;
             statsSource = "amadeus-median";
+          } else {
+            logMonitor("warn", "monitor.amadeus-fallback-falhou", {
+              route: key,
+              error: typical.error,
+            });
           }
         }
       }
 
       const offer = toOffer(best, { mediaCentavos, status: draftStatus });
+
+      // Staleness: marca quando a tarifa foi vista (foundAt do deal ou agora).
+      const st = camposDeStaleness(best.visto_em || best.foundAt || search.fetchedAt, {
+        fonte: "Travelpayouts",
+      });
+      offer.visto_em = st.visto_em;
+      offer.fonte_preco = st.fonte_preco;
+      offer.fonte_preco_em = st.fonte_preco_em;
+      offer.fontePreco = st.fonte_preco;
+      offer.fontePrecoEm = st.fonte_preco_em;
 
       // Deteccao de erro de tarifa continua exigindo HISTORICO PROPRIO (com
       // sampleCount): a mediana da Amadeus, por nao trazer contagem de amostra,
@@ -178,7 +236,19 @@ export async function runMonitor(options = {}) {
         mediaCentavos: typeof mediaCentavos === "number" ? mediaCentavos : null,
         isFareError: fare.isFareError,
         error: null,
+        motivo: "ok",
+        provider: search.provider,
+        fetchedAt: search.fetchedAt,
+        visto_em: st.visto_em,
       };
+      logMonitor("info", "monitor.rota-ok", {
+        route: key,
+        deals: deals.length,
+        mediaCentavos: perRoute[key].mediaCentavos,
+        statsSource,
+        isFareError: fare.isFareError,
+        visto_em: st.visto_em,
+      });
     } catch (err) {
       // Rede de seguranca por rota: nenhum erro inesperado interrompe o job.
       perRoute[key] = {
@@ -186,7 +256,9 @@ export async function runMonitor(options = {}) {
         dealsFound: 0,
         statsUsed: null,
         error: (err && err.message) || String(err),
+        motivo: "erro",
       };
+      logMonitor("error", "monitor.rota-excecao", { route: key, error: perRoute[key].error });
     }
   }
 
@@ -201,9 +273,19 @@ export async function runMonitor(options = {}) {
       alerts = dispatchAlerts(offers);
     } catch (err) {
       alerts = { ok: false, queued: 0, items: [], error: (err && err.message) || String(err) };
-      console.error("[aonde-affiliates] monitor: falha ao enfileirar alertas:", alerts.error);
+      logMonitor("error", "monitor.alertas-falha", { error: alerts.error });
     }
   }
 
-  return { ok, offers, perRoute, startedAt, finishedAt, alerts };
+  logMonitor("info", "monitor.finish", {
+    ok,
+    offers: offers.length,
+    routesOk: Object.values(perRoute).filter((r) => r.ok).length,
+    routesFail: Object.values(perRoute).filter((r) => !r.ok).length,
+    alertsQueued: alerts.queued || 0,
+    startedAt,
+    finishedAt,
+  });
+
+  return { ok, offers, perRoute, startedAt, finishedAt, alerts, providers };
 }

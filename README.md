@@ -33,9 +33,17 @@ pontos, os dois inegociáveis:
 git clone https://github.com/hwmenke/aonde.git
 cd aonde
 cp .env.example .env   # opcional — o site funciona sem nenhuma credencial
-node --test             # 960 testes, sem rede real
-node scripts/serve.js   # sobe o servidor (padrão: http://localhost:3333)
+npm ci && npm test     # suite completa, sem rede real / sem API paga
+node scripts/serve.js  # sobe o servidor (padrão: http://localhost:3333)
 ```
+
+Tarifas ao vivo (Travelpayouts + Amadeus): depois de preencher o `.env`,
+
+```bash
+npm run setup-fares    # valida credenciais sem chamar API paga
+```
+
+Detalhes, cron do monitor e lista de variáveis: [`docs/FARE-PIPELINE.md`](./docs/FARE-PIPELINE.md).
 
 Sem nenhuma variável de ambiente configurada, o site inteiro funciona: as
 ofertas e roteiros vêm do conteúdo editorial, o mapa cai para links de busca
@@ -52,6 +60,8 @@ falta de chave.
 | `/hoje` | **A escolha do dia** — 1-2 ofertas com roteiro em tópicos, trocam por data |
 | `/ofertas`, `/ofertas/:id` | Feed dos achados de passagem ativos e o detalhe de cada um, com histórico de preço |
 | `/guias`, `/guias/:id` | Índice (com filtro por destino) e os 22 roteiros (dia a dia, onde comer, hospedagem) |
+| `/voos`, `/voos/:rota` | Rotas evergreen (sem preço inventado) e CTA para o parceiro |
+| `/destinos`, `/destinos/:id` | Guias de planejamento (quando ir, aeroportos, visto/entrada) |
 | `/resultados` | Busca de voos — ao vivo pela Amadeus quando há credencial, senão exemplos claramente rotulados |
 | `/mapa` | Mapa de destinos (Google Maps, com fallback sem chave) |
 | `/saida/:id`, `/saida/voo` | Interstitial "você está indo para o parceiro" antes de qualquer link de afiliado |
@@ -134,9 +144,10 @@ Deploy one-click no Render (preferido) ou Railway: [`docs/DEPLOY-STAGING.md`](./
 node --test
 ```
 
-960 testes (14 pulados quando faltam Playwright ou os JPEGs de `public/og/` no checkout), sem
-chamada de rede real (tudo mockado via `setFetchImpl` em `src/http.js` ou servidor local em
-porta efêmera). A contagem vem do total de `node --test`; atualize-a quando ela mudar.
+1018 testes (1004 pass, 14 pulados quando faltam Playwright ou os JPEGs de `public/og/` no
+checkout), sem chamada de rede real (tudo mockado via `setFetchImpl` em `src/http.js` ou
+servidor local em porta efêmera). A contagem vem do total de `node --test`; atualize-a quando
+ela mudar.
 
 ## Configuração
 

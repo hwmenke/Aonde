@@ -66,6 +66,8 @@ import {
   renderRegiaoPage,
   renderRotasIndexPage,
   renderRotaPage,
+  renderDestinosIndexPage,
+  renderDestinoPage,
   styleAssetPath,
   scriptAssetPath,
   pageStylesCss,
@@ -75,6 +77,7 @@ import {
 import { renderExitFlightPage, montarBuscaAviasales } from "./render/exitFlight.js";
 import { OFFERS as CONTENT_OFFERS, GUIDES } from "./render/aondeContent.js";
 import { ROTAS_EVERGREEN, hrefRota } from "./render/rotasEvergreen.js";
+import { DESTINOS_EVERGREEN, hrefDestino } from "./render/destinosEvergreen.js";
 import { ofertaEncerrada, ofertasAtivas } from "./offerDeparture.js";
 import { buscarVoosAoVivo } from "./flights/buscarVoos.js";
 import { escolhaDoDia, pacoteDoDia, chaveDoDia } from "./daily/dailyPick.js";
@@ -94,6 +97,8 @@ import {
   enviarConfirmacaoOptin,
   enviarConfirmacaoNovaRota,
 } from "./newsletter/optinMail.js";
+import { enviarEmail, suprimir } from "./newsletter/sender.js";
+import { buildWelcomeEmail } from "./newsletter/emailTemplates.js";
 import { validarConsulta } from "./flights/consulta.js";
 import { viagemAindaVale, offersParaEscolha } from "./offers/elegibilidade.js";
 import { catalogoDescoberta } from "./render/descoberta.js";
@@ -110,6 +115,11 @@ import {
   rotaDoClique,
   totalSemanaAtual,
 } from "./analytics/affiliateClicks.js";
+import { feedCurado, filtrarOfertasReais } from "./offers/emptyFeed.js";
+import { providerStatus } from "./flights/fareProviders.js";
+import { isSafeRedirectUrl, isSafeInternalPath } from "./security/redirect.js";
+
+export { isSafeRedirectUrl, isSafeInternalPath };
 
 let inboundAtual = null;
 
@@ -132,6 +142,8 @@ function securityHeaders() {
     "X-Content-Type-Options": "nosniff",
     "Referrer-Policy": "strict-origin-when-cross-origin",
     "X-Frame-Options": "SAMEORIGIN",
+    "Permissions-Policy": "camera=(), microphone=(), geolocation=(), payment=()",
+    "Cross-Origin-Opener-Policy": "same-origin",
     // script-src/style-src explicitos: sem eles nao havia restricao NENHUMA
     // sobre execucao de script — mais fraco que declarar 'unsafe-inline'. Hoje
     // nao ha XSS conhecido (foi atacado com payload real e seguraram), mas isto
@@ -149,6 +161,7 @@ function securityHeaders() {
       "object-src 'none'",
       "base-uri 'self'",
       "frame-ancestors 'self'",
+      "form-action 'self'",
     ].join("; "),
   };
 }
@@ -298,21 +311,6 @@ function sendJson(res, status, payload, extraHeaders) {
   res.end(body);
 }
 
-// Esquemas aceitos como destino de redirecionamento para o link do parceiro.
-// Bloqueia esquemas perigosos (ex.: "javascript:") caso um affiliate_url mal
-// formado ou adulterado chegue ate aqui — defesa em profundidade, o dado
-// tambem deveria ser validado na curadoria/entrada.
-const SAFE_REDIRECT_SCHEMES = new Set(["http:", "https:"]);
-
-function isSafeRedirectUrl(url) {
-  if (!url || typeof url !== "string") return false;
-  try {
-    return SAFE_REDIRECT_SCHEMES.has(new URL(url).protocol);
-  } catch {
-    return false;
-  }
-}
-
 /**
  * Le o corpo da requisicao e faz parse como JSON. Resolve para { ok, body } ou
  * { ok: false, error } (JSON invalido / corpo grande demais). Limite defensivo
@@ -418,6 +416,13 @@ function handleHealth(res) {
     });
     return;
   }
+  let feed = { empty: true, activeCount: 0, expiredCount: 0, reason: "sem-publicadas" };
+  try {
+    feed = feedCurado(listOffers({ status: "publicada" }), CONTENT_OFFERS, chaveDoDia(new Date()));
+  } catch (err) {
+    console.error("[aonde-affiliates] health: falha ao avaliar feed curado:", err && err.message);
+  }
+  const providers = providerStatus();
   sendJson(res, 200, {
     ok: true,
     config,
@@ -425,6 +430,19 @@ function handleHealth(res) {
     storedOffers,
     storage,
     affiliateClicksThisWeek: totalSemanaAtual(),
+    farePipeline: {
+      monitorReady: providers.travelpayouts.canSearch,
+      liveSearchReady: providers.amadeus.canSearch,
+      affiliateLinksReady: providers.travelpayouts.canAffiliateLinks,
+      travelpayouts: providers.travelpayouts,
+      amadeus: providers.amadeus,
+    },
+    feed: {
+      empty: feed.empty,
+      activeCount: feed.activeCount,
+      expiredCount: feed.expiredCount,
+      reason: feed.reason,
+    },
     memoria: {
       cache: httpCacheStats(),
       inbound: inboundAtual ? inboundAtual.stats() : { baldes: 0, expurgos: 0, expirados: 0 },
@@ -532,7 +550,23 @@ async function handleNewsletterSubscribe(req, res) {
     else sendJson(res, 400, { error: parsed.error });
     return;
   }
-  const { email, whatsapp, origem, destino, precoAlvoCentavos } = parsed.body || {};
+  const body = parsed.body || {};
+  const { email, whatsapp, origem, destino } = body;
+  // Formulario de /alertas manda preco em reais (UX); a API interna usa centavos.
+  let precoAlvoCentavos = body.precoAlvoCentavos;
+  if (
+    (precoAlvoCentavos === undefined || precoAlvoCentavos === null || precoAlvoCentavos === "") &&
+    body.precoAlvoReais !== undefined &&
+    body.precoAlvoReais !== null &&
+    String(body.precoAlvoReais).trim() !== ""
+  ) {
+    const reais = Number(String(body.precoAlvoReais).replace(",", "."));
+    if (Number.isFinite(reais) && reais > 0) {
+      precoAlvoCentavos = Math.round(reais * 100);
+    } else {
+      precoAlvoCentavos = body.precoAlvoReais; // deixa o store rejeitar com mensagem clara
+    }
+  }
   const newsletterContext = {
     email: typeof email === "string" ? email : "",
     origem: typeof origem === "string" ? origem : "GRU",
@@ -672,10 +706,41 @@ function handleConfirmRota(req, res, url) {
   sendJson(res, 200, { ok: true, message: "Rota confirmada. O alerta passa a valer para essa inscrição." });
 }
 
+function agendarEmailBoasVindas(subscriber) {
+  if (!envioDeEmailDisponivel() || !subscriber || !subscriber.email) return;
+  const base = String(getConfig().siteUrl || "").replace(/\/+$/, "");
+  const pending = subscriber.pending_alert || {};
+  try {
+    const { assunto, textoPlano, html } = buildWelcomeEmail({
+      email: subscriber.email,
+      origem: subscriber.origem_preferida,
+      destino: pending.destino || null,
+      precoAlvoCentavos: pending.preco_alvo_centavos || null,
+      unsubscribeUrl: `${base}/api/newsletter/unsubscribe?email=${encodeURIComponent(subscriber.email)}`,
+    });
+    // Fire-and-forget: a pagina de confirmacao nao espera a rede.
+    Promise.resolve(enviarEmail({ para: subscriber.email, assunto, textoPlano, html })).catch((err) => {
+      console.error(
+        "[aonde-affiliates] Falha ao enviar e-mail de boas-vindas:",
+        err && err.message
+      );
+    });
+  } catch (err) {
+    console.error(
+      "[aonde-affiliates] Não foi possível montar o e-mail de boas-vindas:",
+      err && err.message
+    );
+  }
+}
+
 function handleNewsletterConfirm(req, res, url) {
   const token = url.searchParams.get("token");
   const result = confirmNewsletter(token);
-  if (result.ok) activatePendingAlert(result.subscriber);
+  if (result.ok) {
+    // Boas-vindas ANTES de limpar pending_alert (o template usa destino/preço).
+    agendarEmailBoasVindas(result.subscriber);
+    activatePendingAlert(result.subscriber);
+  }
   // Este link e aberto no navegador (vindo do e-mail): quando o cliente aceita
   // HTML, devolvemos uma pagina de verdade; senao, mantemos o contrato JSON.
   const wantsHtml = (req.headers.accept || "").includes("text/html");
@@ -711,6 +776,13 @@ async function handleNewsletterUnsubscribe(req, res) {
     if (veioDeForm) sendHtml(res, 400, renderNewsletterStatusPage({ ok: false, error: result.error }));
     else sendJson(res, 400, { error: result.error });
     return;
+  }
+  // Lista de supressao: garante que o worker nao tente reenviar mesmo se
+  // sobrar linha na fila. Idempotente; e-mail invalido ja foi rejeitado acima.
+  try {
+    if (typeof email === "string" && email.trim()) suprimir(email, "descadastro");
+  } catch {
+    /* nunca derruba o descadastro */
   }
   // Idempotente e sem vazar existencia: sempre a mesma resposta.
   if (veioDeForm) {
@@ -778,7 +850,9 @@ function handleOffersHtml(res, url) {
   const q = url.searchParams.get("q") || "";
   const tipo = url.searchParams.get("tipo") || "";
   const hoje = chaveDoDia(new Date());
-  sendHtml(res, 200, renderOffersPage(publishedLiveOffers(), { origem, q, tipo, hoje, editoriais: editoriaisPublicas() }));
+  // Rede de seguranca: nunca envia ao renderer ofertas sem rota/preco reais.
+  const live = filtrarOfertasReais(publishedLiveOffers());
+  sendHtml(res, 200, renderOffersPage(live, { origem, q, tipo, hoje, editoriais: editoriaisPublicas() }));
 }
 
 // Ofertas semelhantes: mesmo `tipo`, exceto a propria, no maximo 3.
@@ -1006,6 +1080,7 @@ function handleSitemap(res) {
     { loc: "/ofertas" },
     { loc: "/guias" },
     { loc: "/voos" },
+    { loc: "/destinos" },
     { loc: "/mapa" },
     { loc: "/ajuda" },
     { loc: "/cancelamentos" },
@@ -1017,6 +1092,10 @@ function handleSitemap(res) {
   for (const hub of catalogoDescoberta().hubs) entradas.push({ loc: `/regioes/${hub.slug}` });
   for (const rota of ROTAS_EVERGREEN) {
     const path = hrefRota(rota.origem, rota.destino);
+    if (path) entradas.push({ loc: path });
+  }
+  for (const destino of DESTINOS_EVERGREEN) {
+    const path = hrefDestino(destino.id);
     if (path) entradas.push({ loc: path });
   }
   let ofertas = CONTENT_OFFERS;
@@ -1497,6 +1576,20 @@ export function createServer() {
       const vooRotaMatch = pathname.match(/^\/voos\/([a-z]{3}-[a-z]{3})$/);
       if (publicRead && vooRotaMatch) {
         const html = renderRotaPage(vooRotaMatch[1]);
+        if (!html) {
+          sendHtml(res, 404, renderNotFoundPage({ caminho: pathname }));
+          return;
+        }
+        sendHtml(res, 200, html);
+        return;
+      }
+      if (publicRead && pathname === "/destinos") {
+        sendHtml(res, 200, renderDestinosIndexPage());
+        return;
+      }
+      const destinoMatch = pathname.match(/^\/destinos\/([a-z0-9-]+)$/);
+      if (publicRead && destinoMatch) {
+        const html = renderDestinoPage(destinoMatch[1]);
         if (!html) {
           sendHtml(res, 404, renderNotFoundPage({ caminho: pathname }));
           return;

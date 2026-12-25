@@ -113,10 +113,14 @@ test("renderResultsPage com os voos de amostra reais nao vaza undefined/null nos
 
 test('"Selecionar" aponta para /saida/voo com origem/destino, nunca direto pro parceiro', () => {
   const html = renderResultsPage({ rota: { origem: "GRU", destino: "REC", resumo: "" }, voos: FLIGHTS });
-  const links = [...html.matchAll(/<a class="btn res-sel"([^>]*)>Buscar esta rota no parceiro<\/a>/g)];
+  const links = [...html.matchAll(/<a class="btn btn-green res-sel"([^>]*)>Ver preços no Aviasales →<\/a>/g)];
   assert.equal(links.length, FLIGHTS.length, "todo voo tem um botao de busca no parceiro");
   for (const [, attrs] of links) {
-    assert.match(attrs, /href="\/saida\/voo\?origem=GRU&amp;destino=REC"/, "vai para a interstitial do proprio site, com a rota certa");
+    assert.match(
+      attrs,
+      /href="\/saida\/voo\?origem=GRU&amp;destino=REC&amp;pagina=%2Fresultados"/,
+      "vai para a interstitial do proprio site, com a rota e a pagina de origem"
+    );
     assert.ok(!attrs.includes("target="), 'a interstitial e do proprio site: sem target="_blank"');
     assert.ok(!attrs.includes("aviasales.com"), "nunca aponta direto para o site do parceiro");
   }
@@ -127,7 +131,11 @@ test('"Selecionar" escapa origem/destino corretamente na URL (sem quebrar o atri
     rota: { origem: "G&U", destino: "R U", resumo: "" },
     voos: [FLIGHTS[0]],
   });
-  assert.match(html, /href="\/saida\/voo\?origem=G%26U&amp;destino=R%20U"/, "parametros vao percent-encoded, e o separador & vira &amp; no atributo");
+  assert.match(
+    html,
+    /href="\/saida\/voo\?origem=G%26U&amp;destino=R%20U&amp;pagina=%2Fresultados"/,
+    "parametros vao percent-encoded, e o separador & vira &amp; no atributo"
+  );
   assertNoUndefinedNull(html, "renderResultsPage com rota com caracteres especiais");
 });
 
@@ -136,7 +144,7 @@ test('"Selecionar" usa a rota informada mesmo quando nao e a rota padrao', () =>
     rota: { origem: "CNF", destino: "SSA", resumo: "" },
     voos: [FLIGHTS[0]],
   });
-  assert.match(html, /href="\/saida\/voo\?origem=CNF&amp;destino=SSA"/);
+  assert.match(html, /href="\/saida\/voo\?origem=CNF&amp;destino=SSA&amp;pagina=%2Fresultados"/);
   assert.ok(!html.includes(`origem=${RESULTS_ROUTE.origem}&amp;destino=${RESULTS_ROUTE.destino}`), "nao fica preso na rota padrao");
 });
 

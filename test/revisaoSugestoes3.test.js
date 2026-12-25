@@ -180,7 +180,7 @@ test("bagagem e regras só aparecem como a resposta da busca trouxe", () => {
   const card = html.slice(html.indexOf('class="res-voo'), html.indexOf("</article>"));
   const itinerario = card.indexOf("res-itinerario");
   const preco = card.indexOf("res-preco");
-  const cta = card.indexOf("Buscar esta rota no parceiro");
+  const cta = card.indexOf("Ver preços no Aviasales →");
   const detalhes = card.indexOf("res-detalhes");
   assert.ok(itinerario < preco && preco < cta && cta < detalhes);
   assert.match(card, /Volta 18:00/);

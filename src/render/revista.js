@@ -56,19 +56,35 @@ export function precoAntigo(vm, hoje) {
 }
 
 /**
+ * Anexa ?pagina= (ou &pagina=) a um href de /saida/* para a metrica norte
+ * (affiliate_clicks.jsonl). Path sozinho, sem query; invalido = href intacto.
+ */
+export function comPagina(href, pagina) {
+  const base = String(href || "");
+  if (!base.startsWith("/saida/")) return base;
+  const path = String(pagina || "");
+  if (!/^\/[A-Za-z0-9/_-]{0,80}$/.test(path)) return base;
+  const sep = base.includes("?") ? "&" : "?";
+  return `${base}${sep}pagina=${encodeURIComponent(path)}`;
+}
+
+/**
  * Busca do parceiro ja nas datas do achado, para oferta sem link proprio.
  * Passa por /saida/voo, que registra o clique e aplica o marker de afiliado.
  * Sem ida e volta legiveis nos dados, devolve "" (nao chuta data).
+ * `pagina` opcional alimenta affiliate_clicks.jsonl (?pagina=).
  */
-export function buscaNoParceiroHref(vm, hoje) {
+export function buscaNoParceiroHref(vm, hoje, pagina = "") {
   if (!vm || !vm.origem || !vm.destino || !ISO_DIA.test(String(hoje || ""))) return "";
   const periodo = periodoDaOferta(vm, hoje);
   if (!periodo || periodo.ida < hoje) return "";
-  return saidaVoo(vm.origem, vm.destino, periodo);
+  return saidaVoo(vm.origem, vm.destino, periodo, pagina);
 }
 
-function saidaVoo(origem, destino, { ida, volta }) {
-  return `/saida/voo?${new URLSearchParams({ origem, destino, ida, volta })}`;
+function saidaVoo(origem, destino, { ida, volta }, pagina = "") {
+  const params = { origem, destino, ida, volta };
+  if (typeof pagina === "string" && /^\/[A-Za-z0-9/_-]{0,80}$/.test(pagina)) params.pagina = pagina;
+  return `/saida/voo?${new URLSearchParams(params)}`;
 }
 
 const ICONES = {
@@ -219,13 +235,30 @@ export function precoRealHtml({ rota, consulta, hoje, href }) {
   );
 }
 
-/** Barra de compra no pe da tela do celular (pagina da oferta). */
-export function barraDaOfertaHtml({ preco, datas, href, rotulo, atributoPreco = "" }) {
+/** Barra de compra no pe da tela do celular (pagina da oferta / rota). */
+export function barraDaOfertaHtml({
+  preco,
+  datas,
+  href,
+  rotulo,
+  atributoPreco = "",
+  forma = ".det-buy-cta",
+  ariaLabel = "Resumo da oferta",
+  sub = "",
+} = {}) {
   if (!href) return "";
+  const linhaPreco = preco
+    ? `<p${atributoPreco}><strong>${escapeHtml(preco)}</strong><span>${escapeHtml(
+        [sub || "ida e volta", datas].filter(Boolean).join(" · ")
+      )}</span></p>`
+    : `<p><strong>${escapeHtml(sub || "Preço no parceiro")}</strong><span>${escapeHtml(
+        datas || "Confira datas e tarifa no Aviasales"
+      )}</span></p>`;
+  const relSaida = String(href || "").startsWith("/saida/") ? ` rel="nofollow"` : "";
   return (
-    `<aside class="det-barra" data-barra-fixa=".det-buy-cta" aria-label="Resumo da oferta">` +
-    `<p${atributoPreco}><strong>${escapeHtml(preco)}</strong><span>${escapeHtml(["ida e volta", datas].filter(Boolean).join(" · "))}</span></p>` +
-    `<a class="btn btn-green" href="${escapeHtml(href)}">${escapeHtml(rotulo)}</a>` +
+    `<aside class="det-barra" data-barra-fixa="${escapeHtml(forma)}" aria-label="${escapeHtml(ariaLabel)}">` +
+    linhaPreco +
+    `<a class="btn btn-green" href="${escapeHtml(href)}"${relSaida}>${escapeHtml(rotulo)}</a>` +
     `</aside>`
   );
 }
@@ -593,23 +626,37 @@ export const estilosRevista = `
   .rota-card-k{font-size:12px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--muted-2);}
   .rota-card-tit{font-family:var(--serif);font-size:24px;line-height:1.1;letter-spacing:-.4px;font-weight:400;}
   .rota-card-txt{font-size:14px;line-height:1.45;color:var(--muted);flex:1;}
-  .rota-card-cta{font-size:14px;font-weight:700;color:var(--accent-ink,var(--green-2));}
+  .rota-card-cta{display:inline-flex;align-items:center;min-height:44px;font-size:14px;font-weight:700;color:var(--accent-ink,var(--green-2));}
   .rotas-ever-mais{margin:20px 0 0;}
   .voos-lista{list-style:none;margin:0;padding:0;display:grid;gap:14px;}
-  .voos-item a{display:grid;gap:6px;padding:18px 20px;border:1px solid var(--border);border-radius:var(--r-lg);background:var(--surface);color:var(--text);}
-  .voos-item a:hover{color:var(--text);border-color:var(--border-2);}
+  .voos-item a{display:grid;gap:6px;padding:18px 20px;border:1px solid var(--border);border-radius:var(--r-lg);background:var(--surface);color:var(--text);transition:border-color .2s,transform .2s;}
+  .voos-item a:hover{color:var(--text);border-color:var(--green);transform:translateY(-1px);}
+  .voos-item a:focus-visible{outline:3px solid var(--green);outline-offset:2px;}
   .voos-item-k{font-size:12px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--muted-2);}
   .voos-item strong{font-family:var(--serif);font-size:26px;font-weight:400;letter-spacing:-.4px;}
-  .voos-item span:last-child{color:var(--muted);font-size:15px;line-height:1.45;}
+  .voos-item-cta{margin-top:8px;font-size:14px;font-weight:700;color:var(--accent-ink,var(--green-2));}
+  .voos-item a > span:nth-of-type(2){color:var(--muted);font-size:15px;line-height:1.45;}
   .voos-chips{margin-top:22px;}
   .rota-meses{margin-top:16px;max-width:62ch;color:var(--muted);font-size:15px;}
   .rota-ctas{display:flex;flex-wrap:wrap;gap:10px;margin-top:24px;}
+  .rota-cta-principal{min-height:48px;padding:14px 22px;font-size:16px;}
   .rota-aviso{margin-top:14px;font-size:13px;color:var(--muted);max-width:62ch;}
+  .rota-card:focus-visible{outline:3px solid var(--green);outline-offset:2px;}
   .rota-faq{padding-top:8px;padding-bottom:40px;}
   .rota-faq h2{margin:0 0 16px;font-size:28px;}
   .rota-faq details{border-top:1px solid var(--border);padding:14px 0;}
   .rota-faq summary{cursor:pointer;font-weight:600;}
   .rota-faq p{margin:10px 0 0;color:var(--muted);max-width:62ch;}
+  .destino-bloco{padding-top:8px;padding-bottom:28px;}
+  .destino-h2{margin:0 0 12px;font-size:clamp(26px,3vw,34px);}
+  .destino-h3{margin:18px 0 8px;font-family:var(--sans);font-size:16px;font-weight:700;}
+  .destino-p{margin:0;max-width:66ch;font-size:16px;line-height:1.65;color:var(--muted);}
+  .destino-rotas{margin:10px 0 0;padding-left:1.2em;max-width:66ch;}
+  .destino-rotas a{font-weight:600;}
+  .destino-rota-iata{font-weight:500;color:var(--muted-2);font-size:13px;}
+  .destino-fontes{margin-top:18px;padding:16px 18px;border:1px solid var(--border);border-radius:var(--r);background:var(--surface);max-width:66ch;}
+  .destino-fontes ul{margin:8px 0 0;padding-left:1.2em;}
+  .destino-fontes-data{margin:0;font-size:13px;line-height:1.5;color:var(--muted);}
   @media (max-width:720px){
     .rota-card-tit,.voos-item strong{font-size:22px;}
     .rotas-ever{margin-top:36px;}

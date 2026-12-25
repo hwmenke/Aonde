@@ -22,6 +22,7 @@ export const ROTAS_EVERGREEN = Object.freeze([
     origem: "GRU",
     destino: "MCO",
     intencao: "internacional",
+    destinoId: "orlando",
     meses: "setembro a novembro e janeiro (fora das férias escolares dos EUA)",
     resumo:
       "Orlando é a rota mais buscada do brasileiro para os Estados Unidos. Compare ida e volta no parceiro com as datas que você tem — o Aonde não inventa o preço.",
@@ -30,6 +31,7 @@ export const ROTAS_EVERGREEN = Object.freeze([
     origem: "GRU",
     destino: "MIA",
     intencao: "internacional",
+    destinoId: "miami",
     meses: "abril a junho e setembro a novembro",
     resumo:
       "Miami concentra conexões e tarifas competitivas saindo de São Paulo. Use a busca do parceiro para ver o preço do momento nesta rota.",
@@ -38,6 +40,7 @@ export const ROTAS_EVERGREEN = Object.freeze([
     origem: "GIG",
     destino: "MIA",
     intencao: "internacional",
+    destinoId: "miami",
     meses: "abril a junho e setembro a novembro",
     resumo:
       "Saindo do Rio, Miami costuma aparecer com opções diretas e com conexão. Confira no parceiro antes de fechar a data.",
@@ -46,6 +49,7 @@ export const ROTAS_EVERGREEN = Object.freeze([
     origem: "GRU",
     destino: "EZE",
     intencao: "america-sul",
+    destinoId: "buenos-aires",
     meses: "março a maio e agosto a novembro",
     guiaId: "buenosaires",
     resumo:
@@ -55,6 +59,7 @@ export const ROTAS_EVERGREEN = Object.freeze([
     origem: "GRU",
     destino: "SCL",
     intencao: "america-sul",
+    destinoId: "santiago",
     meses: "setembro a novembro (primavera no Chile)",
     resumo:
       "Santiago é porta de entrada para o Chile e para o Atacama. A busca no parceiro mostra o preço atual; o Aonde não publica tarifa sem conferência.",
@@ -72,6 +77,8 @@ export const ROTAS_EVERGREEN = Object.freeze([
     origem: "GRU",
     destino: "CUZ",
     intencao: "america-sul",
+    destinoId: "cusco",
+    guiaId: "cusco",
     meses: "abril a outubro (estação seca no Peru)",
     resumo:
       "Cusco (Machu Picchu) pede planejamento de altitude e datas. Comece pela busca de passagem no parceiro; não há preço fixo nesta página.",
@@ -80,6 +87,7 @@ export const ROTAS_EVERGREEN = Object.freeze([
     origem: "GRU",
     destino: "LIS",
     intencao: "internacional",
+    destinoId: "lisboa",
     meses: "março a maio e setembro a novembro",
     resumo:
       "Lisboa é a ponte mais comum do Brasil para a Europa. Compare no parceiro com ida e volta — aqui só apontamos a rota.",
@@ -88,6 +96,7 @@ export const ROTAS_EVERGREEN = Object.freeze([
     origem: "GRU",
     destino: "REC",
     intencao: "nacional",
+    destinoId: "recife",
     meses: "abril a julho (menos chuva no litoral) e setembro a novembro",
     guiaId: "portodegalinhas",
     resumo:
@@ -97,6 +106,7 @@ export const ROTAS_EVERGREEN = Object.freeze([
     origem: "GRU",
     destino: "SSA",
     intencao: "nacional",
+    destinoId: "salvador",
     meses: "setembro a março",
     guiaId: "salvador",
     resumo:
@@ -106,6 +116,7 @@ export const ROTAS_EVERGREEN = Object.freeze([
     origem: "GRU",
     destino: "FOR",
     intencao: "nacional",
+    destinoId: "fortaleza",
     meses: "julho a dezembro (vento e sol no Ceará)",
     guiaId: "jeri",
     resumo:
@@ -115,6 +126,8 @@ export const ROTAS_EVERGREEN = Object.freeze([
     origem: "GRU",
     destino: "FLN",
     intencao: "nacional",
+    destinoId: "florianopolis",
+    guiaId: "florianopolis",
     meses: "dezembro a março (verão) e julho (frio na serra próxima)",
     resumo:
       "Florianópolis e o eixo da serra catarinense saem barato em várias janelas. Sem preço inventado aqui: só a busca no parceiro.",
@@ -123,6 +136,7 @@ export const ROTAS_EVERGREEN = Object.freeze([
     origem: "CGH",
     destino: "IGU",
     intencao: "nacional",
+    destinoId: "foz-do-iguacu",
     meses: "março a junho e agosto a novembro",
     guiaId: "foz",
     resumo:
@@ -132,6 +146,7 @@ export const ROTAS_EVERGREEN = Object.freeze([
     origem: "GIG",
     destino: "SSA",
     intencao: "nacional",
+    destinoId: "salvador",
     meses: "setembro a março",
     guiaId: "salvador",
     resumo:
@@ -153,6 +168,160 @@ export const ROTAS_EVERGREEN = Object.freeze([
     guiaId: "noronha",
     resumo:
       "Fernando de Noronha exige planejamento (taxa, voos limitados). O roteiro de 5 dias ajuda; a passagem sai pelo parceiro.",
+  },
+  // --- expansao SEO (alta intencao BR / America do Sul + hubs) ---
+  {
+    origem: "GRU",
+    destino: "NAT",
+    intencao: "nacional",
+    destinoId: "natal",
+    meses: "setembro a março",
+    resumo:
+      "Natal e o litoral potiguar concentram busca de sol e dunas. Sem preço inventado: abra a busca atual no parceiro.",
+  },
+  {
+    origem: "GRU",
+    destino: "MCZ",
+    intencao: "nacional",
+    destinoId: "maceio",
+    guiaId: "maceio",
+    meses: "setembro a março",
+    resumo:
+      "Maceió e as piscinas naturais de Alagoas. Há roteiro no Aonde; a passagem GRU–MCZ você confere no Aviasales.",
+  },
+  {
+    origem: "GRU",
+    destino: "BPS",
+    intencao: "nacional",
+    meses: "setembro a março",
+    guiaId: "trancoso",
+    resumo:
+      "Porto Seguro é a porta aérea para o extremo sul da Bahia (Trancoso, Arraial). Compare no parceiro antes de fechar a data.",
+  },
+  {
+    origem: "GRU",
+    destino: "MAO",
+    intencao: "nacional",
+    guiaId: "manaus",
+    meses: "maio a outubro (menos chuva na região)",
+    resumo:
+      "Manaus e a porta de entrada da Amazônia urbana. Há roteiro; a passagem e as regras de vacina você confirma nas fontes oficiais e no parceiro.",
+  },
+  {
+    origem: "GRU",
+    destino: "MVD",
+    intencao: "america-sul",
+    destinoId: "montevideu",
+    guiaId: "montevideu",
+    meses: "março a maio e setembro a novembro",
+    resumo:
+      "Montevidéu a partir de Guarulhos é o clássico curto no Prata. Há roteiro no Aonde; o preço do dia fica no parceiro.",
+  },
+  {
+    origem: "GRU",
+    destino: "LIM",
+    intencao: "america-sul",
+    destinoId: "lima",
+    meses: "abril a outubro (estação seca no Peru andino)",
+    resumo:
+      "Lima é hub para Cusco e Machu Picchu. Comece pela busca GRU–LIM no parceiro — sem tarifa inventada aqui.",
+  },
+  {
+    origem: "GIG",
+    destino: "EZE",
+    intencao: "america-sul",
+    destinoId: "buenos-aires",
+    guiaId: "buenosaires",
+    meses: "março a maio e agosto a novembro",
+    resumo:
+      "Rio–Buenos Aires (Ezeiza) é o pulo internacional curto clássico. Compare no parceiro e abra o roteiro se quiser o dia a dia.",
+  },
+  {
+    origem: "GIG",
+    destino: "REC",
+    intencao: "nacional",
+    destinoId: "recife",
+    guiaId: "portodegalinhas",
+    meses: "setembro a março",
+    resumo:
+      "Rio–Recife alimenta o litoral pernambucano. Roteiro de praia no Aonde; passagem no parceiro.",
+  },
+  {
+    origem: "GIG",
+    destino: "FOR",
+    intencao: "nacional",
+    destinoId: "fortaleza",
+    guiaId: "jeri",
+    meses: "julho a dezembro",
+    resumo:
+      "Rio–Fortaleza para quem segue a Jericoacoara ou fica na capital. Confira a tarifa atual no Aviasales.",
+  },
+  {
+    origem: "CGH",
+    destino: "SSA",
+    intencao: "nacional",
+    destinoId: "salvador",
+    guiaId: "salvador",
+    meses: "setembro a março",
+    resumo:
+      "Congonhas–Salvador é o trecho doméstico curto para a Bahia. Roteiro no Aonde; preço no parceiro.",
+  },
+  {
+    origem: "POA",
+    destino: "MVD",
+    intencao: "america-sul",
+    destinoId: "montevideu",
+    guiaId: "montevideu",
+    meses: "o ano todo (rota curta do Sul)",
+    resumo:
+      "Porto Alegre–Montevidéu é a conexão natural do Sul. Há roteiro; a busca no parceiro aceita as suas datas.",
+  },
+  {
+    origem: "BSB",
+    destino: "SSA",
+    intencao: "nacional",
+    destinoId: "salvador",
+    guiaId: "salvador",
+    meses: "setembro a março",
+    resumo:
+      "Brasília–Salvador cobre quem sai do Centro-Oeste rumo à Bahia. Sem preço inventado nesta página.",
+  },
+  {
+    origem: "GRU",
+    destino: "JFK",
+    intencao: "internacional",
+    destinoId: "nova-york",
+    meses: "abril a junho e setembro a novembro",
+    resumo:
+      "São Paulo–Nova York (JFK) é hub do nordeste americano. Visto americano à parte; a passagem você vê no parceiro.",
+  },
+  {
+    origem: "GIG",
+    destino: "LIS",
+    intencao: "internacional",
+    destinoId: "lisboa",
+    meses: "março a maio e setembro a novembro",
+    resumo:
+      "Rio–Lisboa é a ponte atlântica clássica saindo do Galeão. Compare ida e volta no Aviasales — aqui só a rota.",
+  },
+  {
+    origem: "CNF",
+    destino: "SSA",
+    intencao: "nacional",
+    destinoId: "salvador",
+    guiaId: "salvador",
+    meses: "setembro a março",
+    resumo:
+      "Belo Horizonte–Salvador liga Minas à Bahia. Use o roteiro do Aonde e a busca do parceiro para a tarifa do dia.",
+  },
+  {
+    origem: "GRU",
+    destino: "CJC",
+    intencao: "america-sul",
+    guiaId: "atacama",
+    meses: "abril a novembro (deserto mais seco)",
+    resumo:
+      "Calama (CJC) é a porta aérea do Atacama. Há roteiro; compare também via Santiago (SCL) no parceiro.",
   },
 ]);
 

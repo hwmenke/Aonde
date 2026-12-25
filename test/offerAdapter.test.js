@@ -135,7 +135,26 @@ test("toOffer monta Offer parcial a partir de um deal, sem mediaCentavos", () =>
     affiliate_url: SAMPLE_DEAL.link,
     thumb_url: null,
     status: "rascunho",
+    visto_em: SAMPLE_DEAL.foundAt,
+    fonte_preco: null,
+    fonte_preco_em: null,
+    fontePreco: null,
+    fontePrecoEm: null,
   });
+});
+
+test("toOffer propaga staleness quando o deal ja traz fonte_preco_em", () => {
+  const offer = toOffer({
+    ...SAMPLE_DEAL,
+    fonte_preco: "Travelpayouts",
+    fonte_preco_em: "2026-07-20",
+    visto_em: "2026-07-20T00:00:00.000Z",
+  });
+  assert.equal(offer.fonte_preco, "Travelpayouts");
+  assert.equal(offer.fontePreco, "Travelpayouts");
+  assert.equal(offer.fonte_preco_em, "2026-07-20");
+  assert.equal(offer.fontePrecoEm, "2026-07-20");
+  assert.equal(offer.visto_em, "2026-07-20T00:00:00.000Z");
 });
 
 test("toOffer usa options.thumbUrl quando fornecido", () => {
