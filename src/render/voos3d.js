@@ -82,22 +82,26 @@ export function manifestoVoos3d() {
 }
 
 function fallbackSvgGlobo() {
-  // Silhueta estilizada das Américas + arcos (estático / reduced-motion).
+  // Silhueta das Américas (SA reconhecível) + arcos + avião (estático / reduced-motion).
   return (
     `<svg class="voos3d-fallback" viewBox="0 0 360 280" width="360" height="280" aria-hidden="true" focusable="false">` +
     `<defs><radialGradient id="voos3d-atm" cx="50%" cy="45%" r="55%">` +
     `<stop offset="70%" stop-color="rgba(132,204,22,0)"/><stop offset="100%" stop-color="rgba(163,230,53,.22)"/>` +
     `</radialGradient></defs>` +
     `<circle cx="175" cy="145" r="108" fill="url(#voos3d-atm)"/>` +
-    `<circle cx="175" cy="145" r="96" fill="none" stroke="rgba(132,204,22,.2)" stroke-width="1"/>` +
-    `<ellipse cx="130" cy="100" rx="28" ry="38" fill="rgba(163,230,53,.35)"/>` +
-    `<ellipse cx="118" cy="165" rx="22" ry="48" fill="rgba(132,204,22,.4)"/>` +
-    `<ellipse cx="155" cy="205" rx="16" ry="22" fill="rgba(163,230,53,.3)"/>` +
-    `<ellipse cx="250" cy="95" rx="14" ry="10" fill="rgba(132,204,22,.28)"/>` +
-    `<path d="M125 155 C165 90, 220 70, 255 95" fill="none" stroke="#a3e635" stroke-width="2.2" stroke-linecap="round" opacity=".75"/>` +
+    `<circle cx="175" cy="145" r="96" fill="#071208" fill-opacity=".55" stroke="rgba(132,204,22,.35)" stroke-width="1.4"/>` +
+    `<path d="M108 78 C98 108 100 138 112 168 C122 196 138 216 156 226 C168 218 164 194 156 172 C172 204 166 232 148 242 C132 236 112 206 104 172 C92 138 96 104 108 78Z" fill="rgba(163,230,53,.82)" stroke="#ecfccb" stroke-width="1.6"/>` +
+    `<path d="M122 52 C108 70 112 96 128 108 C146 96 152 70 140 54 C134 48 126 48 122 52Z" fill="rgba(190,242,100,.78)" stroke="#ecfccb" stroke-width="1.2"/>` +
+    `<path d="M232 78 C248 72 268 84 262 100 C250 108 236 96 232 78Z" fill="rgba(163,230,53,.62)" stroke="#ecfccb" stroke-width="1.1"/>` +
+    `<path d="M125 155 C165 90, 220 70, 255 95" fill="none" stroke="rgba(163,230,53,.4)" stroke-width="7" stroke-linecap="round"/>` +
+    `<path d="M125 155 C165 90, 220 70, 255 95" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round"/>` +
+    `<path d="M125 155 C165 90, 220 70, 255 95" fill="none" stroke="#a3e635" stroke-width="1.6" stroke-linecap="round"/>` +
     `<path d="M128 160 C180 120, 230 140, 248 175" fill="none" stroke="#a3e635" stroke-width="1.8" stroke-linecap="round" opacity=".55"/>` +
-    `<path d="M122 168 C150 200, 190 210, 210 195" fill="none" stroke="#84cc16" stroke-width="1.6" stroke-linecap="round" opacity=".5"/>` +
-    `<circle cx="125" cy="155" r="4" fill="#a3e635"/><circle cx="255" cy="95" r="3" fill="#fff"/>` +
+    `<circle cx="125" cy="155" r="6" fill="#a3e635" stroke="#fff" stroke-width="1.5"/>` +
+    `<circle cx="255" cy="95" r="5" fill="#fff" stroke="#a3e635" stroke-width="1.4"/>` +
+    `<g transform="translate(188 108) rotate(-28)">` +
+    `<polygon points="14,0 -8,5 -6,1.5 -16,1.5 -18,6 -20,6 -18,0 -20,-6 -18,-6 -16,-1.5 -6,-1.5 -8,-5" fill="#f7ffe8" stroke="#84cc16" stroke-width="1.2" stroke-linejoin="round"/>` +
+    `</g>` +
     `</svg>`
   );
 }
@@ -108,9 +112,15 @@ function fallbackSvgArco(origem, destino, km) {
   const dist = km != null ? `${km.toLocaleString("pt-BR")} km` : "";
   return (
     `<svg class="voos3d-fallback voos3d-fallback--arco" viewBox="0 0 720 160" width="720" height="160" aria-hidden="true" focusable="false">` +
-    `<path d="M80 110 C220 20, 500 20, 640 110" fill="none" stroke="rgba(132,204,22,.35)" stroke-width="6" stroke-linecap="round"/>` +
-    `<path d="M80 110 C220 20, 500 20, 640 110" fill="none" stroke="#a3e635" stroke-width="2.4" stroke-linecap="round"/>` +
-    `<circle cx="80" cy="110" r="6" fill="#a3e635"/><circle cx="640" cy="110" r="6" fill="#fff"/>` +
+    `<path d="M80 110 C220 20, 500 20, 640 110" fill="none" stroke="rgba(132,204,22,.28)" stroke-width="14" stroke-linecap="round"/>` +
+    `<path d="M80 110 C220 20, 500 20, 640 110" fill="none" stroke="rgba(163,230,53,.55)" stroke-width="7" stroke-linecap="round"/>` +
+    `<path d="M80 110 C220 20, 500 20, 640 110" fill="none" stroke="#fff" stroke-width="2.8" stroke-linecap="round"/>` +
+    `<path d="M80 110 C220 20, 500 20, 640 110" fill="none" stroke="#a3e635" stroke-width="1.8" stroke-linecap="round"/>` +
+    `<circle cx="80" cy="110" r="9" fill="#a3e635" stroke="#fff" stroke-width="2"/>` +
+    `<circle cx="640" cy="110" r="9" fill="#fff" stroke="#a3e635" stroke-width="2"/>` +
+    `<g transform="translate(250 58) rotate(-18)">` +
+    `<polygon points="18,0 -10,7 -8,2 -22,2 -24,8 -27,8 -24,0 -27,-8 -24,-8 -22,-2 -8,-2 -10,-7" fill="#f7ffe8" stroke="#84cc16" stroke-width="1.6" stroke-linejoin="round"/>` +
+    `</g>` +
     `<text x="80" y="140" text-anchor="middle" fill="currentColor" font-size="14" font-weight="700" font-family="system-ui,sans-serif">${o}</text>` +
     `<text x="640" y="140" text-anchor="middle" fill="currentColor" font-size="14" font-weight="700" font-family="system-ui,sans-serif">${d}</text>` +
     (dist

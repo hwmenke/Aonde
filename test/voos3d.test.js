@@ -144,6 +144,10 @@ test("assets voos3d com hash, JSON do catalogo e travessia recusada", async (t) 
   const landJson = JSON.parse(land.body.toString("utf8"));
   assert.ok(landJson.n > 1000);
   assert.ok(Array.isArray(landJson.dots));
+  assert.ok(Array.isArray(landJson.coasts) && landJson.coasts.length > 200, "costas compactas");
+  assert.equal(landJson.mask.w, 360);
+  assert.equal(landJson.mask.h, 180);
+  assert.ok(typeof landJson.mask.b64 === "string" && landJson.mask.b64.length > 100);
   assert.ok(land.body.length < 60_000, "land-dots < 60KB");
 
   const errado = await pedir(base, man.moduloUrl.replace(/[a-f0-9]{12}/, "0123456789ab"));
@@ -177,8 +181,14 @@ test("modulo cliente nao puxa CDN e trata reduced-motion", () => {
   assert.match(fonte, /prefers-reduced-motion:\s*reduce/);
   assert.match(fonte, /voos3d--plano/);
   assert.match(fonte, /devicePixelRatio/);
+  assert.match(fonte, /DPR_MOBILE/);
   assert.match(fonte, /visibilitychange/);
   assert.match(fonte, /IntersectionObserver/);
+  assert.match(fonte, /webglcontextlost/);
+  assert.match(fonte, /requestIdleCallback/);
+  assert.match(fonte, /DataTexture/);
+  assert.match(fonte, /LineSegments/);
+  assert.match(fonte, /SpriteMaterial/);
   assert.doesNotMatch(fonte, /IcosahedronGeometry|wireframe:\s*true/);
   assert.match(fonte, /TubeGeometry/);
   assert.match(fonte, /OrthographicCamera/);

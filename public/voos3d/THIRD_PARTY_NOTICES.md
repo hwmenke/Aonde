@@ -9,8 +9,9 @@ presente). Aqui ele fica em `/voos3d/` para esta animação de rotas poder
 embarcar sem depender daquele PR.
 
 `land-dots.json` é amostrado de [Natural Earth](https://www.naturalearthdata.com/)
-110m land (domínio público). O script `scripts/voos3d/build_land_dots.py`
-regenera o arquivo.
+110m land (domínio público): pontos de preenchimento, anéis de costa e uma
+máscara 1-bit 360×180. O script `scripts/voos3d/build_land_dots.py` regenera o
+arquivo.
 
 ## Three.js
 
