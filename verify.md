@@ -56,8 +56,8 @@ Abra e confira título + CTA principal:
 | `/` | Hero, busca, ofertas ou prateleira de rotas se houver poucos achados |
 | `/ofertas` | Achados ativos **ou** rotas evergreen se a lista estiver vazia |
 | `/voos` | Índice de rotas **sem preço inventado** |
-| `/voos/gru-mco` | CTA “Ver preço atual no Aviasales” → `/saida/voo?...&pagina=/voos/gru-mco` |
-| `/guias/salvador` | Roteiro + CTA sticky |
+| `/voos/gru-mco` | CTA “Ver preço atual no Aviasales” → `/saida/voo?...&pagina=/voos/gru-mco&local=rota` + barra sticky no celular |
+| `/guias/salvador` | Roteiro + CTA sticky para preço ao vivo (`/saida/voo?...&pagina=/guias/salvador&local=barra`) |
 | `/resultados?origem=GRU&destino=SSA&ida=2027-02-10&volta=2027-02-17` | Exemplos rotulados **ou** voos reais se Amadeus estiver configurado |
 | `/alertas` | Formulário de inscrição / cancelamento |
 | `/sitemap.xml` | Contém `/voos` e `/voos/gru-mco` |
@@ -80,6 +80,7 @@ curl -s -o /dev/null -w "%{http_code}\n" \
 # Agregado da semana (API)
 curl -s http://127.0.0.1:3333/api/metricas/cliques
 # esperado: ok:true, total >= 1, porParceiro.aviasales >= 1, porRota["GRU-MCO"], porPagina["/voos/gru-mco"]
+# (porLocal aparece quando o CTA passou ?local=rota|barra|guia|…)
 
 # CLI semanal (mesma fonte)
 AONDE_DATA_DIR=/tmp/aonde-verify node scripts/cliques-semana.js

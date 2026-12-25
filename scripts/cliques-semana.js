@@ -29,3 +29,7 @@ console.log("\nPor página:");
 const pags = Object.entries(resumo.porPagina);
 if (!pags.length) console.log("  (nenhuma)");
 else for (const [k, v] of pags.slice(0, 30)) console.log(`  ${k}: ${v}`);
+console.log("\nPor local do CTA:");
+const locais = Object.entries(resumo.porLocal || {});
+if (!locais.length) console.log("  (nenhum)");
+else for (const [k, v] of locais.slice(0, 30)) console.log(`  ${k}: ${v}`);

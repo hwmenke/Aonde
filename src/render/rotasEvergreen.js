@@ -8,8 +8,7 @@
 import { cidadeDoIata } from "./aeroportos.js";
 import { GUIDE_LIST } from "./aondeContent.js";
 import { escapeHtml } from "./texto.js";
-import { datasSugeridas } from "../flights/consulta.js";
-import { diaProduto } from "../offerDeparture.js";
+import { hrefSaidaSugerida } from "./saidaAfiliado.js";
 
 /**
  * Catalogo fixo de rotas Brasil/America do Sul (e um pouco alem) com demanda
@@ -206,15 +205,9 @@ export function descricaoDaRota(rota) {
   return `${base} Compare o preço atual no Aviasales pelo Aonde. ${rota.resumo}`.slice(0, 160);
 }
 
-/** /saida/voo com datas sugeridas a partir de hoje (produto). */
-export function hrefBuscaParceiro(origem, destino, hoje, pagina = "") {
-  const o = String(origem || "").toUpperCase();
-  const d = String(destino || "").toUpperCase();
-  if (!/^[A-Z]{3}$/.test(o) || !/^[A-Z]{3}$/.test(d)) return "";
-  const { ida, volta } = datasSugeridas(diaProduto(hoje || new Date()));
-  const params = { origem: o, destino: d, ida, volta };
-  if (typeof pagina === "string" && /^\/[A-Za-z0-9/_-]{0,80}$/.test(pagina)) params.pagina = pagina;
-  return `/saida/voo?${new URLSearchParams(params)}`;
+/** /saida/voo com datas sugeridas a partir de hoje (produto) e atribuicao. */
+export function hrefBuscaParceiro(origem, destino, hoje, pagina = "", local = "rota") {
+  return hrefSaidaSugerida({ origem, destino, hoje, pagina, local });
 }
 
 /** Card de rota SEM preco — aponta para a pagina /voos/... (SEO) . */

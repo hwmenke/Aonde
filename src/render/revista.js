@@ -17,6 +17,7 @@ import { escapeHtml } from "./texto.js";
 import { diaProduto, periodoDaOferta } from "../offerDeparture.js";
 import { datasSugeridas } from "../flights/consulta.js";
 import { hrefRota, rotaPorSlug, slugDaRota } from "./rotasEvergreen.js";
+import { attrsCliqueHtml, hrefSaidaVoo, pillsValorHtml } from "./saidaAfiliado.js";
 
 const MESES = ["jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez"];
 const ISO_DIA = /^(\d{4})-(\d{2})-(\d{2})$/;
@@ -60,15 +61,22 @@ export function precoAntigo(vm, hoje) {
  * Passa por /saida/voo, que registra o clique e aplica o marker de afiliado.
  * Sem ida e volta legiveis nos dados, devolve "" (nao chuta data).
  */
-export function buscaNoParceiroHref(vm, hoje) {
+export function buscaNoParceiroHref(vm, hoje, { pagina = "", local = "" } = {}) {
   if (!vm || !vm.origem || !vm.destino || !ISO_DIA.test(String(hoje || ""))) return "";
   const periodo = periodoDaOferta(vm, hoje);
   if (!periodo || periodo.ida < hoje) return "";
-  return saidaVoo(vm.origem, vm.destino, periodo);
+  return hrefSaidaVoo({
+    origem: vm.origem,
+    destino: vm.destino,
+    ida: periodo.ida,
+    volta: periodo.volta,
+    pagina,
+    local,
+  });
 }
 
-function saidaVoo(origem, destino, { ida, volta }) {
-  return `/saida/voo?${new URLSearchParams({ origem, destino, ida, volta })}`;
+function saidaVoo(origem, destino, { ida, volta }, { pagina = "", local = "" } = {}) {
+  return hrefSaidaVoo({ origem, destino, ida, volta, pagina, local });
 }
 
 const ICONES = {
@@ -128,7 +136,17 @@ export function corpoDoCartaoHtml(vm, { hoje = "", erroNota = "", fonteLinha = "
     (vm.economia ? `<span class="of-economia">${escapeHtml(vm.economia)} abaixo da média da rota</span>` : "") +
     quando +
     erroNota +
-    cta +
+    (cta
+      ? `<div class="of-cta-bloco">` +
+        pillsValorHtml({
+          datas: vm.datas,
+          paradas: vm.paradas,
+          economia: vm.economia,
+          media: vm.media,
+        }) +
+        cta +
+        `</div>`
+      : "") +
     `</div>`
   );
 }
@@ -146,6 +164,12 @@ export function destaqueDoHeroHtml(vm, { hoje = "", fonteLinha = "" } = {}) {
     `<span class="hero-oferta-preco"><strong>${escapeHtml(vm.preco)}</strong> ida e volta` +
     (vm.media ? ` <s>${escapeHtml(vm.media)}</s>` : "") +
     `</span>` +
+    pillsValorHtml({
+      datas: vm.datas,
+      paradas: vm.paradas,
+      economia: vm.economia,
+      media: vm.media,
+    }) +
     (quando ? `<span class="hero-oferta-quando">${escapeHtml(quando)}${precoAntigo(vm, hoje) ? "; pode ter mudado" : ""}</span>` : "") +
     `<span class="hero-oferta-cta">Ver esta oferta →</span>` +
     `</a>`
@@ -166,7 +190,14 @@ function destinosComRoteiro() {
  * Rotas para pesquisar direto no parceiro. Sem preco nenhum: e um atalho de
  * busca, e o texto diz isso. Cobre os dias em que ha poucos achados no ar.
  */
-export function rotasParaPesquisarHtml({ origem = "GRU", hoje, max = 8, titulo = "Não achou a sua rota?", classe = "" } = {}) {
+export function rotasParaPesquisarHtml({
+  origem = "GRU",
+  hoje,
+  max = 8,
+  titulo = "Não achou a sua rota?",
+  classe = "",
+  pagina = "",
+} = {}) {
   const dia = diaProduto(hoje || new Date());
   const { ida, volta } = datasSugeridas(dia);
   const saida = /^[A-Z]{3}$/.test(origem) ? origem : "GRU";
@@ -176,7 +207,9 @@ export function rotasParaPesquisarHtml({ origem = "GRU", hoje, max = 8, titulo =
     .slice(0, max)
     .map((d) => {
       const evergreen = rotaPorSlug(slugDaRota(saida, d.iata));
-      const href = evergreen ? hrefRota(saida, d.iata) : saidaVoo(saida, d.iata, { ida, volta });
+      const href = evergreen
+        ? hrefRota(saida, d.iata)
+        : saidaVoo(saida, d.iata, { ida, volta }, { pagina, local: "feed" });
       const rel = evergreen ? "" : ` rel="nofollow"`;
       const ver = evergreen ? "Ver a rota →" : "Pesquisar →";
       return (
@@ -214,18 +247,27 @@ export function precoRealHtml({ rota, consulta, hoje, href }) {
     `<section class="res-real" aria-labelledby="res-real-h"><div>` +
     `<h2 id="res-real-h">Veja o preço de agora no Aviasales</h2>` +
     `<p>${escapeHtml(de)} para ${escapeHtml(para)}, ${escapeHtml(quando)}. A busca e a compra são no site do parceiro.</p></div>` +
-    `<a class="btn btn-green" href="${escapeHtml(href({ ...pedido, ...datas }))}" rel="nofollow">Ver preços no Aviasales →</a>` +
+    `<a class="btn btn-green" href="${escapeHtml(href({ ...pedido, ...datas }))}" rel="nofollow"${attrsCliqueHtml({
+      evento: "saida",
+      local: "resultados",
+      alvo: `voo:${rota.origem}-${rota.destino}`,
+    })}>Ver preços no Aviasales →</a>` +
     `</section>`
   );
 }
 
 /** Barra de compra no pe da tela do celular (pagina da oferta). */
-export function barraDaOfertaHtml({ preco, datas, href, rotulo, atributoPreco = "" }) {
+export function barraDaOfertaHtml({ preco, datas, href, rotulo, atributoPreco = "", local = "barra", alvo = "" }) {
   if (!href) return "";
+  const saida = href.startsWith("/saida");
   return (
     `<aside class="det-barra" data-barra-fixa=".det-buy-cta" aria-label="Resumo da oferta">` +
     `<p${atributoPreco}><strong>${escapeHtml(preco)}</strong><span>${escapeHtml(["ida e volta", datas].filter(Boolean).join(" · "))}</span></p>` +
-    `<a class="btn btn-green" href="${escapeHtml(href)}">${escapeHtml(rotulo)}</a>` +
+    `<a class="btn btn-green" href="${escapeHtml(href)}"${saida ? ' rel="nofollow"' : ""}${attrsCliqueHtml({
+      evento: "saida",
+      local,
+      alvo,
+    })}>${escapeHtml(rotulo)}</a>` +
     `</aside>`
   );
 }
@@ -343,7 +385,18 @@ export const estilosRevista = `
   .of-de{margin-left:auto;}
   .of-economia{align-self:flex-start;background:var(--tint);color:var(--green-2);border-radius:8px;padding:5px 10px;font-size:13px;font-weight:700;}
   .of-data,.of-fonte{font-size:12.5px;line-height:1.45;color:var(--muted);}
-  .of-card .of-cta{align-self:stretch;text-align:center;justify-content:center;padding:13px 18px;font-size:15px;margin-top:8px;}
+  .of-cta-bloco{display:flex;flex-direction:column;gap:8px;margin-top:8px;align-self:stretch;width:100%;}
+  .of-valor-pills{list-style:none;margin:0;padding:0;display:flex;flex-wrap:wrap;gap:6px;}
+  .of-pill{display:inline-flex;align-items:center;border-radius:var(--pill);padding:5px 10px;font-size:12px;font-weight:600;line-height:1.3;background:var(--tint);color:var(--text);}
+  .of-pill--economia,.of-pill--media{background:var(--tint);color:var(--green-2);}
+  .of-pill--voo{color:var(--accent-ink,var(--green-2));}
+  .of-card .of-cta{align-self:stretch;text-align:center;justify-content:center;padding:13px 18px;font-size:15px;margin-top:0;}
+  .hero-oferta .of-valor-pills{margin-top:2px;}
+  .rota-cta-bloco{display:flex;flex-direction:column;gap:10px;margin-top:16px;align-items:flex-start;}
+  .rota-valor{display:flex;flex-wrap:wrap;gap:8px;margin:0;align-items:center;}
+  .guia-sticky-cta-sub{display:block;font-weight:400;font-size:12px;color:var(--muted);margin-top:2px;}
+  .guia-aside-janela{font-size:13px;line-height:1.4;color:var(--muted);}
+  .det-buy .of-valor-pills{margin:12px 0 0;}
   .of-grid{grid-template-columns:repeat(auto-fill,minmax(min(300px,100%),1fr));gap:28px 24px;}
   .salvar-wrap{align-items:stretch;}
   .salvar-wrap .of-card{flex:1;}
@@ -560,8 +613,10 @@ export const estilosRevista = `
     .roteiros--indice .wrap{padding-top:8px;}
     .roteiros--indice .rot-grid{gap:36px;}
     .guia-filtros .chips{margin-right:-20px;padding-right:20px;}
-    .guia-sticky-cta{padding-top:10px;gap:0;}
-    .guia-sticky-cta-tit{display:none;}
+    .guia-sticky-cta{padding-top:10px;gap:4px;}
+    .guia-sticky-cta-nome{display:none;}
+    .guia-sticky-cta-tit{display:block;margin:0;}
+    .guia-sticky-cta-sub{font-size:12px;}
     .res-real .btn,.res-sel{width:100%;}
     .foot-grid{grid-template-columns:1fr 1fr;gap:28px 20px;padding:40px 20px 28px;}
     .foot-brand{grid-column:1/-1;}
@@ -603,7 +658,7 @@ export const estilosRevista = `
   .voos-item span:last-child{color:var(--muted);font-size:15px;line-height:1.45;}
   .voos-chips{margin-top:22px;}
   .rota-meses{margin-top:16px;max-width:62ch;color:var(--muted);font-size:15px;}
-  .rota-ctas{display:flex;flex-wrap:wrap;gap:10px;margin-top:24px;}
+  .rota-ctas{display:flex;flex-wrap:wrap;gap:10px;margin:0;}
   .rota-aviso{margin-top:14px;font-size:13px;color:var(--muted);max-width:62ch;}
   .rota-faq{padding-top:8px;padding-bottom:40px;}
   .rota-faq h2{margin:0 0 16px;font-size:28px;}

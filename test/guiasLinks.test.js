@@ -107,12 +107,15 @@ test("repro: recomendações do roteiro não podem ignorar ida passada nem publi
   for (const html of [
     ofertaNaCaixaHtml(rio, opts),
     continuePlanejandoHtml(rio, { ...opts, data: new Date("2026-10-19T12:00:00-03:00") }),
-    roteiroStickyCtaHtml(rio, opts),
   ]) {
     assert.match(html, /futura-gig/);
     assert.doesNotMatch(html, /rec-gig/);
     assert.doesNotMatch(html, /oculta-gig/);
   }
+  const barra = roteiroStickyCtaHtml(rio, opts);
+  assert.doesNotMatch(barra, /rec-gig/);
+  assert.doesNotMatch(barra, /oculta-gig/);
+  assert.match(barra, /\/saida\/voo\?|\/ofertas\/futura-gig/);
   const editorial = { id: "mesmo-gig", cidade: "Rio de Janeiro", ida: "2026-09-01", cia: "Velha" };
   const arquivada = { id: "mesmo-gig", cidade: "Rio de Janeiro", ida: "2026-12-01", status: "arquivada", cia: "Arquivo" };
   const publicada = { id: "mesmo-gig", cidade: "Rio de Janeiro", ida: "2026-12-01", status: "publicada", cia: "Nova" };
@@ -192,18 +195,19 @@ test("ofertaNaCaixaHtml: vazio sem oferta, link para /ofertas/:id com oferta", (
   assert.ok(/href="\/ofertas\/[\w-]+"/.test(html));
 });
 
-test("roteiroStickyCtaHtml: so /ofertas ou /ofertas/:id, textos existentes", () => {
+test("roteiroStickyCtaHtml: preco ao vivo no parceiro quando o guia tem IATA", () => {
   assert.equal(roteiroStickyCtaHtml(null), "");
   assert.equal(roteiroStickyCtaHtml({ id: "nao-existe" }), "");
   const comOferta = roteiroStickyCtaHtml(GUIDES.salvador, { data: DATA });
   assert.ok(comOferta.includes('class="guia-sticky-cta"'));
-  assert.ok(comOferta.includes("Ver a oferta →"));
-  assert.ok(/href="\/ofertas\/[\w-]+"/.test(comOferta));
-  assert.ok(comOferta.includes('id="guia-sticky-titulo"'));
+  assert.ok(comOferta.includes("Ver preço atual no Aviasales →"));
+  assert.ok(comOferta.includes("/saida/voo?"));
+  assert.ok(comOferta.includes("destino=SSA"));
+  assert.ok(comOferta.includes('id="reserva-sticky-titulo"'));
   const semOferta = roteiroStickyCtaHtml(GUIDES.salvador, { offers: [] });
-  assert.ok(semOferta.includes('href="/ofertas"'));
-  assert.ok(semOferta.includes("Ver todos os achados de passagem →"));
-  assert.ok(!semOferta.includes("/saida"));
+  assert.ok(semOferta.includes("/saida/voo?"));
+  assert.ok(semOferta.includes("Ver preço atual no Aviasales →"));
+  assert.ok(!semOferta.includes("última vaga"));
 });
 
 test("indiceDoRoteiroHtml aponta para dias e secoes, e escapa titulos", () => {
@@ -231,7 +235,7 @@ test("pagina do guia: todo link de ancora tem um alvo na propria pagina", () => 
     assert.ok(html.includes("Continue planejando"));
     const sticky = html.match(/<aside class="guia-sticky-cta"[\s\S]*?<\/aside>/);
     assert.ok(sticky, `${id}: barra fixa de passagens`);
-    assert.ok(/href="\/ofertas(\/[\w-]+)?"/.test(sticky[0]), `${id}: link da barra fixa`);
+    assert.ok(/href="\/saida\/voo\?/.test(sticky[0]), `${id}: link da barra fixa vai ao parceiro`);
   }
 });
 

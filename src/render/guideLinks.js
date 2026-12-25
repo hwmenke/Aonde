@@ -17,6 +17,7 @@ import { escapeHtml, semAcento } from "./texto.js";
 import { escolhaDoDia, guiaDaOferta, chaveDoDia } from "../daily/dailyPick.js";
 import { viagemAindaVale } from "../offers/elegibilidade.js";
 import { ofertaEncerrada } from "../offerDeparture.js";
+import { barraReservaHtml, hrefSaidaDoGuia } from "./saidaAfiliado.js";
 
 /** "Praia · Alagoas" -> { categoria: "Praia", regiao: "Alagoas" }. */
 export function partesDaTag(tag) {
@@ -234,21 +235,36 @@ export function indiceDoRoteiroHtml(dias, { temHospedagem = false, temEpoca = fa
 }
 
 /**
- * CTA fixo no fim da leitura do roteiro editorial: leva ao achado do destino
- * (/ofertas/:id) ou a /ofertas. So links internos; textos ja usados em
- * "Continue planejando" e nos cards de oferta.
+ * CTA fixo no fim da leitura do roteiro: um toque para o preço atual no
+ * parceiro. Sem IATA no guia, cai para o achado interno ou /ofertas.
  */
 export function roteiroStickyCtaHtml(guide, opts = {}) {
   if (!guide || !guide.id || !GUIDES[guide.id]) return "";
   const destino = guide.breadcrumb || guide.titulo || "este destino";
+  const hoje = opts.dia || opts.data;
+  const saida = hrefSaidaDoGuia(guide, { hoje, local: "barra" });
+  if (saida) {
+    return barraReservaHtml({
+      href: saida,
+      rotulo: "Ver preço atual no Aviasales →",
+      titulo: `Passagens para ${destino}`,
+      sub: "Preço do momento no parceiro",
+      seletor: ".guia-aside .btn-green",
+      depois: true,
+      local: "barra",
+    });
+  }
   const [o] = ofertasDoRoteiro(guide, { ...opts, max: 1 });
   const href = o ? `/ofertas/${encodeURIComponent(o.id)}` : "/ofertas";
   const label = o ? "Ver a oferta →" : "Ver todos os achados de passagem →";
-  const titulo = `Passagens para ${destino}`;
-  return (
-    `<aside class="guia-sticky-cta" data-barra-fixa=".guia-aside .btn-green" data-barra-depois aria-labelledby="guia-sticky-titulo">` +
-    `<p class="guia-sticky-cta-tit" id="guia-sticky-titulo">${escapeHtml(titulo)}</p>` +
-    `<a class="guia-sticky-cta-link btn btn-green" href="${escapeHtml(href)}">${escapeHtml(label)}</a>` +
-    `</aside>`
-  );
+  return barraReservaHtml({
+    href,
+    rotulo: label,
+    titulo: `Passagens para ${destino}`,
+    seletor: ".guia-aside .btn-green",
+    depois: true,
+    nofollow: false,
+    evento: "",
+    local: "",
+  });
 }
