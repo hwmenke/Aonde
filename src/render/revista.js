@@ -610,6 +610,16 @@ export const estilosRevista = `
   .rota-faq details{border-top:1px solid var(--border);padding:14px 0;}
   .rota-faq summary{cursor:pointer;font-weight:600;}
   .rota-faq p{margin:10px 0 0;color:var(--muted);max-width:62ch;}
+  .destino-bloco{padding-top:8px;padding-bottom:28px;}
+  .destino-h2{margin:0 0 12px;font-size:clamp(26px,3vw,34px);}
+  .destino-h3{margin:18px 0 8px;font-family:var(--sans);font-size:16px;font-weight:700;}
+  .destino-p{margin:0;max-width:66ch;font-size:16px;line-height:1.65;color:var(--muted);}
+  .destino-rotas{margin:10px 0 0;padding-left:1.2em;max-width:66ch;}
+  .destino-rotas a{font-weight:600;}
+  .destino-rota-iata{font-weight:500;color:var(--muted-2);font-size:13px;}
+  .destino-fontes{margin-top:18px;padding:16px 18px;border:1px solid var(--border);border-radius:var(--r);background:var(--surface);max-width:66ch;}
+  .destino-fontes ul{margin:8px 0 0;padding-left:1.2em;}
+  .destino-fontes-data{margin:0;font-size:13px;line-height:1.5;color:var(--muted);}
   @media (max-width:720px){
     .rota-card-tit,.voos-item strong{font-size:22px;}
     .rotas-ever{margin-top:36px;}
