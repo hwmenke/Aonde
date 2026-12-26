@@ -20,6 +20,21 @@ export function normalizeIata(str) {
 }
 
 /**
+ * true se `id` serve de id de oferta: texto que vira um trecho de /ofertas/{id}
+ * e volta igual. "." e ".." sao navegacao na URL; surrogate solto nao codifica;
+ * numero nao casa com a busca por id do store.
+ */
+export function idDeOfertaValido(id) {
+  if (typeof id !== "string" || id.trim() === "" || id === "." || id === "..") return false;
+  try {
+    encodeURIComponent(id);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
  * true se `str` for uma data valida no formato YYYY-MM ou YYYY-MM-DD, com
  * checagem real de calendario (rejeita mes 13, 2026-02-30, etc.).
  */

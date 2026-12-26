@@ -1233,15 +1233,23 @@ function handleCalendarioApi(req, res, url) {
     sendJson(res, 400, { ok: false, error: erros.map((e) => e.mensagem).join(" "), erros });
     return;
   }
+  const agora = new Date();
+  // listOffers, e nao so as publicadas: um id tambem guardado como rascunho e
+  // bloqueado na pagina da oferta, e o calendario precisa saber disso.
+  const calendario = montarCalendario(filtros, { agora, offers: listOffers() });
+  // O cache nunca passa do primeiro prazo de oferta nem da virada do dia.
+  const segundos = Math.min(300, Math.floor((Date.parse(calendario.validoAte) - agora.getTime()) / 1000));
   // Pedido de admin ja chega com "private, no-store"; o cabecalho do writeHead
   // venceria o do setHeader.
-  const cache = res.hasHeader("Cache-Control") ? {} : { "Cache-Control": "public, max-age=300" };
-  sendJson(res, 200, { ok: true, ...montarCalendario(filtros, { offers: publishedLiveOffers() }) }, cache);
+  const cache = res.hasHeader("Cache-Control")
+    ? {}
+    : { "Cache-Control": segundos > 0 ? `public, max-age=${segundos}` : "no-store" };
+  sendJson(res, 200, { ok: true, ...calendario }, cache);
 }
 
 function handleCalendarioHtml(res, url) {
   const { erros, filtros } = validarFiltros(url.searchParams);
-  const calendario = montarCalendario(filtros, { offers: publishedLiveOffers() });
+  const calendario = montarCalendario(filtros, { offers: listOffers() });
   sendHtml(res, 200, renderCalendarioPage(calendario, { erros }), erros.length ? NOINDEX_HEADERS : undefined);
 }
 
@@ -1296,6 +1304,8 @@ function handleExitFlightHtml(req, res, url) {
     renderExitFlightPage({
       origem,
       destino,
+      ida: url.searchParams.get("ida") || "",
+      volta: url.searchParams.get("volta") || "",
       searchUrl,
       resumoPax: busca.resumo,
       avisoPax: busca.aviso,

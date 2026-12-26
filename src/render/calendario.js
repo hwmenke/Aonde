@@ -5,7 +5,8 @@
 // chama entrega as ofertas publicadas do store.
 //
 // Dois precos diferentes convivem aqui e NUNCA se misturam:
-//   - `oferta`: tarifa publicada no store, em real, com ida futura e no prazo;
+//   - `oferta`: tarifa publicada no store, em real, de ida e volta com as duas
+//     datas conhecidas, ida futura e no prazo;
 //   - `referencia`: a curva mensal de cada roteiro (`opt.months`), levantada
 //     pela curadoria saindo de Sao Paulo (GRU). Nao e tarifa ao vivo e nao muda
 //     quando a pessoa troca a origem — toda tela que a exibe precisa dizer isso.
@@ -14,8 +15,10 @@
 import { GUIDE_LIST, MONTH_NAMES } from "./aondeContent.js";
 import { cidadeDoIata } from "./aeroportos.js";
 import { formatBRL } from "./texto.js";
-import { dataIdaIso, diaProduto } from "../offerDeparture.js";
+import { dataIdaIso, diaDaIda, diaProduto, idaExplicita, publicacaoDaOferta, voltaExplicita } from "../offerDeparture.js";
+import { offersParaEscolha } from "../offers/elegibilidade.js";
 import { somarDiasIso } from "../flights/consulta.js";
+import { idDeOfertaValido } from "../validate.js";
 
 export const ORIGEM_REFERENCIA = "GRU";
 export const ORIGENS = ["GRU", "GIG", "BSB", "CNF", "POA", "REC", "SSA", "CWB", "FOR", "FLN"];
@@ -31,9 +34,11 @@ export const REGIOES = [
   { id: "internacional", nome: "Exterior" },
 ];
 
-// `noites` = volta - ida. `min`/`max` dizem quais ofertas cabem na faixa.
+// `noites` = volta - ida. `min`/`max` dizem quais ofertas cabem na faixa. Fim de
+// semana ainda exige a noite de sábado para domingo (ver `cabeNaDuracao`).
+const FIM_DE_SEMANA = "fim-de-semana";
 export const DURACOES = [
-  { id: "fim-de-semana", nome: "Fim de semana", noites: 2, min: 2, max: 3 },
+  { id: FIM_DE_SEMANA, nome: "Fim de semana", noites: 2, min: 2, max: 3 },
   { id: "semana", nome: "Uma semana", noites: 7, min: 5, max: 9 },
   { id: "quinzena", nome: "Quinze dias", noites: 14, min: 12, max: 16 },
 ];
@@ -103,7 +108,7 @@ export function mesmaCidade(a, b) {
 
 /** "São Paulo (GRU)"; código sem cidade no registro volta sozinho. */
 export function rotuloCidade(iata) {
-  const cidade = cidadeDoIata(iata) || (iata === "LEC" ? "Lençóis" : "");
+  const cidade = cidadeDoIata(iata);
   return cidade ? `${cidade} (${iata})` : iata;
 }
 
@@ -139,8 +144,17 @@ function inteiroEntre(texto, min, max) {
   return n >= min && n <= max ? n : null;
 }
 
+/**
+ * Código de três letras em maiúsculas, ou null. O teste vem ANTES da conversão:
+ * "ßa".toUpperCase() é "SSA", e "GıG" vira "GIG".
+ */
+function lerIata(valor) {
+  const texto = String(valor ?? "");
+  return /^[A-Za-z]{3}$/.test(texto) ? texto.toUpperCase() : null;
+}
+
 const LEITORES = {
-  origem: (v) => (ORIGENS.includes(v.toUpperCase()) ? v.toUpperCase() : null),
+  origem: (v) => (ORIGENS.includes(lerIata(v)) ? lerIata(v) : null),
   mes: (v) => inteiroEntre(v, 1, 12),
   orcamento: (v) => inteiroEntre(v, ORCAMENTO_MIN, ORCAMENTO_MAX),
   regiao: (v) => (REGIOES.some((r) => r.id === v) ? v : null),
@@ -189,14 +203,30 @@ const pad = (n) => String(n).padStart(2, "0");
 const diaDaSemana = (iso) => new Date(`${iso}T12:00:00Z`).getUTCDay();
 const diasEntre = (a, b) => Math.round((Date.parse(`${b}T12:00:00Z`) - Date.parse(`${a}T12:00:00Z`)) / 86400000);
 
+/** Primeiro dia a partir de `iso` que cai num dos `dias` da semana (0 = domingo). */
+function proximoDia(iso, dias) {
+  let d = iso;
+  while (!dias.includes(diaDaSemana(d))) d = somarDiasIso(d, 1);
+  return d;
+}
+
+// Ida que ainda pega a noite de sábado para domingo com duas noites de viagem.
+const IDAS_DE_FIM_DE_SEMANA = [5, 6];
+
+/** Primeira ida possível depois de hoje; no fim de semana, só sexta ou sábado. */
+function primeiraIda(aPartirDe, duracao) {
+  return duracao === FIM_DE_SEMANA ? proximoDia(aPartirDe, IDAS_DE_FIM_DE_SEMANA) : aPartirDe;
+}
+
 /**
  * Doze meses a partir do primeiro que ainda tem partida possível. No último dia
- * do mês isso já é o mês seguinte: não há como sugerir ida futura no atual.
+ * do mês isso já é o mês seguinte: não há como sugerir ida futura no atual. Com
+ * a duração "fim de semana", também quando o mês não tem mais nenhum.
  */
-export function janelaDeMeses(hojeIso) {
-  const amanha = somarDiasIso(hojeIso, 1);
-  const ano = Number(amanha.slice(0, 4));
-  const mes = Number(amanha.slice(5, 7));
+export function janelaDeMeses(hojeIso, duracao = null) {
+  const primeira = primeiraIda(somarDiasIso(hojeIso, 1), duracao);
+  const ano = Number(primeira.slice(0, 4));
+  const mes = Number(primeira.slice(5, 7));
   return Array.from({ length: 12 }, (_, i) => {
     const m = ((mes - 1 + i) % 12) + 1;
     const a = ano + Math.floor((mes - 1 + i) / 12);
@@ -214,20 +244,19 @@ function noitesDaDuracao(duracao) {
  * Ida e volta sugeridas dentro do mês `chave` ("AAAA-MM"). Viagem curta sai na
  * sexta; as outras, na terça ou quarta. Prefere fugir da virada do mês e dar uma
  * semana de antecedência; no fim do mês corrente aceita a partir de amanhã.
+ *
+ * Fim de semana nunca vira viagem de meio de semana: se o mês não tem mais
+ * nenhum, sai o próximo, já no mês seguinte (a matriz nem mostra esse mês, ver
+ * `janelaDeMeses`).
  */
 export function sugerirDatas(chave, duracao, hojeIso) {
   const noites = noitesDaDuracao(duracao);
   const diasBons = noites <= 3 ? [5] : [2, 3];
-  const amanha = somarDiasIso(hojeIso, 1);
   const maior = (a, b) => (a > b ? a : b);
-  const inicios = [maior(`${chave}-08`, somarDiasIso(hojeIso, 7)), maior(`${chave}-01`, amanha)];
-  let ida = null;
-  for (const inicio of inicios) {
-    for (let d = inicio; !ida && d.startsWith(chave); d = somarDiasIso(d, 1)) {
-      if (diasBons.includes(diaDaSemana(d))) ida = d;
-    }
-  }
-  ida = ida || inicios[1];
+  const folgada = maior(`${chave}-08`, somarDiasIso(hojeIso, 7));
+  const cedo = maior(`${chave}-01`, somarDiasIso(hojeIso, 1));
+  const ultimoCaso = primeiraIda(cedo, duracao);
+  const ida = [proximoDia(folgada, diasBons), proximoDia(cedo, diasBons)].find((d) => d.startsWith(chave)) || ultimoCaso;
   return { ida, volta: somarDiasIso(ida, noites) };
 }
 
@@ -262,86 +291,130 @@ function diaEscrito(valor) {
   return m && somarDiasIso(m[1], 0) === m[1] ? m[1] : null;
 }
 
+const preenchido = (v) => v !== undefined && v !== null && String(v).trim() !== "";
+const soDia = (v) => typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v.trim());
+
 /**
- * Dia da ida. Regra única: decide se a oferta vale, em que mês ela cai e a data
- * do link. A data com ano manda. Sem ela, "10–20 ago" ganha o ano da publicação
- * (de uns 3 meses antes a uns 9 depois), e não o mais próximo de hoje: senão a
- * oferta velha voltaria como se fosse a do ano seguinte.
+ * Instante em milissegundos. Hora sem fuso é horário de Brasília. Texto ilegível
+ * ou dia que não existe dá NaN: `new Date` faria de 30 de fevereiro 2 de março.
  */
-export function idaDaOferta(oferta, hojeIso) {
-  const explicita = diaEscrito(oferta.ida) || diaEscrito(oferta.dataIda);
-  if (explicita) return explicita;
-  const publicada = [oferta.published_at, oferta.publicadoEm, oferta.updated_at].find(
-    (v) => v && !Number.isNaN(new Date(v).getTime())
+function instante(valor) {
+  if (typeof valor !== "string") return new Date(valor).getTime();
+  const m = /^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?)(?:(Z)|([+-]\d{2}):?(\d{2}))?$/i.exec(valor.trim());
+  if (!m || !diaEscrito(m[1])) return NaN;
+  return Date.parse(`${m[1]}T${m[2]}${m[3] ? "Z" : m[4] ? `${m[4]}:${m[5]}` : "-03:00"}`);
+}
+
+/** As grafias de um mesmo campo de data têm de existir no calendário e concordar. */
+function datasCoerentes(...valores) {
+  const cheios = valores.filter(preenchido);
+  return (
+    cheios.every((v) => diaEscrito(v) && (soDia(v) || !Number.isNaN(instante(v)))) &&
+    new Set(cheios.map(diaEscrito)).size <= 1
   );
-  const referencia = publicada ? somarDiasIso(diaProduto(publicada), 90) : hojeIso;
-  return dataIdaIso(oferta.datas || oferta.datas_sugeridas, referencia);
 }
 
 /**
- * Dia da volta, ou null se o registro não diz. Sem campo próprio, vale o fim de
- * "12–24 out", desde que o texto fale da mesma ida: o link tem de levar as datas
- * da tarifa, não uma volta inventada.
+ * Ida e volta da tarifa, ou null quando o registro não diz as duas. As duas vêm
+ * da mesma fonte: o preço vale para aquela viagem, e o link leva essas datas.
+ *
+ * A data com ano manda (a regra é a de `diaDaIda`, a mesma da página da oferta).
+ * Preenchida e impossível, derruba a oferta em vez de cair no texto. Só com
+ * "12–24 out", o ano sai da publicação; sem saber quando foi publicada, a oferta
+ * fica de fora, senão voltaria todo ano como se fosse nova.
  */
-function voltaDaOferta(oferta, ida) {
-  const explicita = diaEscrito(oferta.volta) || diaEscrito(oferta.dataVolta);
+function itinerarioDaOferta(oferta) {
+  if (!datasCoerentes(oferta.ida, oferta.dataIda) || !datasCoerentes(oferta.volta, oferta.dataVolta)) return null;
+  const temIda = idaExplicita(oferta);
+  if (!temIda && !publicacaoDaOferta(oferta)) return null;
+  const ida = diaDaIda(oferta);
+  if (!ida) return null;
   const texto = String(oferta.datas || oferta.datas_sugeridas || "");
-  const volta = explicita || (dataIdaIso(texto, ida) === ida ? dataIdaIso(texto.split(/[-–—]/)[1], ida) : null);
-  return volta && volta >= ida ? volta : null;
+  const doTexto = dataIdaIso(texto, ida) === ida ? dataIdaIso(texto.split(/[-–—]/)[1], ida) : null;
+  const explicita = voltaExplicita(oferta);
+  if (!temIda && explicita && explicita !== doTexto) return null;
+  const volta = explicita || doTexto;
+  return volta && volta >= ida ? { ida, volta } : null;
+}
+
+/** Hora da partida, quando o registro diz; null quando só há o dia. */
+function partidaComHora(oferta) {
+  const valor = [oferta.ida, oferta.dataIda].find((v) => preenchido(v) && !soDia(v));
+  return valor === undefined ? null : instante(valor);
+}
+
+/** Só com o dia, a ida tem de ser depois de hoje; com hora, depois de agora. */
+function aindaVaiPartir(oferta, ida, agora, hojeIso) {
+  const partida = partidaComHora(oferta);
+  return partida === null ? ida > hojeIso : ida >= hojeIso && partida > agora.getTime();
+}
+
+/** Prazos preenchidos, da curadoria e do fornecedor: vale o que vencer primeiro. */
+function prazosDaOferta(oferta) {
+  return [oferta.expires_at, oferta.expiresAt, oferta.supplier_expires_at].filter(preenchido);
 }
 
 /**
- * True quando `expires_at` já passou no instante `agora`. Prazo só com o dia vale
- * até o fim dele no fuso do produto; hora sem fuso é horário de Brasília. Prazo
- * preenchido e ilegível conta como vencido: não dá para confirmar a tarifa.
+ * True quando algum prazo já passou no instante `agora`. Prazo só com o dia vale
+ * até o fim dele no fuso do produto. Prazo preenchido e ilegível conta como
+ * vencido: não dá para confirmar a tarifa.
  */
 function vencida(oferta, agora) {
-  const prazo = oferta.expires_at ?? oferta.expiresAt;
-  if (prazo === undefined || prazo === null || prazo === "") return false;
-  if (typeof prazo === "string" && /^\d{4}-\d{2}-\d{2}$/.test(prazo.trim())) {
-    return !diaEscrito(prazo) || prazo.trim() < diaProduto(agora);
-  }
-  const semFuso = typeof prazo === "string" && /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(:\d{2}(\.\d+)?)?$/.test(prazo.trim());
-  const fim = new Date(semFuso ? `${prazo.trim().replace(" ", "T")}-03:00` : prazo).getTime();
-  return Number.isNaN(fim) || fim <= agora.getTime();
+  return prazosDaOferta(oferta).some((prazo) =>
+    soDia(prazo) ? !diaEscrito(prazo) || prazo.trim() < diaProduto(agora) : !(instante(prazo) > agora.getTime())
+  );
 }
 
-/** Registro sem moeda é em real: o monitor busca em BRL e o store não grava o campo. */
+/** Último instante do dia de hoje no fuso do produto, em milissegundos. */
+function fimDoDia(agora) {
+  const hoje = diaProduto(agora);
+  let dentro = agora.getTime();
+  let fora = dentro + 26 * 3600000;
+  while (fora - dentro > 1) {
+    const meio = Math.floor((dentro + fora) / 2);
+    if (diaProduto(new Date(meio)) === hoje) dentro = meio;
+    else fora = meio;
+  }
+  return dentro;
+}
+
+/** Registro sem moeda é em real: é a convenção dos antigos (ver `toOffer`). */
 function emReal(oferta) {
   return [oferta.moeda, oferta.currency].every((m) => !m || String(m).trim().toUpperCase() === "BRL");
 }
 
 /** Só o que dá para reservar, em real, ainda no prazo e com ida futura. Resto: null. */
 function lerOferta(oferta, agora, hojeIso) {
-  if (!oferta || !oferta.id || oferta.status !== "publicada" || oferta.aviasalesBuy === false) return null;
+  if (!oferta || !idDeOfertaValido(oferta.id) || oferta.status !== "publicada" || oferta.aviasalesBuy === false) return null;
   if (!emReal(oferta) || !Number.isSafeInteger(oferta.preco_centavos) || oferta.preco_centavos <= 0) return null;
-  const origem = String(oferta.origem || "").trim().toUpperCase();
-  const destino = String(oferta.destino || "").trim().toUpperCase();
-  if (!/^[A-Z]{3}$/.test(origem) || !/^[A-Z]{3}$/.test(destino)) return null;
-  const ida = idaDaOferta(oferta, hojeIso);
-  if (!ida || ida < hojeIso || vencida(oferta, agora)) return null;
+  const origem = lerIata(String(oferta.origem || "").trim());
+  const destino = lerIata(String(oferta.destino || "").trim());
+  if (!origem || !destino) return null;
+  const viagem = itinerarioDaOferta(oferta);
+  if (!viagem || !aindaVaiPartir(oferta, viagem.ida, agora, hojeIso) || vencida(oferta, agora)) return null;
   return {
-    id: String(oferta.id),
+    id: oferta.id,
     precoCentavos: oferta.preco_centavos,
     preco: formatBRL(oferta.preco_centavos),
     origem,
     destino,
-    ida,
-    volta: voltaDaOferta(oferta, ida),
+    ida: viagem.ida,
+    volta: viagem.volta,
     cia: oferta.cia ? String(oferta.cia) : "",
     erroDeTarifa: oferta.is_erro_tarifa === true,
     href: `/ofertas/${encodeURIComponent(oferta.id)}`,
   };
 }
 
-/** Com duração pedida, só entra a oferta cuja duração é conhecida e cabe nela. */
+/** Com duração pedida, só entra a oferta que cabe nela. Fim de semana é a viagem
+ * que passa a noite de sábado para domingo fora, não qualquer uma de 2 noites. */
 function cabeNaDuracao(oferta, duracao) {
   if (duracao === null) return true;
-  if (!oferta.volta) return false;
   const noites = diasEntre(oferta.ida, oferta.volta);
   if (typeof duracao === "number") return noites === duracao - 1;
   const faixa = DURACOES.find((d) => d.id === duracao);
-  return noites >= faixa.min && noites <= faixa.max;
+  if (noites < faixa.min || noites > faixa.max) return false;
+  return duracao !== FIM_DE_SEMANA || somarDiasIso(proximoDia(oferta.ida, [6]), 1) <= oferta.volta;
 }
 
 // ---- Matriz -------------------------------------------------------------------
@@ -386,17 +459,14 @@ function montarCelula(destino, mes, filtros, ofertas, hojeIso) {
   if (melhor) selos.push("Oferta no ar");
   if (dentroDoOrcamento) selos.push(melhor ? "Dentro do orçamento" : "Referência dentro do orçamento");
   if (melhorEpoca) selos.push("Melhor época");
-  if (referencia && destino.curva[indice] === Math.min(...destino.curva)) selos.push("Mês mais barato");
+  // O selo fala da curva de referência: ao lado do preço de uma oferta, diria que
+  // ele é o mais barato do ano sem ninguém ter comparado.
+  if (!melhor && referencia && destino.curva[indice] === Math.min(...destino.curva)) selos.push("Mês mais barato");
 
   // O preço da oferta só vale no trecho e nas datas dela: o link leva os dois.
   const datas = sugerirDatas(mes.chave, duracao, hojeIso);
   const trecho = melhor
-    ? {
-        origem: melhor.origem,
-        destino: melhor.destino,
-        ida: melhor.ida,
-        volta: melhor.volta || somarDiasIso(melhor.ida, noitesDaDuracao(duracao)),
-      }
+    ? { origem: melhor.origem, destino: melhor.destino, ida: melhor.ida, volta: melhor.volta }
     : { origem, destino: iata, ...datas };
 
   return {
@@ -412,13 +482,21 @@ function montarCelula(destino, mes, filtros, ofertas, hojeIso) {
     considerado,
     dentroDoOrcamento,
     selos,
+    // Congonhas em vez de Guarulhos, Jericoacoara em vez de Fortaleza: a oferta
+    // pode usar outro aeroporto que o da origem escolhida ou o da linha.
+    trecho: {
+      origem: trecho.origem,
+      destino: trecho.destino,
+      outroAeroporto: trecho.origem !== origem || trecho.destino !== iata,
+    },
     ida: trecho.ida,
     volta: trecho.volta,
     datas: rotuloDatas(trecho.ida, trecho.volta),
     hrefSaida: hrefSaidaVoo(trecho),
     // Rio e Paraty usam o mesmo aeroporto, e a telemetria junta alvos iguais em
-    // 30 s: mês e destino no fim deixam cada célula com um alvo só dela.
-    alvo: `voo:${trecho.origem}-${trecho.destino}:${mes.chave}:${destino.id}`,
+    // 30 s: datas e destino deixam cada célula com um alvo só dela, inclusive
+    // quando a pessoa troca a duração e o mês continua o mesmo.
+    alvo: `voo:${trecho.origem}-${trecho.destino}:${trecho.ida}:${trecho.volta}:${destino.id}`,
   };
 }
 
@@ -433,19 +511,37 @@ function resumoDaCelula(linha, celula) {
     centavos: celula.considerado.centavos,
     texto: celula.considerado.texto,
     fonte: celula.considerado.fonte,
+    erroDeTarifa: !!celula.oferta && celula.oferta.erroDeTarifa,
   };
 }
 
 /**
+ * Os registros que a página da oferta mostraria: sem os ids que também estão
+ * guardados como não publicados e, em id repetido, só o primeiro.
+ */
+function registrosVisiveis(offers) {
+  const vistos = new Set();
+  return offersParaEscolha(offers, []).filter((o) => !vistos.has(o.id) && vistos.add(o.id));
+}
+
+/**
  * @param {object} filtros os de `validarFiltros`
- * @param {{agora?: Date, offers?: object[]}} [opts] `offers`: registros do store
+ * @param {{agora?: Date, offers?: object[]}} [opts] `offers`: registros do store,
+ *   de preferência todos: o não publicado bloqueia o publicado de mesmo id
  */
 export function montarCalendario(filtros, { agora = new Date(), offers = [] } = {}) {
   const hojeIso = diaProduto(agora);
-  const janela = janelaDeMeses(hojeIso);
-  const noAr = (Array.isArray(offers) ? offers : [])
-    .map((o) => lerOferta(o, agora, hojeIso))
-    .filter((o) => o && mesmaCidade(o.origem, filtros.origem) && cabeNaDuracao(o, filtros.duracao));
+  const janela = janelaDeMeses(hojeIso, filtros.duracao);
+  const noAr = [];
+  let validoAte = fimDoDia(agora);
+  for (const registro of registrosVisiveis(offers)) {
+    const o = lerOferta(registro, agora, hojeIso);
+    if (!o || !mesmaCidade(o.origem, filtros.origem) || !cabeNaDuracao(o, filtros.duracao)) continue;
+    noAr.push(o);
+    // Prazo só com o dia acaba na virada, que já é o teto.
+    const instantes = prazosDaOferta(registro).filter((p) => !soDia(p)).map(instante);
+    validoAte = Math.min(validoAte, partidaComHora(registro) ?? Infinity, ...instantes);
+  }
 
   const foraDaMatriz = [];
   const linhas = [];
@@ -485,6 +581,8 @@ export function montarCalendario(filtros, { agora = new Date(), offers = [] } = 
 
   // Salvador e Chapada dividem as ofertas para SSA: conta cada uma só uma vez.
   const contadas = noAr.filter((o) => idsNaMatriz.has(o.id) && janela.some((m) => o.ida.startsWith(m.chave)));
+  // A mais barata em destaque respeita o orçamento; `ofertasNoAr` conta todas.
+  const noOrcamento = contadas.filter((o) => filtros.orcamento === null || o.precoCentavos <= filtros.orcamento * 100);
 
   const medias = janela.map((_, i) => {
     const refs = linhas.map((l) => l.celulas[i].referencia).filter(Boolean);
@@ -507,6 +605,9 @@ export function montarCalendario(filtros, { agora = new Date(), offers = [] } = 
 
   return {
     filtros,
+    // Até quando esta resposta vale: a próxima oferta a vencer ou a partir, ou a
+    // virada do dia. Quem guarda em cache não pode passar daqui.
+    validoAte: new Date(validoAte).toISOString(),
     origensDisponiveis: ORIGENS.map((iata) => ({ iata, cidade: cidadeDoIata(iata) })),
     referencia: {
       origem: ORIGEM_REFERENCIA,
@@ -517,7 +618,7 @@ export function montarCalendario(filtros, { agora = new Date(), offers = [] } = 
       melhorMes: iMelhor >= 0 ? { ...janela[iMelhor], mediaReferenciaCentavos: medias[iMelhor] } : null,
       totalDestinos: linhas.length,
       ofertasNoAr: contadas.length,
-      tarifaMaisBarata: contadas.reduce((a, b) => (a && a.precoCentavos <= b.precoCentavos ? a : b), null),
+      tarifaMaisBarata: noOrcamento.reduce((a, b) => (a && a.precoCentavos <= b.precoCentavos ? a : b), null),
     },
     meses,
     matriz: linhas,

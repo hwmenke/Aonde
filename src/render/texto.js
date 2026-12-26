@@ -40,7 +40,11 @@ export function formatBRL(centavos) {
       minimumFractionDigits: casas,
       maximumFractionDigits: casas,
     });
-    return nf.format(reais).replace(/\u00a0/g, " ");
+    // Texto decimal, e nao `reais`: perto do maior inteiro seguro a divisao por
+    // 100 ja perde o ultimo centavo.
+    const abs = Math.abs(centavos);
+    const exato = `${centavos < 0 ? "-" : ""}${(abs - (abs % 100)) / 100}.${String(abs % 100).padStart(2, "0")}`;
+    return nf.format(Number.isSafeInteger(centavos) ? exato : reais).replace(/\u00a0/g, " ");
   } catch {
     const inteiro = Math.trunc(Math.abs(reais));
     const milhar = String(inteiro).replace(/\B(?=(\d{3})+(?!\d))/g, ".");

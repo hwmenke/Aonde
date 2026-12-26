@@ -69,7 +69,7 @@ import {
   buildTouristTrip,
   buildOfferProduct,
 } from "./structuredData.js";
-import { ofertaEncerrada } from "../offerDeparture.js";
+import { ofertaEncerrada, idaExplicita, publicacaoDaOferta } from "../offerDeparture.js";
 
 // ---------------------------------------------------------------------------
 // Atendimento — WhatsApp so quando ha um numero REAL configurado
@@ -560,7 +560,8 @@ function normalizeLiveOffer(offer) {
     href,
     fontePreco: offer.fontePreco || offer.fonte_preco || "",
     fontePrecoEm: offer.fontePrecoEm || offer.fonte_preco_em || "",
-    ida: offer.ida || offer.dataIda || "",
+    ida: idaExplicita(offer) || "",
+    publicadoEm: publicacaoDaOferta(offer) || "",
     aviasalesBuy: offer.aviasalesBuy !== false,
   };
 }
@@ -606,7 +607,8 @@ function normalizeContentOffer(o) {
     href,
     fontePreco: o.fontePreco || o.fonte_preco || "",
     fontePrecoEm: o.fontePrecoEm || o.fonte_preco_em || "",
-    ida: o.ida || o.dataIda || "",
+    ida: idaExplicita(o) || "",
+    publicadoEm: publicacaoDaOferta(o) || "",
     origemCidade: o.origemCidade || "",
     ogCredit: o.ogCredit || "",
     ogCreditHref: o.ogCreditHref || "",
@@ -3828,8 +3830,10 @@ export function renderResultsPage(opts = {}) {
  * proprio dentro da pagina (usado pela saida de BUSCA de voo, onde a pessoa
  * ainda vai escolher entre varias opcoes no parceiro antes de pagar) — antes
  * isso era feito com replace("</main>") por quem chamava, o que era fragil.
+ * `alvo` identifica o clique no parceiro quando nao ha oferta com id (na busca,
+ * a rota: "voo:GIG-SSA"); sem ele, vale o id da oferta.
  */
-export function renderExitPage(offer, { affiliateUrl, notaExtra = "", ctaLabel = "" } = {}) {
+export function renderExitPage(offer, { affiliateUrl, notaExtra = "", ctaLabel = "", alvo = "" } = {}) {
   const vm =
     offer && typeof offer === "object" && ("preco_centavos" in offer || "is_erro_tarifa" in offer)
       ? normalizeLiveOffer(offer)
@@ -3853,7 +3857,7 @@ export function renderExitPage(offer, { affiliateUrl, notaExtra = "", ctaLabel =
     `<p class="eyebrow eyebrow--lime">Redirecionando</p>` +
     `<h1>Você está indo para ${escapeHtml(parceiro)}</h1>` +
     `<p class="exit-sub">${exitSub}</p>` +
-    `<a class="btn btn-green exit-cta" href="${escapeHtml(affiliateUrl)}" target="_blank" rel="noopener sponsored" data-evento="parceiro" data-local="saida" data-alvo="${escapeHtml(vm.id || "")}">${escapeHtml(ctaLabel || `Continuar para ${parceiro} →`)}</a>` +
+    `<a class="btn btn-green exit-cta" href="${escapeHtml(affiliateUrl)}" target="_blank" rel="noopener sponsored" data-evento="parceiro" data-local="saida" data-alvo="${escapeHtml(alvo || vm.id || "")}">${escapeHtml(ctaLabel || `Continuar para ${parceiro} →`)}</a>` +
     `<p class="exit-fine">Preço e disponibilidade podem mudar no site do parceiro — as vagas e as tarifas são controladas por eles, não pelo Aonde.</p>` +
     `</div>` +
     `<div class="exit-grid">` +

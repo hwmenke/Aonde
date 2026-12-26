@@ -7,6 +7,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
+import vm from "node:vm";
 import { mkdtemp, rm, readFile, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -14,9 +15,14 @@ import path from "node:path";
 import { createServer } from "../src/server.js";
 import { eventoPermitido, registrarEvento, resetarEventosMemoria } from "../src/analytics/events.js";
 import { somarDiasIso, validarConsulta } from "../src/flights/consulta.js";
-import { diaProduto } from "../src/offerDeparture.js";
+import { toOffer } from "../src/offerAdapter.js";
+import { diaProduto, ofertaEncerrada } from "../src/offerDeparture.js";
+import { resetFetchImpl, setFetchImpl } from "../src/http.js";
+import { runMonitor } from "../src/monitor.js";
+import { listOffers, upsert } from "../src/store/offersStore.js";
 import { GUIDE_LIST } from "../src/render/aondeContent.js";
-import { resolveAeroporto } from "../src/render/aeroportos.js";
+import { opcoesAeroporto, resolveAeroporto } from "../src/render/aeroportos.js";
+import { formatBRL } from "../src/render/texto.js";
 import { pageStylesCss, renderHomePage } from "../src/render/htmlRenderer.js";
 import { renderCalendarioPage } from "../src/render/calendarioHtml.js";
 import {
@@ -78,6 +84,11 @@ async function servidor(t, { offers = [], env = {} } = {}) {
   return { base: `http://127.0.0.1:${server.address().port}`, dir };
 }
 
+/** Relógio do servidor parado em `agora`; só `Date`, os timers seguem reais. */
+function fixarRelogio(t, agora = AGORA) {
+  t.mock.timers.enable({ apis: ["Date"], now: agora });
+}
+
 // ---- Catálogo -----------------------------------------------------------------
 
 test("catálogo: todo roteiro com curva está no calendário e o aeroporto é o da curva", () => {
@@ -135,6 +146,7 @@ test("GET /api/calendario: filtro inválido ou repetido responde 400 JSON e diz 
 // ---- HTTP: métodos e cache ----------------------------------------------------------
 
 test("GET /api/calendario: 200, 12 meses por destino e cache público curto", async (t) => {
+  fixarRelogio(t); // perto da meia-noite o cache público encurta
   const { base } = await servidor(t);
   const res = await fetch(`${base}/api/calendario?origem=GIG`);
   assert.equal(res.status, 200);
@@ -149,6 +161,7 @@ test("GET /api/calendario: 200, 12 meses por destino e cache público curto", as
 });
 
 test("pedido de admin recebe private, no-store, também no erro e no HEAD", async (t) => {
+  fixarRelogio(t); // perto da meia-noite o cache público encurta
   const { base } = await servidor(t, { env: { AONDE_ADMIN_TOKEN: "segredo" } });
   const admin = { headers: { "x-admin-token": "segredo" } };
   for (const [url, opts] of [
@@ -234,7 +247,7 @@ test("duração: muda as datas sugeridas e só aceita oferta que cabe", () => {
   assert.equal(total("8", oferta()), 1, "7 noites são 8 dias");
   assert.equal(total("quinzena", oferta()), 0);
   assert.equal(total("semana", oferta({ volta: null })), 0, "sem volta conhecida não dá para afirmar");
-  assert.equal(total("", oferta({ volta: null })), 1);
+  assert.equal(total("", oferta({ volta: null })), 0, "sem volta não se compara com preço de ida e volta");
 });
 
 test("ordem: oferta no ar primeiro, depois o menor preço em destaque", () => {
@@ -341,12 +354,12 @@ test("datas só em texto: ida e volta saem dele, no ano da publicação", () => 
   assert.equal(texto("12–24 mar", { updated_at: "2026-01-05T12:00:00Z" }).resumo.ofertasNoAr, 0, "oferta de 2026 não vira de 2027");
   assert.equal(texto("a combinar").resumo.ofertasNoAr, 0);
 
-  const soIda = celula(texto("12 mar"), "portodegalinhas", "2027-03");
-  assert.equal(soIda.oferta.volta, null);
-  assert.equal(soIda.volta, "2027-03-19", "link recebe volta sugerida, a oferta não");
+  assert.equal(texto("12 mar").resumo.ofertasNoAr, 0, "sem volta, a oferta fica de fora");
   // Texto que fala de outra viagem não empresta a volta.
   const outra = calendario({}, [oferta({ volta: null, datas_sugeridas: "10–24 jun" })]);
-  assert.equal(celula(outra, "portodegalinhas", "2027-03").oferta.volta, null);
+  assert.equal(outra.resumo.ofertasNoAr, 0);
+  const mesma = calendario({}, [oferta({ volta: null, datas_sugeridas: "09–16 mar" })]);
+  assert.equal(celula(mesma, "portodegalinhas", "2027-03").oferta.volta, "2027-03-16");
 });
 
 test("data com hora e fuso: vale o dia escrito", () => {
@@ -600,7 +613,7 @@ test("rótulo da tarifa: 'ida e volta' só com volta conhecida; erro de tarifa a
   const html = (extra) => renderCalendarioPage(calendario({}, [oferta(extra)]));
   assert.match(html({}), /tarifa no ar, ida e volta/);
   assert.match(html({}), /ida em 9 mar 2027/);
-  assert.match(html({ volta: null }), /tarifa no ar, sem volta informada/);
+  assert.doesNotMatch(html({ volta: null }), /tarifa no ar, ida e volta|R\$ 489/);
   assert.match(html({ is_erro_tarifa: true }), /a companhia pode cancelar/);
   assert.doesNotMatch(html({}), /a companhia pode cancelar/);
 });
@@ -657,4 +670,619 @@ test("servidor: o <style> da página sobrevive à troca do CSS geral por arquivo
   assert.match(html, /<link rel="stylesheet" href="\/assets\/estilo-/);
   assert.match(html, /<style data-calendario>/);
   assert.match(html, /1 oferta no ar/, "a oferta do store chega à página");
+});
+
+// ---- Auditoria: preço, moeda e prazo ----------------------------------------------------------
+
+const DEAL = {
+  origin: "GRU", destination: "REC", departDate: "2027-03-09T10:00:00-03:00", returnDate: "2027-03-16T10:00:00-03:00",
+  price: 125, currency: "BRL",
+};
+const publicar = (extra) => toOffer({ ...DEAL, ...extra }, { status: "publicada" });
+const noAr = (o, agora = AGORA, params = {}) => calendario(params, [].concat(o), agora).resumo.ofertasNoAr;
+
+test("achado 1: tarifa em dólar passa pelo adapter com a moeda e não vira real", () => {
+  const dolar = publicar({ currency: "usd" });
+  assert.equal(dolar.moeda, "USD");
+  const cal = calendario({ mes: "3", orcamento: "500" }, [dolar]);
+  assert.equal(cal.resumo.ofertasNoAr, 0);
+  assert.ok(!linha(cal, "portodegalinhas"), "125 dólares não cabem em R$ 500 por engano");
+  assert.equal(noAr(publicar({})), 1);
+});
+
+test("achados 1 e 3: o monitor grava moeda e prazo, e a rodada seguinte não deixa sobra da anterior", async (t) => {
+  await servidor(t, { env: { TRAVELPAYOUTS_TOKEN: "x", TRAVELPAYOUTS_MARKER: "1" } });
+  t.after(resetFetchImpl);
+  let item = { origin: "GRU", destination: "REC", price: 125, departure_at: DEAL.departDate, return_at: DEAL.returnDate, expires_at: "2027-01-02T00:00:00Z" };
+  setFetchImpl(async () => new Response(JSON.stringify({ success: true, data: [item] }), { headers: { "content-type": "application/json" } }));
+  const rodar = (currency, dateFrom) =>
+    runMonitor({ routes: [{ origin: "GRU", destination: "REC" }], currency, draftStatus: "publicada", searchOptions: { dateFrom } });
+  assert.equal((await rodar("USD", "2027-03-09")).ok, true);
+  assert.deepEqual(listOffers().map((o) => [o.moeda, o.supplier_expires_at]), [["USD", "2027-01-02T00:00:00Z"]]);
+  assert.equal(noAr(listOffers()), 0);
+  item = { ...item, expires_at: undefined };
+  assert.equal((await rodar("BRL", "2027-03-10")).ok, true);
+  assert.deepEqual(listOffers().map((o) => [o.moeda, o.supplier_expires_at]), [["BRL", null]]);
+  assert.equal(noAr(listOffers()), 1);
+});
+
+test("achado 2: tarifa só de ida ou sem volta não entra na comparação nem inventa volta", () => {
+  for (const extra of [{ volta: null }, { volta: "" }, { volta: "2027-02-30" }, { volta: "2027-03-01" }]) {
+    const cal = calendario({ mes: "3", orcamento: "500" }, [oferta(extra)]);
+    assert.equal(cal.resumo.ofertasNoAr, 0, JSON.stringify(extra));
+    assert.ok(!linha(cal, "portodegalinhas"));
+  }
+  const html = renderCalendarioPage(calendario({}, [publicar({ returnDate: null })]));
+  assert.doesNotMatch(html, /R\$ 125\b/);
+});
+
+test("achado 3: prazo do fornecedor sobrevive ao adapter e derruba a oferta", () => {
+  assert.equal(noAr(publicar({ expiresAt: "2027-01-02T00:00:00Z" })), 0);
+  const valida = publicar({ expiresAt: "2027-01-12T00:00:00Z" });
+  assert.equal(valida.supplier_expires_at, "2027-01-12T00:00:00Z");
+  assert.equal(noAr(valida), 1);
+  // O da curadoria não estica o do fornecedor, nem o contrário.
+  assert.equal(noAr({ ...valida, expires_at: "2027-01-05" }), 0);
+  assert.equal(noAr({ ...valida, supplier_expires_at: "2027-01-05T00:00:00Z", expires_at: "2027-02-05" }), 0);
+});
+
+test("achado 4: prazo com dia impossível vence, e campo vazio não esconde o outro nome", () => {
+  for (const ruim of ["2027-02-30T00:00:00Z", "2027-02-30T00:00:00", "2027-13-01T00:00:00Z", "2027-03-01T99:00:00Z", "2027-03-01Tx"]) {
+    assert.equal(noAr(oferta({ expires_at: ruim })), 0, ruim);
+  }
+  for (const vazio of ["", null, "  "]) {
+    assert.equal(noAr(oferta({ expires_at: vazio, expiresAt: "2027-01-01T00:00:00Z" })), 0);
+    assert.equal(noAr(oferta({ expires_at: vazio, expiresAt: "2027-02-01T00:00:00Z" })), 1);
+  }
+  assert.equal(noAr(oferta({ expires_at: "2027-02-01T00:00:00Z", expiresAt: "2027-01-01T00:00:00Z" })), 0);
+  assert.equal(noAr(oferta({ expires_at: "2027-01-10T15:00:01+0000" })), 1);
+});
+
+test("achado 5: o cache da API não passa do primeiro prazo, da partida nem da virada do dia", async (t) => {
+  const casos = [
+    [[oferta({ expires_at: "2027-01-10T15:00:01Z" })], AGORA, "public, max-age=1", 1],
+    [[oferta({ expires_at: "2027-01-10T15:00:00.500Z" })], AGORA, "no-store", 1],
+    [[oferta({ supplier_expires_at: "2027-01-10T15:01:00Z" }), oferta({ id: "b", expires_at: "2027-01-10T15:02:00Z" })], AGORA, "public, max-age=60", 2],
+    [[oferta({ ida: "2027-01-10T12:03:20-03:00", volta: "2027-01-17" })], AGORA, "public, max-age=200", 1],
+    [[oferta({ expires_at: "2027-01-10T15:00:01Z" })], new Date("2027-01-10T15:00:01Z"), "public, max-age=300", 0],
+    [[oferta()], AGORA, "public, max-age=300", 1],
+    [[], new Date("2027-01-11T02:59:00Z"), "public, max-age=59", 0],
+    [[oferta({ expires_at: "2027-01-10" })], new Date("2027-01-11T02:59:00Z"), "public, max-age=59", 1],
+    // Oferta de outra origem não está na resposta, então não encurta o cache.
+    [[oferta({ origem: "POA", expires_at: "2027-01-10T15:00:01Z" })], AGORA, "public, max-age=300", 0],
+  ];
+  const { base, dir } = await servidor(t);
+  fixarRelogio(t);
+  for (const [offers, agora, cache, total] of casos) {
+    await writeFile(path.join(dir, "offers.json"), JSON.stringify(offers));
+    t.mock.timers.setTime(agora.getTime());
+    const res = await fetch(`${base}/api/calendario`);
+    assert.equal(res.headers.get("cache-control"), cache, JSON.stringify(offers));
+    assert.equal((await res.json()).resumo.ofertasNoAr, total);
+  }
+});
+
+// ---- Auditoria: datas -------------------------------------------------------------------------
+
+test("achado 6: voo que já partiu hoje não aparece; só com o dia, a ida é a partir de amanhã", () => {
+  const ida = (valor) => noAr(oferta({ ida: valor, volta: "2027-01-17" }));
+  assert.equal(ida("2027-01-10T01:00:00-03:00"), 0);
+  assert.equal(ida("2027-01-10T12:00:00-03:00"), 0, "partindo agora");
+  assert.equal(ida("2027-01-10T11:59:00"), 0, "sem fuso é horário de Brasília");
+  assert.equal(ida("2027-01-10T18:00:00-03:00"), 1, "ainda hoje");
+  assert.equal(ida("2027-01-10"), 0);
+  assert.equal(ida("2027-01-11"), 1);
+  assert.equal(ida("2027-01-11T01:00:00+14:00"), 0, "amanhã lá, mas já partiu");
+  assert.equal(ida("2027-01-12T99:00:00Z"), 0, "hora impossível");
+});
+
+test("achado 7: datas sem ano e sem publicação ficam de fora em qualquer época", () => {
+  const velha = (extra = {}) => oferta({ ida: null, volta: null, datas_sugeridas: "12–19 jan", ...extra });
+  for (const dia of ["2027-01-10", "2027-01-20", "2027-12-10"]) {
+    const agora = new Date(`${dia}T15:00:00Z`);
+    assert.equal(noAr(velha(), agora), 0, dia);
+    assert.equal(noAr(velha({ created_at: "2027-01-02T12:00:00Z" }), agora), 0, dia);
+    assert.equal(noAr(velha({ updated_at: "2027-01-02T12:00:00Z" }), agora), dia === "2027-01-10" ? 1 : 0, dia);
+  }
+});
+
+test("achado 8: ida impossível derruba a oferta, e ida e volta vêm da mesma fonte", () => {
+  const texto = { datas_sugeridas: "12–24 mar", updated_at: "2027-01-05T12:00:00Z" };
+  for (const ida of ["2027-02-30", "2027-02-30T10:00:00Z", "logo", "2027-3-9"]) {
+    assert.equal(noAr(oferta({ ida, ...texto })), 0, ida);
+    assert.equal(noAr(oferta({ ida: null, dataIda: ida, ...texto })), 0, ida);
+  }
+  assert.equal(noAr(oferta({ ida: null, ...texto })), 0, "ida do texto com volta explícita de outra viagem");
+  assert.equal(noAr(oferta({ volta: "2027-02-30", datas_sugeridas: "09–16 mar" })), 0, "volta impossível não cai no texto");
+  assert.equal(noAr(oferta({ dataIda: "2027-03-10" })), 0, "dois campos que discordam");
+  const c = celula(calendario({}, [oferta({ ida: null, volta: "2027-03-24", ...texto })]), "portodegalinhas", "2027-03");
+  assert.deepEqual([c.ida, c.volta], ["2027-03-12", "2027-03-24"]);
+});
+
+test("achado 9: oferta do calendário não aparece encerrada na própria página", async (t) => {
+  const set = oferta({
+    ida: "2027-09-09", volta: "2027-09-16", datas_sugeridas: "09–16 set",
+    affiliate_url: "https://www.aviasales.com/search/GRU0909REC16091",
+  });
+  const soTexto = { ...set, id: "so-texto", ida: null, volta: null, published_at: "2027-01-10T01:00:00" };
+  for (const o of [set, soTexto]) assert.equal(ofertaEncerrada(o, "2027-01-10"), false, o.id);
+  assert.equal(ofertaEncerrada(set, "2027-09-10"), true);
+  const { base } = await servidor(t, { offers: [set, soTexto] });
+  fixarRelogio(t);
+  assert.equal((await (await fetch(`${base}/api/calendario`)).json()).resumo.ofertasNoAr, 2);
+  for (const { id } of [set, soTexto]) {
+    const res = await fetch(`${base}/ofertas/${id}`);
+    assert.equal(res.headers.get("x-robots-tag"), null, id);
+    const html = await res.text();
+    assert.doesNotMatch(html, /Esta oferta já encerrou/, id);
+    assert.match(html, new RegExp(`href="/saida/${id}"`), "com o botão de reserva");
+  }
+});
+
+test("achado 19: publicação sem fuso é horário do produto, não do servidor", () => {
+  const url = (arquivo) => JSON.stringify(new URL(`../src/${arquivo}`, import.meta.url).href);
+  const o = oferta({ ida: null, volta: null, published_at: "2027-01-10T01:00:00", datas_sugeridas: "09–16 out" });
+  const codigo =
+    `const m=await import(${url("render/calendario.js")});const d=await import(${url("offerDeparture.js")});` +
+    `const c=m.montarCalendario(m.validarFiltros({}).filtros,{agora:new Date("2027-01-10T15:00:00Z"),offers:[${JSON.stringify(o)}]});` +
+    `console.log(c.resumo.ofertasNoAr,c.resumo.tarifaMaisBarata?.ida,d.diaProduto("2027-01-10T01:00:00"))`;
+  for (const TZ of ["UTC", "America/Sao_Paulo", "Pacific/Kiritimati", "Pacific/Pago_Pago"]) {
+    const saiu = execFileSync(process.execPath, ["--input-type=module", "-e", codigo], { env: { ...process.env, TZ }, encoding: "utf8" });
+    assert.equal(saiu.trim(), "1 2027-10-09 2027-01-10", TZ);
+  }
+});
+
+test("achado 21: fim de semana passa a noite de sábado fora, na oferta e na sugestão", () => {
+  const cabe = (ida, volta) => noAr(oferta({ ida, volta }), AGORA, { duracao: "fim-de-semana" });
+  assert.equal(cabe("2027-03-09", "2027-03-11"), 0, "terça a quinta");
+  assert.equal(cabe("2027-03-11", "2027-03-13"), 0, "quinta a sábado");
+  assert.equal(cabe("2027-03-07", "2027-03-09"), 0, "domingo a terça");
+  assert.equal(cabe("2027-03-12", "2027-03-14"), 1, "sexta a domingo");
+  assert.equal(cabe("2027-03-11", "2027-03-14"), 1, "quinta a domingo");
+  assert.equal(cabe("2027-03-13", "2027-03-15"), 1, "sábado a segunda");
+  assert.equal(noAr(oferta({ volta: "2027-03-11" }), AGORA, { duracao: "3" }), 1, "3 dias não promete fim de semana");
+
+  assert.deepEqual(sugerirDatas("2027-01", "fim-de-semana", "2027-01-30"), { ida: "2027-02-05", volta: "2027-02-07" });
+  assert.deepEqual(sugerirDatas("2027-07", "fim-de-semana", "2027-07-30"), { ida: "2027-07-31", volta: "2027-08-02" });
+  assert.equal(janelaDeMeses("2027-01-30")[0].chave, "2027-01");
+  assert.equal(janelaDeMeses("2027-01-30", "fim-de-semana")[0].chave, "2027-02");
+  for (let hoje = "2027-01-01"; hoje < "2028-01-01"; hoje = somarDiasIso(hoje, 1)) {
+    for (const { chave } of janelaDeMeses(hoje, "fim-de-semana")) {
+      const { ida } = sugerirDatas(chave, "fim-de-semana", hoje);
+      assert.ok(ida > hoje && ida.startsWith(chave) && [5, 6].includes(new Date(`${ida}T12:00:00Z`).getUTCDay()), `${hoje} ${chave} ${ida}`);
+    }
+  }
+});
+
+// ---- Auditoria: o que a página diz ------------------------------------------------------------
+
+const cartoes = (html) => html.match(/<li class="cal-cartao[^]*?<\/li>/g) || [];
+const tds = (html) => html.match(/<td class="cal-c[^]*?<\/td>/g) || [];
+
+test("achado 10: aeroporto diferente do escolhido aparece na célula, no cartão e no nome do link", () => {
+  const cal = calendario({ origem: "GRU", mes: "3" }, [oferta({ origem: "CGH", destino: "JJD" })]);
+  assert.deepEqual(celula(cal, "jeri", "2027-03").trecho, { origem: "CGH", destino: "JJD", outroAeroporto: true });
+  const html = renderCalendarioPage(cal);
+  const td = tds(html).find((x) => x.includes("destino=JJD"));
+  assert.match(td, /CGH → JJD/);
+  assert.match(td, /Voo de São Paulo \(CGH\) a Jericoacoara \(JJD\)/);
+  const cartao = cartoes(html).find((x) => x.includes("destino=JJD"));
+  assert.match(cartao, /<p class="cal-nota">Voo de São Paulo \(CGH\) a Jericoacoara \(JJD\)<\/p>/);
+  assert.match(cartao, /aria-label="Buscar voos[^"]*Voo de São Paulo \(CGH\) a Jericoacoara \(JJD\)"/);
+
+  // Só um lado diferente também conta; trecho esperado não ganha aviso.
+  for (const [extra, aviso] of [[{ origem: "CGH" }, "CGH → REC"], [{ destino: "JJD" }, "GRU → JJD"], [{}, null]]) {
+    const celulas = tds(renderCalendarioPage(calendario({}, [oferta(extra)]))).filter((x) => x.includes("cal-trecho"));
+    assert.equal(celulas.length, aviso ? 1 : 0);
+    if (aviso) assert.ok(celulas[0].includes(aviso));
+  }
+});
+
+test("achado 11: preço de oferta não leva o selo 'Mês mais barato' da referência", () => {
+  const barato = "2027-04";
+  assert.ok(celula(calendario(), "portodegalinhas", barato).selos.includes("Mês mais barato"), "abril é o menor da curva");
+  const cal = calendario({ mes: "4" }, [oferta(), oferta({ id: "abr", ida: "2027-04-09", volta: "2027-04-16", preco_centavos: 300000 })]);
+  assert.deepEqual(celula(cal, "portodegalinhas", barato).selos, ["Oferta no ar"]);
+  assert.doesNotMatch(cartoes(renderCalendarioPage(cal)).find((x) => x.includes("R$ 3.000")), /Mês mais barato/);
+});
+
+test("achado 12: risco de erro de tarifa está no resumo, na célula e no cartão", () => {
+  const partes = (params) => {
+    const html = renderCalendarioPage(calendario(params, [oferta({ is_erro_tarifa: true })]));
+    return [/<div class="cal-tile cal-tile--oferta">[^]*?<\/div>/.exec(html)[0], tds(html).find((x) => x.includes("cal-c--oferta")), cartoes(html).join("")];
+  };
+  const risco = /a companhia pode cancelar/;
+  const [resumo, td, destaque] = partes({ mes: "4" });
+  assert.match(resumo, risco);
+  assert.match(td, /<span class="cal-risco">Possível erro de tarifa/);
+  assert.match(td, risco);
+  assert.doesNotMatch(destaque, risco, "em abril a oferta de março não é cartão");
+  assert.match(partes({ mes: "3" })[2], risco);
+  assert.equal(calendario({}, [oferta({ is_erro_tarifa: true, preco_centavos: 100 })]).meses.find((m) => m.chave === "2027-03").maisBarato.erroDeTarifa, true);
+});
+
+test("achado 13: trocar a duração muda o alvo, na célula e no cartão", () => {
+  resetarEventosMemoria();
+  const alvos = ["semana", "fim-de-semana", "quinzena"].map((duracao) => celula(calendario({ duracao }), "rio", "2027-05").alvo);
+  assert.equal(alvos[0], "voo:GRU-GIG:2027-05-11:2027-05-18:rio");
+  assert.equal(new Set(alvos).size, 3);
+  const maior = Math.max(...todasAsCelulas(calendario()).map((c) => `${c.alvo}:cartao`.length));
+  assert.ok(maior <= 80, `${maior} caracteres`);
+});
+
+test("achado 14: o clique no parceiro leva rota e datas, e viagens diferentes não se juntam", async (t) => {
+  resetarEventosMemoria();
+  const { base, dir } = await servidor(t);
+  const alvoDe = async (query) => {
+    const html = await (await fetch(`${base}/saida/voo?${query}`)).text();
+    return /data-evento="parceiro" data-local="saida" data-alvo="([^"]*)"/.exec(html)[1];
+  };
+  const alvos = [
+    await alvoDe("origem=GRU&destino=GIG&ida=2027-05-11&volta=2027-05-18"),
+    await alvoDe("origem=GRU&destino=REC&ida=2027-05-11&volta=2027-05-18"),
+    await alvoDe("origem=GRU&destino=REC&ida=2027-05-14&volta=2027-05-16"),
+    await alvoDe("origem=gru&destino=rec"),
+  ];
+  assert.deepEqual(alvos, ["voo:GRU-GIG:2027-05-11:2027-05-18", "voo:GRU-REC:2027-05-11:2027-05-18", "voo:GRU-REC:2027-05-14:2027-05-16", "voo:GRU-REC"]);
+  assert.equal(await alvoDe(`origem=GRU&destino=REC&ida=${encodeURIComponent(ATAQUE)}&volta=2027-05-18`), "voo:GRU-REC");
+  for (const alvo of alvos) {
+    const res = await fetch(`${base}/api/eventos`, {
+      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ tipo: "parceiro", local: "saida", alvo }),
+    });
+    assert.equal(res.status, 204);
+  }
+  const gravados = (await readFile(path.join(dir, "events.jsonl"), "utf8")).trim().split("\n").map((l) => JSON.parse(l).alvo);
+  assert.deepEqual(gravados, alvos);
+});
+
+test("achado 27: a mais barata em destaque respeita o orçamento", () => {
+  const cara = oferta({ preco_centavos: 300000 });
+  const cal = calendario({ orcamento: "1000" }, [cara]);
+  assert.equal(cal.resumo.ofertasNoAr, 1);
+  assert.equal(cal.resumo.tarifaMaisBarata, null);
+  const html = renderCalendarioPage(cal);
+  assert.match(html, /<strong>Acima do orçamento<\/strong><span>1 oferta no ar passa de R\$ 1\.000/);
+  assert.doesNotMatch(html, /Tarifa no ar mais barata|Nenhuma agora/);
+  const duas = calendario({ orcamento: "3000" }, [cara, oferta({ id: "b", preco_centavos: 300001 })]);
+  assert.equal(duas.resumo.tarifaMaisBarata.id, "gru-rec");
+  assert.match(renderCalendarioPage(duas), /Tarifa no ar mais barata no orçamento/);
+  assert.equal(calendario({}, [cara]).resumo.tarifaMaisBarata.id, "gru-rec");
+});
+
+test("achado 28: o maior preço aceito não perde o centavo", () => {
+  const preco = (preco_centavos) => calendario({}, [oferta({ preco_centavos })]).resumo.tarifaMaisBarata.preco;
+  assert.equal(preco(Number.MAX_SAFE_INTEGER), "R$ 90.071.992.547.409,91");
+  assert.equal(preco(Number.MAX_SAFE_INTEGER - 1), "R$ 90.071.992.547.409,90");
+  assert.deepEqual([184700, 184750, 5, 0, -150, -200].map(formatBRL), ["R$ 1.847", "R$ 1.847,50", "R$ 0,05", "R$ 0", "-R$ 1,50", "-R$ 2"]);
+});
+
+// ---- Auditoria: registros e códigos -----------------------------------------------------------
+
+test("achados 18 e 23: id malformado sai sozinho, sem derrubar as duas páginas", async (t) => {
+  const ruins = ["\uD800", "a\uDC00", ".", "..", " ", 12, true, {}, ["x"]].map((id) => oferta({ id, preco_centavos: 100 }));
+  assert.equal(noAr(ruins), 0);
+  const { base } = await servidor(t);
+  for (const { id } of ruins) assert.throws(() => upsert(oferta({ id })), /upsert/, String(JSON.stringify(id)));
+  assert.equal(upsert(oferta({ id: "a..b/ç" })).id, "a..b/ç");
+  assert.equal(calendario({}, listOffers()).resumo.tarifaMaisBarata.href, "/ofertas/a..b%2F%C3%A7");
+  const { base: outra } = await servidor(t, { offers: [...ruins, oferta()] });
+  fixarRelogio(t);
+  for (const url of [base, outra]) {
+    assert.equal((await fetch(`${url}/calendario?origem=REC`)).status, 200);
+    const api = await fetch(`${url}/api/calendario`);
+    assert.equal(api.status, 200);
+    assert.equal((await api.json()).resumo.ofertasNoAr, 1);
+  }
+});
+
+test("achado 20: só letras ASCII viram código, na origem pedida e na oferta", () => {
+  for (const origem of ["ßa", "GıG", "BſB", "ＧＲＵ"]) {
+    assert.deepEqual(validarFiltros({ origem }).erros.map((e) => e.campo), ["origem"], origem);
+    assert.equal(noAr(oferta({ origem })), 0);
+    assert.equal(noAr(oferta({ destino: origem }), AGORA, { origem: "REC" }), 0);
+  }
+  assert.equal(validarFiltros({ origem: "sSa" }).filtros.origem, "SSA");
+  assert.equal(noAr(oferta({ origem: " gru ", destino: "rec" })), 1);
+});
+
+test("achado 22: todo link, de toda origem e apelido de aeroporto, passa na validação da busca", () => {
+  const hoje = diaProduto(AGORA);
+  const irmaos = { GRU: ["CGH"], GIG: ["SDU"], CNF: ["PLU"], EZE: ["AEP", "BUE"] };
+  const comIrmaos = (iata) => [iata, ...(irmaos[iata] || [])];
+  const destinos = [...new Set(CATALOGO.flatMap((d) => [...comIrmaos(d.iata), d.proprio].filter(Boolean)))];
+  assert.ok(destinos.includes("LEC") && destinos.includes("PLU"));
+  for (const origem of ORIGENS) {
+    const offers = comIrmaos(origem).flatMap((o) => destinos.map((d, i) => oferta({ id: `${o}-${d}`, origem: o, destino: d, preco_centavos: 10000 + i })));
+    // Uma por vez: na mesma célula só a mais barata vira link.
+    const cals = [calendario({ origem }), ...offers.map((o) => calendario({ origem, mes: "3" }, [o]))];
+    for (const cal of cals) {
+      for (const href of new Set(todasAsCelulas(cal).map((c) => c.hrefSaida))) {
+        assert.deepEqual(validarConsulta(saida(href), { hoje }).erros, [], href);
+      }
+    }
+  }
+  assert.equal(saida(celula(calendario({ origem: "SSA" }), "chapada", "2027-05").hrefSaida).destino, "LEC");
+  assert.equal(noAr(oferta({ origem: "PLU" }), AGORA, { origem: "CNF" }), 1);
+  // Os códigos novos não roubam buscas por nome.
+  assert.equal(resolveAeroporto("Belo Horizonte"), "CNF");
+  assert.equal(resolveAeroporto("Lençóis Maranhenses"), null);
+  assert.ok(!opcoesAeroporto().some((o) => o.iata === "PLU"));
+});
+
+test("achado 24: id também guardado como rascunho não é anunciado; repetido vale o primeiro", async (t) => {
+  const rascunho = oferta({ status: "rascunho" });
+  for (const offers of [[rascunho, oferta()], [oferta(), rascunho]]) assert.equal(noAr(offers), 0);
+  const { base, dir } = await servidor(t, { offers: [rascunho, oferta()] });
+  fixarRelogio(t);
+  assert.equal((await fetch(`${base}/ofertas/gru-rec`)).status, 404);
+  assert.equal((await (await fetch(`${base}/api/calendario`)).json()).resumo.ofertasNoAr, 0);
+  assert.match(await (await fetch(`${base}/calendario`)).text(), /nenhuma oferta no ar/);
+
+  const repetidas = [oferta({ preco_centavos: 70000 }), oferta({ preco_centavos: 10000 })];
+  await writeFile(path.join(dir, "offers.json"), JSON.stringify(repetidas));
+  const { resumo } = await (await fetch(`${base}/api/calendario`)).json();
+  assert.deepEqual([resumo.ofertasNoAr, resumo.tarifaMaisBarata.preco], [1, "R$ 700"]);
+  assert.match(await (await fetch(`${base}/ofertas/gru-rec`)).text(), /R\$ 700/);
+});
+
+// ---- Auditoria: o script da página, executado ---------------------------------------------------
+//
+// O projeto não tem DOM. Este é o mínimo que o script usa, montado a partir do
+// HTML que o servidor devolve: formulário, controle deslizante, links e <head>.
+
+const solta = (t) => t.replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
+
+function elemento(tag) {
+  const attrs = new Map([...tag.matchAll(/([\w-]+)(?:="([^"]*)")?/g)].slice(1).map((m) => [m[1], solta(m[2] ?? "")]));
+  const ouvintes = {};
+  return {
+    getAttribute: (n) => attrs.get(n) ?? null,
+    hasAttribute: (n) => attrs.has(n),
+    setAttribute: (n, v) => attrs.set(n, String(v)),
+    removeAttribute: (n) => attrs.delete(n),
+    addEventListener: (tipo, fn) => (ouvintes[tipo] = fn),
+    dispara: (tipo, ev = {}) => ouvintes[tipo]({ preventDefault() {}, ...ev }),
+    querySelector: () => null,
+  };
+}
+
+function campoSelect(marcacao) {
+  let html = "";
+  let opcoes = [];
+  const el = {
+    get options() { return opcoes; },
+    selectedIndex: 0,
+    get innerHTML() { return html; },
+    set innerHTML(v) {
+      html = v;
+      opcoes = [...v.matchAll(/<option value="([^"]*)"( selected)?>/g)].map((m) => ({ value: solta(m[1]), selected: !!m[2] }));
+      el.selectedIndex = Math.max(0, opcoes.findIndex((o) => o.selected));
+    },
+    get value() { return opcoes[el.selectedIndex]?.value ?? ""; },
+    set value(v) { el.selectedIndex = opcoes.findIndex((o) => o.value === String(v)); },
+    add(o) { opcoes.push(o); el.selectedIndex = opcoes.length - 1; },
+  };
+  el.innerHTML = marcacao;
+  return el;
+}
+
+function documento(html) {
+  const caixas = {};
+  for (const id of ["cal-erros", "cal-status", "cal-resultado"]) {
+    const m = new RegExp(`<(div|p|section)([^>]* id="${id}"|  *id="${id}")[^>]*>([^]*?)</\\1>`).exec(html);
+    // O resultado tem <section>/<div> aninhados: vale até o fim do <main>.
+    const corpo = id === "cal-resultado" ? html.slice(m.index + m[0].indexOf(">") + 1, html.indexOf("</main>")) : m[3];
+    caixas[id] = { ...elemento("<x>"), innerHTML: corpo, contains: () => false };
+  }
+  const form = elemento(/<form [^>]*id="cal-form"[^>]*>/.exec(html)[0]);
+  const faixa = elemento(/<input type="range"[^>]*>/.exec(html)[0]);
+  faixa.max = faixa.getAttribute("max");
+  faixa.value = faixa.getAttribute("value");
+  const elements = Object.fromEntries(["origem", "mes", "regiao", "duracao"].map((n) =>
+    [n, campoSelect(new RegExp(`<select id="cal-${n}"[^>]*>([^]*?)</select>`).exec(html)[1])]));
+  elements.orcamento = { value: elemento(/<input id="cal-orcamento"[^>]*>/.exec(html)[0]).getAttribute("value") };
+  Object.assign(form, { elements, reportValidity: () => true, querySelector: () => faixa });
+  let seo = html.split("</head>")[0].match(/<script type="application\/ld\+json">[^]*?<\/script>|<meta name="robots"[^>]*>/g) || [];
+  return {
+    ...elemento("<x>"),
+    form, faixa, caixas,
+    getElementById: (id) => (id === "cal-form" ? form : caixas[id] || null),
+    importNode: (n) => n,
+    head: {
+      querySelectorAll: () => seo.map((texto) => ({ texto, remove: () => (seo = seo.filter((x) => x !== texto)) })),
+      appendChild: (n) => seo.push(n.texto),
+    },
+    get seo() { return seo; },
+  };
+}
+
+/** Abre `url` e executa o script da página; cada pedido espera por `responde`. */
+function navegar(url, offers = []) {
+  const servir = (endereco) => {
+    const { filtros, erros } = validarFiltros(new URL(endereco, "http://x").searchParams);
+    return renderCalendarioPage(montarCalendario(filtros, { agora: AGORA, offers }), { erros });
+  };
+  const html = servir(url);
+  const document = documento(html);
+  const janela = { ...elemento("<x>") };
+  const pilha = [{ url, state: null }];
+  let i = 0;
+  const pedidos = [];
+  const location = {
+    get search() { return new URL(pilha[i].url, "http://x").search; },
+    assign: (u) => assert.fail(`recarregou ${u}`),
+  };
+  const history = {
+    replaceState: (state) => (pilha[i].state = state),
+    pushState: (state, _t, novo) => { pilha.splice(++i, Infinity, { url: novo, state }); },
+  };
+  const fetchFalso = (alvo, { signal }) =>
+    new Promise((resolve, reject) => {
+      pedidos.push({ url: alvo, signal, resolve });
+      signal.addEventListener("abort", () => reject(new Error("abortado")));
+    });
+  Object.assign(janela, { fetch: fetchFalso, DOMParser: true, AbortController, URLSearchParams });
+  const contexto = {
+    window: janela, document, location, history, fetch: fetchFalso, AbortController, URLSearchParams,
+    DOMParser: function () { this.parseFromString = documento; },
+    FormData: function (form) { return Object.entries(form.elements).map(([k, c]) => [k, c.value]); },
+    Option: function (_texto, value) { this.value = value; },
+    URL: function (href) { return new URL(href, "http://x"); },
+  };
+  vm.runInNewContext(/<script>(\(function\(\)\{\n {2}var form=document\.getElementById\('cal-form'\)[^]*?\n\}\)\(\));\n/.exec(html)[1], contexto);
+  const volta = async (passos) => {
+    i += passos;
+    janela.dispara("popstate", { state: pilha[i].state });
+  };
+  return {
+    document, pedidos, pilha, volta,
+    get url() { return pilha[i].url; },
+    valores: () => Object.fromEntries(Object.entries(document.form.elements).map(([k, c]) => [k, c.value])),
+    escolhe(campo, valor) {
+      document.form.elements[campo].value = valor;
+      document.form.dispara("change", { target: document.form.elements[campo] });
+    },
+    envia: () => document.form.dispara("submit"),
+    clica(trecho) {
+      const tag = (document.caixas["cal-resultado"].innerHTML.match(/<a [^>]*data-cal-nav[^>]*>/g) || []).find((x) => x.includes(trecho));
+      assert.ok(tag, `link ${trecho}`);
+      const a = elemento(tag);
+      a.href = a.getAttribute("href");
+      document.dispara("click", { target: { closest: () => a } });
+    },
+    ancora(hash) {
+      pilha.splice(++i, Infinity, { url: pilha[i - 1].url + hash, state: null });
+      janela.dispara("popstate", { state: null });
+    },
+    async responde() {
+      const p = pedidos.at(-1);
+      p.resolve({ ok: true, text: async () => servir(p.url) });
+      await new Promise((r) => setImmediate(r));
+    },
+  };
+}
+
+test("achado 15: clicar num mês com um filtro ainda carregando mantém o filtro novo", async () => {
+  const p = navegar("/calendario");
+  p.escolhe("origem", "REC");
+  p.clica('id="cal-col-5"');
+  assert.deepEqual(p.pedidos.map((x) => x.url), ["/calendario?origem=REC", "/calendario?origem=REC&mes=5"]);
+  assert.equal(p.pedidos[0].signal.aborted, true);
+  assert.equal(p.valores().origem, "REC");
+  // A tabela velha ainda mostra maio sem foco: outro clique pede maio de novo, não desmarca.
+  p.clica('id="cal-col-5"');
+  assert.equal(p.pedidos.length, 2);
+  await p.responde();
+  p.clica('id="cal-col-5"');
+  assert.equal(p.url, "/calendario?origem=REC", "com maio em foco, o clique tira o mês");
+  assert.equal(p.document.caixas["cal-resultado"].getAttribute("aria-busy"), "true");
+});
+
+test("achado 15: tirar o limite de orçamento também parte do filtro em curso", async () => {
+  const p = navegar("/calendario?origem=GRU&orcamento=100&regiao=norte");
+  p.escolhe("regiao", "sul");
+  p.clica('data-cal-campo="orcamento"');
+  assert.equal(p.url, "/calendario?origem=GRU&regiao=sul");
+});
+
+test("achado 16: endereço com campo repetido pode ser corrigido e revisitado", async () => {
+  const p = navegar("/calendario?mes=3&mes=4");
+  assert.equal(p.valores().mes, "");
+  p.escolhe("mes", "3");
+  assert.equal(p.url, "/calendario?origem=GRU&mes=3");
+  await p.responde();
+  assert.equal(p.document.caixas["cal-erros"].innerHTML, "");
+  await p.volta(-1);
+  assert.equal(p.pedidos.at(-1).url, "/calendario?mes=3&mes=4", "o pedido é o endereço da barra");
+  await p.responde();
+  assert.match(p.document.caixas["cal-erros"].innerHTML, /uma vez só/);
+  assert.equal(p.valores().mes, "");
+  // De volta ao inválido, enviar sem mudar nada limpa o endereço.
+  p.envia();
+  assert.equal(p.url, "/calendario?origem=GRU");
+  await p.responde();
+  p.envia();
+  assert.equal(p.pedidos.length, 3, "já canônico: nada a fazer");
+});
+
+test("achado 17: endereço válido fora do padrão não duplica histórico, e voltar restaura os controles", async () => {
+  const p = navegar("/calendario?origem=gig&mes=03&duracao=07&orcamento=0900");
+  const inicio = { origem: "GIG", mes: "3", orcamento: "900", regiao: "", duracao: "7" };
+  assert.deepEqual(p.valores(), inicio);
+  p.envia();
+  assert.equal(p.pilha.length, 1);
+  p.document.form.elements.orcamento.value = "00900";
+  p.envia();
+  assert.equal(p.pilha.length, 1, "zero à esquerda digitado é o mesmo valor");
+  p.escolhe("duracao", "semana");
+  await p.responde();
+  await p.volta(-1);
+  assert.deepEqual(p.valores(), inicio, "antes mesmo da resposta");
+  await p.responde();
+  assert.deepEqual(p.valores(), inicio);
+  assert.equal(p.document.form.elements.duracao.options.filter((o) => o.value === "7").length, 1);
+});
+
+test("achado 17: voltar a duracao=999 não cria a opção '999 dias'", async () => {
+  const p = navegar("/calendario?duracao=999&origem=rec");
+  p.escolhe("mes", "5");
+  assert.equal(p.url, "/calendario?origem=REC&mes=5");
+  await p.responde();
+  await p.volta(-1);
+  await p.responde();
+  assert.deepEqual(p.valores(), { origem: "REC", mes: "", orcamento: "", regiao: "", duracao: "" });
+  assert.ok(!p.document.form.elements.duracao.options.some((o) => o.value === "999"));
+});
+
+test("âncora na mesma página não recarrega e não perde o estado da entrada", async () => {
+  const p = navegar("/calendario?origem=REC");
+  p.ancora("#conteudo");
+  assert.equal(p.pedidos.length, 0);
+  p.escolhe("mes", "5");
+  await p.responde();
+  await p.volta(-1);
+  assert.deepEqual([p.valores().origem, p.valores().mes], ["REC", ""]);
+});
+
+test("achado 25: o controle deslizante distingue limite ativo de sem limite", () => {
+  const faixa = (query) => {
+    const el = elemento(/<input type="range"[^>]*>/.exec(renderCalendarioPage(calendario(query)))[0]);
+    return ["min", "max", "value", "aria-valuetext"].map((a) => el.getAttribute(a));
+  };
+  assert.deepEqual(faixa(""), ["100", "6100", "6100", "sem limite"]);
+  assert.deepEqual(faixa("orcamento=6000"), ["100", "6100", "6000", "até R$ 6.000"]);
+  assert.deepEqual(faixa("orcamento=8000"), ["100", "8100", "8000", "até R$ 8.000"]);
+  assert.deepEqual(faixa("orcamento=100"), ["100", "6100", "100", "até R$ 100"]);
+  assert.deepEqual(faixa("orcamento=50000"), ["100", "50100", "50000", "até R$ 50.000"]);
+
+  // O script chega aos mesmos valores e acompanha o arraste.
+  for (const query of ["", "orcamento=6000", "orcamento=8000", "orcamento=100", "orcamento=50000"]) {
+    const { faixa: f } = navegar(`/calendario?${query}`).document;
+    assert.deepEqual([f.max, f.value, f.getAttribute("aria-valuetext")], faixa(query).slice(1), query);
+  }
+  const p = navegar("/calendario");
+  p.document.faixa.value = "1500";
+  p.document.faixa.dispara("input");
+  assert.equal(p.valores().orcamento, "1500");
+  assert.equal(p.document.faixa.getAttribute("aria-valuetext"), "até R$ 1.500");
+  p.document.faixa.value = p.document.faixa.max;
+  p.document.faixa.dispara("input");
+  assert.equal(p.valores().orcamento, "");
+  assert.equal(p.document.faixa.getAttribute("aria-valuetext"), "sem limite");
+});
+
+test("achado 26: JSON-LD e robots acompanham a navegação sem recarga", async () => {
+  const p = navegar("/calendario?mes=13");
+  const lista = () => p.document.seo.filter((x) => x.includes('"ItemList"')).map((x) => JSON.parse(x.replace(/<[^>]*>/g, "")).itemListElement.length);
+  const robos = () => p.document.seo.filter((x) => x.startsWith("<meta")).length;
+  assert.deepEqual([lista(), robos()], [[CATALOGO.length], 1]);
+  p.escolhe("regiao", "norte");
+  await p.responde();
+  assert.deepEqual([lista(), robos()], [[1], 0]);
+  p.escolhe("orcamento", "100");
+  await p.responde();
+  assert.deepEqual([lista(), robos()], [[], 0], "resultado vazio não deixa a lista antiga");
+  await p.volta(-2);
+  await p.responde();
+  assert.deepEqual([lista(), robos()], [[CATALOGO.length], 1]);
 });

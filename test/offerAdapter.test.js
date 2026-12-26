@@ -132,6 +132,7 @@ test("toOffer monta Offer parcial a partir de um deal, sem mediaCentavos", () =>
     datas_sugeridas: "01–10 set",
     ida: "2026-09-01",
     volta: "2026-09-10",
+    supplier_expires_at: "2026-07-27T00:00:00",
     affiliate_url: SAMPLE_DEAL.link,
     thumb_url: null,
     status: "rascunho",

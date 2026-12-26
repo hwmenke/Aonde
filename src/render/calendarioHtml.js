@@ -24,7 +24,9 @@ import {
 
 const MAX_CARTOES = 6;
 const DIAS_AVULSOS = [5, 10, 21, 30];
+const FAIXA_PASSO = 100;
 const FAIXA_MAX = 6000;
+const RISCO = "Possível erro de tarifa: a companhia pode cancelar.";
 
 const inicialMaiuscula = (t) => t.charAt(0).toUpperCase() + t.slice(1);
 const plural = (n, um, varios) => `${n} ${n === 1 ? um : varios}`;
@@ -41,20 +43,35 @@ function seletor(rotulo, nome, opcoes, atual) {
   );
 }
 
-function filtrosHtml({ filtros, origensDisponiveis }) {
+/**
+ * O fim do controle deslizante é "sem limite", então ele vai um passo além do
+ * maior valor. Orçamento acima de FAIXA_MAX estica a faixa em vez de cair no fim,
+ * onde pareceria sem limite. O script repete a conta (`ajustaFaixa`).
+ */
+function faixaHtml(orcamento) {
+  const topo = Math.max(FAIXA_MAX, Math.ceil((orcamento || 0) / FAIXA_PASSO) * FAIXA_PASSO) + FAIXA_PASSO;
+  return (
+    `<input type="range" data-cal-faixa hidden min="${ORCAMENTO_MIN}" max="${topo}" step="${FAIXA_PASSO}" value="${orcamento || topo}" ` +
+    `aria-label="Ajustar o orçamento por pessoa" aria-valuetext="${e(orcamento ? `até ${formatBRL(orcamento * 100)}` : "sem limite")}">`
+  );
+}
+
+function filtrosHtml({ filtros, origensDisponiveis }, erros) {
   const dias = DIAS_AVULSOS.includes(filtros.duracao) || typeof filtros.duracao !== "number"
     ? DIAS_AVULSOS
     : [...DIAS_AVULSOS, filtros.duracao].sort((a, b) => a - b);
   return (
-    `<form class="feed-filtros cal-form" id="cal-form" method="get" action="/calendario">` +
+    // O script compara com este endereço, o dos filtros que o servidor aceitou, e
+    // não com o da barra, que pode ter campo inválido, repetido ou "mes=03".
+    `<form class="feed-filtros cal-form" id="cal-form" method="get" action="/calendario" ` +
+    `data-cal-endereco="${e(hrefCalendario(filtros))}"${erros.length ? " data-cal-invalido" : ""}>` +
     seletor("Saindo de", "origem", origensDisponiveis.map((o) => [o.iata, rotuloCidade(o.iata)]), filtros.origem) +
     seletor("Mês", "mes", [["", "Qualquer mês"], ...MESES.map((m, i) => [i + 1, inicialMaiuscula(m)])], filtros.mes) +
     `<div class="feed-campo cal-orcamento"><label for="cal-orcamento"><span>Até, por pessoa (R$)</span></label>` +
     `<input id="cal-orcamento" name="orcamento" type="number" inputmode="numeric" min="${ORCAMENTO_MIN}" max="${ORCAMENTO_MAX}" step="1" ` +
     `placeholder="ex.: 1500" value="${e(filtros.orcamento ?? "")}">` +
     // Nasce escondido: sem JavaScript, o controle deslizante não teria efeito.
-    `<input type="range" data-cal-faixa hidden min="300" max="${FAIXA_MAX}" step="100" ` +
-    `value="${e(Math.min(filtros.orcamento ?? FAIXA_MAX, FAIXA_MAX))}" aria-label="Ajustar o orçamento; no fim, sem limite"></div>` +
+    `${faixaHtml(filtros.orcamento)}</div>` +
     seletor("Região", "regiao", [["", "Todas"], ...REGIOES.map((r) => [r.id, r.nome])], filtros.regiao) +
     seletor(
       "Duração",
@@ -78,6 +95,16 @@ function errosHtml(erros) {
 
 // ---- Resultado ------------------------------------------------------------------
 
+/** "Voo de São Paulo (CGH) a Jericoacoara (JJD)", se não for o trecho esperado. */
+function avisoDeAeroporto({ trecho }) {
+  return trecho.outroAeroporto ? `Voo de ${rotuloCidade(trecho.origem)} a ${rotuloCidade(trecho.destino)}` : "";
+}
+
+/** Link que muda um filtro só. O script aplica a mudança sobre o pedido em curso. */
+function mudaFiltroAttrs(filtros, campo, valor) {
+  return `href="${e(hrefCalendario(filtros, { [campo]: valor }))}" data-cal-nav data-cal-campo="${campo}" data-cal-valor="${e(valor ?? "")}"`;
+}
+
 /** Atributos de toda saída da página: busca rastreada, com um alvo por célula. */
 function saidaAttrs(celula, sufixo = "") {
   return (
@@ -93,11 +120,14 @@ function resumoHtml({ resumo, filtros }) {
       `<strong>${e(inicialMaiuscula(melhorMes.nome))} de ${melhorMes.ano}</strong>` +
       `<span>média de ${e(formatBRL(Math.round(melhorMes.mediaReferenciaCentavos / 100) * 100))} nas referências saindo de ${e(rotuloCidade(ORIGEM_REFERENCIA))}</span></div>`
     : "";
+  const semOferta = resumo.ofertasNoAr
+    ? `<strong>Acima do orçamento</strong><span>${e(plural(resumo.ofertasNoAr, "oferta no ar passa", "ofertas no ar passam"))} de ${e(formatBRL(filtros.orcamento * 100))}. A tabela marca o que passa do limite.</span>`
+    : `<strong>Nenhuma agora</strong><span>saindo de ${e(rotuloCidade(filtros.origem))}. A referência de cada mês continua abaixo, e cada valor abre a busca com datas.</span>`;
   const oferta = t
-    ? `<div class="cal-tile cal-tile--oferta"><span class="cal-tile-k">Tarifa no ar mais barata</span><strong>${e(t.preco)}</strong>` +
-      `<span>${e(rotuloCidade(t.origem))} a ${e(rotuloCidade(t.destino))}, ida em ${e(rotuloDia(t.ida))} · <a href="${e(t.href)}">ver a oferta</a></span></div>`
-    : `<div class="cal-tile"><span class="cal-tile-k">Tarifas no ar</span><strong>Nenhuma agora</strong>` +
-      `<span>saindo de ${e(rotuloCidade(filtros.origem))}. A referência de cada mês continua abaixo, e cada valor abre a busca com datas.</span></div>`;
+    ? `<div class="cal-tile cal-tile--oferta"><span class="cal-tile-k">Tarifa no ar mais barata${filtros.orcamento ? " no orçamento" : ""}</span><strong>${e(t.preco)}</strong>` +
+      `<span>${e(rotuloCidade(t.origem))} a ${e(rotuloCidade(t.destino))}, ida em ${e(rotuloDia(t.ida))} · <a href="${e(t.href)}">ver a oferta</a></span>` +
+      `${t.erroDeTarifa ? `<span class="cal-risco">${RISCO}</span>` : ""}</div>`
+    : `<div class="cal-tile"><span class="cal-tile-k">Tarifas no ar</span>${semOferta}</div>`;
   return `<div class="cal-tiles">${mes}${oferta}</div>`;
 }
 
@@ -105,25 +135,27 @@ function cartaoHtml(linha) {
   const { destino } = linha;
   const c = linha.celulas.find((x) => x.chave === linha.destaque);
   const cta = `Buscar voos de ${c.datas} →`;
+  const outroAeroporto = avisoDeAeroporto(c);
+  const rotuloCta = `${cta} ${destino.nome}${outroAeroporto ? `. ${outroAeroporto}` : ""}`;
   const preco = c.considerado
     ? `<p class="cal-preco"><strong>${e(c.considerado.texto)}</strong> <span>${
-        c.oferta ? (c.oferta.volta ? "tarifa no ar, ida e volta" : "tarifa no ar, sem volta informada") : `referência saindo de ${e(rotuloCidade(ORIGEM_REFERENCIA))}`
+        c.oferta ? "tarifa no ar, ida e volta" : `referência saindo de ${e(rotuloCidade(ORIGEM_REFERENCIA))}`
       }</span></p>`
     : `<p class="cal-preco"><span>Sem referência de preço para este trecho</span></p>`;
   const detalhes = c.oferta
-    ? `<p class="cal-nota">${c.oferta.erroDeTarifa ? "Possível erro de tarifa: a companhia pode cancelar. " : ""}` +
+    ? `<p class="cal-nota">${c.oferta.erroDeTarifa ? `<span class="cal-risco">${RISCO}</span> ` : ""}` +
       `<a href="${e(c.oferta.href)}">Detalhes da oferta</a></p>`
     : "";
   return (
     `<li class="cal-cartao${c.oferta ? " cal-cartao--oferta" : ""}">` +
     `<p class="cal-quando">${e(inicialMaiuscula(MESES[c.mes - 1]))} de ${c.ano}</p>` +
     `<h3><a href="${e(destino.guia)}">${e(destino.nome)}</a></h3>` +
-    `<p class="cal-nota">Voo até ${e(rotuloCidade(c.oferta ? c.oferta.destino : destino.aeroporto))}</p>` +
+    `<p class="cal-nota">${e(outroAeroporto || `Voo até ${destino.aeroportoRotulo}`)}</p>` +
     preco +
     (c.selos.length ? `<p class="cal-selos">${c.selos.map((s) => `<span>${e(s)}</span>`).join("")}</p>` : "") +
     `<p class="cal-nota">${e(c.temporada.rotulo)} · ${e(c.clima.rotulo)}</p>` +
     detalhes +
-    `<a class="btn btn-green cal-cta" ${saidaAttrs(c, ":cartao")} aria-label="${e(`${cta} ${destino.nome}`)}">${e(cta)}</a>` +
+    `<a class="btn btn-green cal-cta" ${saidaAttrs(c, ":cartao")} aria-label="${e(rotuloCta)}">${e(cta)}</a>` +
     `</li>`
   );
 }
@@ -135,12 +167,17 @@ function celulaHtml(linha, c, emFoco) {
     c.dentroDoOrcamento === false ? "cal-c--acima" : "",
     emFoco ? "is-foco" : "",
   ].filter(Boolean);
+  const outroAeroporto = avisoDeAeroporto(c);
   const fonte = c.oferta ? "Oferta no ar" : c.referencia ? "referência" : "sem referência";
   return (
     `<td class="${classes.join(" ")}"><a ${saidaAttrs(c)}>` +
     `<span class="cal-oculto">${e(linha.destino.nome)}, ${e(c.rotulo)}: </span>` +
     `<strong>${e(c.considerado ? c.considerado.texto : "Ver voos")}</strong>` +
     `<span>${fonte}</span>` +
+    (outroAeroporto
+      ? `<span class="cal-trecho" aria-hidden="true">${e(`${c.trecho.origem} → ${c.trecho.destino}`)}</span><span class="cal-oculto">. ${e(outroAeroporto)}. </span>`
+      : "") +
+    (c.oferta && c.oferta.erroDeTarifa ? `<span class="cal-risco">Possível erro de tarifa<span class="cal-oculto">: a companhia pode cancelar.</span></span>` : "") +
     `<span>${e(c.temporada.rotulo)}</span>` +
     (c.clima.melhorEpoca ? `<span class="cal-epoca">Melhor época</span>` : "") +
     (c.dentroDoOrcamento === false && c.considerado ? `<span>acima do orçamento</span>` : "") +
@@ -152,10 +189,10 @@ function celulaHtml(linha, c, emFoco) {
 function tabelaHtml({ filtros, meses, matriz }) {
   const cabecalho = meses
     .map((m) => {
-      const href = hrefCalendario(filtros, { mes: m.emFoco ? null : m.mes });
+      const muda = mudaFiltroAttrs(filtros, "mes", m.emFoco ? null : m.mes);
       return (
         `<th scope="col" class="${m.emFoco ? "is-foco" : ""}"${m.emFoco ? " data-cal-foco" : ""}>` +
-        `<a id="cal-col-${m.mes}" href="${e(href)}" rel="nofollow" data-cal-nav${m.emFoco ? ` aria-current="true"` : ""}>${e(m.rotulo)}</a>` +
+        `<a id="cal-col-${m.mes}" ${muda} rel="nofollow"${m.emFoco ? ` aria-current="true"` : ""}>${e(m.rotulo)}</a>` +
         (m.melhorValor ? `<span class="cal-melhor">Melhor valor</span>` : "") +
         `</th>`
       );
@@ -193,7 +230,7 @@ function resultadoHtml(cal) {
     return (
       `<div class="cal-vazio"><h2>Nenhum destino combina esses filtros</h2>` +
       `<p>Tente aumentar o orçamento, trocar o mês ou ver todas as regiões. ` +
-      (filtros.orcamento ? `<a href="${e(hrefCalendario(filtros, { orcamento: null }))}" data-cal-nav>Tirar o limite de orçamento</a> · ` : "") +
+      (filtros.orcamento ? `<a ${mudaFiltroAttrs(filtros, "orcamento", null)}>Tirar o limite de orçamento</a> · ` : "") +
       `<a href="/calendario" data-cal-nav>Limpar os filtros</a></p>${fora}</div>`
     );
   }
@@ -245,7 +282,7 @@ export function renderCalendarioPage(cal, { erros = [] } = {}) {
     `<p class="eyebrow eyebrow--green">Calendário de passagens</p>` +
     `<h1 class="map-title">Quando ir e para onde, mês a mês</h1>` +
     `<p class="map-sub">Compare 12 meses de preço para cada destino com roteiro no Aonde. Escolha de onde sai e quanto quer gastar; cada valor abre a busca de voos já com datas.</p>` +
-    filtrosHtml(cal) +
+    filtrosHtml(cal, erros) +
     `<div id="cal-erros">${errosHtml(erros)}</div>` +
     `<p id="cal-status" class="feed-total" role="status" aria-live="polite">${e(statusTexto(cal))}</p>` +
     `</section>` +
@@ -319,7 +356,7 @@ const CSS = `
 .cal-tabela td strong{font-size:15px;}
 .cal-tabela td a:hover,.cal-tabela td a:focus-visible{background:var(--invert-bg);color:var(--invert-text);}
 .cal-tabela td a:focus-visible{outline-offset:-3px;border-radius:0;}
-.cal-epoca{font-weight:700;}
+.cal-epoca,.cal-risco,.cal-trecho{font-weight:700;}
 .cal-melhor{display:block;margin-bottom:6px;font-size:12px;font-weight:700;color:var(--green-2);}
 .cal-c--oferta{background:var(--green);color:var(--on-green);}
 .cal-c--baixa{background:var(--tint);color:var(--green-2);}
@@ -338,51 +375,81 @@ const CSS = `
 }
 `;
 
-// `atual` é o endereço normalizado do que está (ou vai estar) na tela. Muda ANTES
-// do pedido: clique repetido não empilha histórico, e resposta atrasada de um
-// filtro antigo é descartada.
+// `atual` é o endereço canônico dos filtros que estão (ou vão estar) na tela, e
+// quem diz qual é ele é o servidor, no formulário: o script não valida de novo.
+// Muda ANTES do pedido: clique repetido não empilha histórico, resposta atrasada
+// de um filtro antigo é descartada, e link da tabela velha parte dele.
+//
+// Cada entrada do histórico guarda o seu `atual`. Ao voltar, o pedido leva o
+// endereço da barra como está, com campo repetido e tudo, para dar o mesmo que
+// recarregar, e o formulário que o servidor devolve corrige os controles.
 const SCRIPT = `(function(){
   var form=document.getElementById('cal-form');
   var caixa=document.getElementById('cal-resultado');
   if(!form||!caixa||!window.fetch||!window.DOMParser||!window.AbortController||!window.URLSearchParams||!history.pushState)return;
   var CAMPOS=['origem','mes','orcamento','regiao','duracao'];
   var PARTES=['cal-erros','cal-status','cal-resultado'];
+  var SEO='script[type="application/ld+json"],meta[name="robots"]';
   var faixa=form.querySelector('[data-cal-faixa]');
   var numero=form.elements.orcamento;
-  function endereco(busca){
-    var q=new URLSearchParams(busca);
+  var atual,invalido;
+  var barra=location.search;
+  var pedido=null;
+  function leEstado(f){
+    atual=f.getAttribute('data-cal-endereco');
+    invalido=f.hasAttribute('data-cal-invalido');
+  }
+  function anota(){ history.replaceState({cal:atual,invalido:invalido},''); }
+  function endereco(q){
     var s=new URLSearchParams();
     CAMPOS.forEach(function(c){
       var v=q.get(c)||(c==='origem'?'${ORIGEM_REFERENCIA}':'');
+      if(v&&isFinite(v))v=String(Number(v));
       if(v)s.set(c,v);
     });
     return '/calendario?'+s.toString();
   }
-  var atual=endereco(location.search);
-  var pedido=null;
-  function ajustaFaixa(){ faixa.value=numero.value||faixa.max; }
+  function filtrosAtuais(){ return new URLSearchParams(atual.split('?')[1]); }
+  function dizFaixa(){
+    faixa.setAttribute('aria-valuetext',numero.value?'até R$ '+Number(numero.value).toLocaleString('pt-BR'):'sem limite');
+  }
+  function ajustaFaixa(){
+    var n=Math.min(Number(numero.value)||0,${ORCAMENTO_MAX});
+    faixa.max=String(Math.max(${FAIXA_MAX},Math.ceil(n/${FAIXA_PASSO})*${FAIXA_PASSO})+${FAIXA_PASSO});
+    faixa.value=n?String(n):faixa.max;
+    dizFaixa();
+  }
   function sincroniza(){
-    var q=new URLSearchParams(atual.split('?')[1]);
+    var q=filtrosAtuais();
     CAMPOS.forEach(function(c){
       var campo=form.elements[c];
       var v=q.get(c)||'';
       campo.value=v;
-      if(campo.options&&campo.selectedIndex<0){
-        if(c==='duracao'&&/^\\d+$/.test(v))campo.add(new Option(v+' dias',v,true,true));
-        else campo.selectedIndex=0;
-      }
+      if(c==='duracao'&&campo.selectedIndex<0)campo.add(new Option(v+' dias',v,true,true));
     });
     ajustaFaixa();
+  }
+  function restaura(f){
+    CAMPOS.forEach(function(c){
+      var campo=form.elements[c],certo=f.elements[c];
+      if(campo.options)campo.innerHTML=certo.innerHTML;
+      campo.value=certo.value;
+    });
+    ajustaFaixa();
+  }
+  function trocaSeo(doc){
+    document.head.querySelectorAll(SEO).forEach(function(n){ n.remove(); });
+    doc.head.querySelectorAll(SEO).forEach(function(n){ document.head.appendChild(document.importNode(n,true)); });
   }
   function mostraFoco(){
     var rol=caixa.querySelector('.cal-rolagem');
     var col=caixa.querySelector('[data-cal-foco]');
     if(rol&&col)rol.scrollLeft=col.offsetLeft-rol.querySelector('th').offsetWidth;
   }
-  function carrega(){
+  function carrega(voltando){
     if(pedido)pedido.abort();
     var meu=pedido=new AbortController();
-    var destino=atual;
+    var destino='/calendario'+barra;
     caixa.setAttribute('aria-busy','true');
     fetch(destino,{signal:meu.signal,headers:{accept:'text/html'}}).then(function(r){
       if(!r.ok)throw new Error(String(r.status));
@@ -390,11 +457,16 @@ const SCRIPT = `(function(){
     }).then(function(txt){
       if(meu!==pedido)return;
       var doc=new DOMParser().parseFromString(txt,'text/html');
-      if(!doc.getElementById('cal-resultado'))throw new Error('resposta');
+      var f=doc.getElementById('cal-form');
+      if(!f||!doc.getElementById('cal-resultado'))throw new Error('resposta');
       var foco=document.activeElement&&caixa.contains(document.activeElement)?document.activeElement.id:'';
       PARTES.forEach(function(id){
         document.getElementById(id).innerHTML=doc.getElementById(id).innerHTML;
       });
+      trocaSeo(doc);
+      leEstado(f);
+      anota();
+      if(voltando)restaura(f);
       caixa.removeAttribute('aria-busy');
       mostraFoco();
       var volta=foco&&document.getElementById(foco);
@@ -403,33 +475,43 @@ const SCRIPT = `(function(){
       if(meu===pedido)location.assign(destino);
     });
   }
-  function vai(busca){
-    var novo=endereco(busca);
-    if(novo===atual)return;
+  function vai(novo){
+    if(novo===atual&&!invalido)return;
     atual=novo;
-    history.pushState(null,'',novo);
+    invalido=false;
+    barra=novo.slice(novo.indexOf('?'));
+    history.pushState({cal:atual,invalido:false},'',novo);
     sincroniza();
-    carrega();
+    carrega(false);
   }
   function enviaForm(){
-    if(form.reportValidity())vai(new URLSearchParams(new FormData(form)).toString());
+    if(form.reportValidity())vai(endereco(new URLSearchParams(new FormData(form))));
   }
   form.addEventListener('submit',function(ev){ ev.preventDefault(); enviaForm(); });
   form.addEventListener('change',function(ev){ if(ev.target===numero)ajustaFaixa(); enviaForm(); });
-  faixa.addEventListener('input',function(){ numero.value=faixa.value===faixa.max?'':faixa.value; });
+  faixa.addEventListener('input',function(){ numero.value=faixa.value===faixa.max?'':faixa.value; dizFaixa(); });
   document.addEventListener('click',function(ev){
     var a=ev.target.closest?ev.target.closest('a[data-cal-nav]'):null;
     if(!a||ev.defaultPrevented||ev.button||ev.metaKey||ev.ctrlKey||ev.shiftKey||ev.altKey)return;
     ev.preventDefault();
-    vai(new URL(a.href).search);
+    var campo=a.getAttribute('data-cal-campo');
+    var q=campo?filtrosAtuais():new URL(a.href).searchParams;
+    if(campo)q.set(campo,a.getAttribute('data-cal-valor'));
+    vai(endereco(q));
   });
-  window.addEventListener('popstate',function(){
-    var novo=endereco(location.search);
-    if(novo===atual)return;
-    atual=novo;
-    sincroniza();
-    carrega();
+  window.addEventListener('popstate',function(ev){
+    // Mesma busca: só mudou a âncora (#conteudo), e a entrada nova vem sem estado.
+    if(location.search===barra){ if(!ev.state)anota(); return; }
+    barra=location.search;
+    if(ev.state&&ev.state.cal){
+      atual=ev.state.cal;
+      invalido=ev.state.invalido;
+      sincroniza();
+    }
+    carrega(true);
   });
+  leEstado(form);
+  anota();
   faixa.hidden=false;
   ajustaFaixa();
   mostraFoco();

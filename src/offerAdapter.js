@@ -213,6 +213,7 @@ export function computeDiscount(precoCentavos, mediaCentavos) {
 export function toOffer(deal, options = {}) {
   const precoCentavos = centavosFromPrice(deal.price);
   const { desconto_pct, economia_centavos } = computeDiscount(precoCentavos, options.mediaCentavos);
+  const moeda = String(deal.currency || "BRL").toUpperCase();
 
   return {
     id: options.id || `${(deal.origin || "").toLowerCase()}-${(deal.destination || "").toLowerCase()}`,
@@ -221,6 +222,8 @@ export function toOffer(deal, options = {}) {
     tipo: deriveTipo(deal.origin, deal.destination),
     cia: AIRLINE_NAMES[deal.airline] || deal.airline || null,
     preco_centavos: precoCentavos,
+    // Sem o campo, o preco e em real (convencao dos registros ja guardados).
+    ...(moeda === "BRL" ? {} : { moeda }),
     media_centavos: options.mediaCentavos ?? null,
     desconto_pct,
     economia_centavos,
@@ -228,6 +231,10 @@ export function toOffer(deal, options = {}) {
     datas_sugeridas: formatDateRangePtBr(deal.departDate, deal.returnDate),
     ida: typeof deal.departDate === "string" ? deal.departDate.slice(0, 10) : null,
     volta: typeof deal.returnDate === "string" ? deal.returnDate.slice(0, 10) : null,
+    // Prazo que o fornecedor deu para a tarifa. Nao e `expires_at`, que e o da
+    // curadoria: vence o que chegar primeiro. Sempre gravado, porque o upsert
+    // junta com o registro anterior e o prazo da tarifa velha nao pode sobrar.
+    supplier_expires_at: deal.expiresAt || null,
     affiliate_url: deal.link || null,
     // `thumb_url` puro: usa options.thumbUrl se dado; senao null (sem rede aqui).
     // Para preencher com imagem real do Wikimedia, use enrichOfferWithImage.
