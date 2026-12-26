@@ -7,7 +7,7 @@
 
 import { cidadeDoIata } from "./aeroportos.js";
 import { GUIDE_LIST } from "./aondeContent.js";
-import { escapeHtml } from "./texto.js";
+import { escapeHtml, semAcento } from "./texto.js";
 import { datasSugeridas } from "../flights/consulta.js";
 import { diaProduto } from "../offerDeparture.js";
 
@@ -17,7 +17,7 @@ import { diaProduto } from "../offerDeparture.js";
  * editorial generica ("quando o brasileiro costuma ir"), nao uma janela de
  * tarifa medida.
  */
-export const ROTAS_EVERGREEN = Object.freeze([
+const ROTAS_BASE = [
   {
     origem: "GRU",
     destino: "MCO",
@@ -323,7 +323,125 @@ export const ROTAS_EVERGREEN = Object.freeze([
     resumo:
       "Calama (CJC) é a porta aérea do Atacama. Há roteiro; compare também via Santiago (SCL) no parceiro.",
   },
+];
+
+// --- Metadados factuais para o filtro de /voos --------------------------------
+//
+// Regiao, pais e visto dependem so do DESTINO. `semVisto` vale para cidadao
+// brasileiro em TURISMO e bate com o bloco `entrada` de destinosEvergreen.js:
+//   - Brasil: trecho domestico, sem visto.
+//   - Argentina, Chile, Peru, Uruguai: Mercosul/associados, sem visto de turismo.
+//   - Portugal: Schengen sem visto (ate 90 dias em 180). ETIAS e autorizacao
+//     eletronica, nao visto — a pagina do destino ja avisa para acompanhar.
+//   - Estados Unidos (MCO, MIA, JFK): exige visto B1/B2; o Brasil nao esta no
+//     Visa Waiver Program.
+
+export const REGIOES_ROTAS = Object.freeze([
+  Object.freeze({ slug: "brasil", nome: "Brasil" }),
+  Object.freeze({ slug: "america-sul", nome: "América do Sul" }),
+  Object.freeze({ slug: "america-norte", nome: "América do Norte" }),
+  Object.freeze({ slug: "europa", nome: "Europa" }),
 ]);
+
+const BR = { pais: "Brasil", regiao: "brasil", semVisto: true };
+const DESTINO_META = {
+  MCO: { pais: "Estados Unidos", regiao: "america-norte", semVisto: false },
+  MIA: { pais: "Estados Unidos", regiao: "america-norte", semVisto: false },
+  JFK: { pais: "Estados Unidos", regiao: "america-norte", semVisto: false },
+  EZE: { pais: "Argentina", regiao: "america-sul", semVisto: true },
+  BRC: { pais: "Argentina", regiao: "america-sul", semVisto: true },
+  SCL: { pais: "Chile", regiao: "america-sul", semVisto: true },
+  CJC: { pais: "Chile", regiao: "america-sul", semVisto: true },
+  CUZ: { pais: "Peru", regiao: "america-sul", semVisto: true },
+  LIM: { pais: "Peru", regiao: "america-sul", semVisto: true },
+  MVD: { pais: "Uruguai", regiao: "america-sul", semVisto: true },
+  LIS: { pais: "Portugal", regiao: "europa", semVisto: true },
+  REC: BR, SSA: BR, FOR: BR, FLN: BR, IGU: BR, GRU: BR, FEN: BR,
+  NAT: BR, MCZ: BR, BPS: BR, MAO: BR,
+};
+
+/**
+ * Faixa APROXIMADA de tempo no ar (estimativa editorial, nao horario medido),
+ * somando os trechos quando a ligacao costuma ter conexao (CUZ via Lima, CJC
+ * via Santiago, BRC via Buenos Aires fora da temporada de voo direto, FEN via
+ * Recife/Natal). Nao conta espera de conexao — o horario real sai na busca do
+ * parceiro. Rotas na borda (GRU–MAO e GRU–SCL, ~4h direto) ficam com rotulo
+ * "cerca de" de proposito. POA–MVD tem voo direto curto (~1h45) em alguns dias
+ * da semana; nos outros, a conexao alonga a viagem.
+ */
+export const FAIXAS_TEMPO_VOO = Object.freeze({
+  "<4h": "Até cerca de 4h de voo",
+  "4-8h": "Cerca de 4h a 8h de voo",
+  "8h+": "Mais de 8h de voo",
+});
+
+const TEMPO_VOO = {
+  "gru-mco": "8h+", "gru-mia": "8h+", "gig-mia": "8h+", "gru-jfk": "8h+",
+  "gru-lis": "8h+", "gig-lis": "8h+",
+  "gru-scl": "4-8h", "gru-brc": "4-8h", "gru-cuz": "4-8h", "gru-lim": "4-8h",
+  "gru-cjc": "4-8h", "gru-fen": "4-8h", "poa-mvd": "<4h",
+  "gru-eze": "<4h", "gig-eze": "<4h", "gru-mvd": "<4h", "gru-rec": "<4h",
+  "gru-ssa": "<4h", "gru-for": "<4h", "gru-fln": "<4h", "cgh-igu": "<4h",
+  "gig-ssa": "<4h", "rec-gru": "<4h", "gru-nat": "<4h", "gru-mcz": "<4h",
+  "gru-bps": "<4h", "gru-mao": "<4h", "gig-rec": "<4h", "gig-for": "<4h",
+  "cgh-ssa": "<4h", "bsb-ssa": "<4h", "cnf-ssa": "<4h",
+};
+
+const MESES = [
+  "janeiro", "fevereiro", "marco", "abril", "maio", "junho",
+  "julho", "agosto", "setembro", "outubro", "novembro", "dezembro",
+];
+
+/** Texto de `meses` sem os parenteses explicativos. */
+export function rotuloMelhoresMeses(meses) {
+  return String(meses || "").replace(/\s*\([^)]*\)/g, "").trim();
+}
+
+/**
+ * "setembro a novembro e janeiro" → [9, 10, 11, 1]. So le o que o texto
+ * editorial ja diz; "o ano todo" vira os 12 meses.
+ */
+export function mesesDoTexto(meses) {
+  const txt = semAcento(rotuloMelhoresMeses(meses));
+  if (/ano todo/.test(txt)) return MESES.map((_, i) => i + 1);
+  const out = [];
+  const add = (m) => {
+    if (m >= 1 && !out.includes(m)) out.push(m);
+  };
+  for (const parte of txt.split(/\s+e\s+|,/)) {
+    const range = parte.match(/([a-z]+)\s+a\s+([a-z]+)/);
+    if (range) {
+      const a = MESES.indexOf(range[1]) + 1;
+      const b = MESES.indexOf(range[2]) + 1;
+      if (!a || !b) continue;
+      for (let m = a, n = 0; n < 12; n++) {
+        add(m);
+        if (m === b) break;
+        m = (m % 12) + 1;
+      }
+      continue;
+    }
+    const um = MESES.indexOf(parte.trim()) + 1;
+    if (um) add(um);
+  }
+  return out;
+}
+
+function enriquecer(r) {
+  const meta = DESTINO_META[r.destino] || {};
+  const regiao = REGIOES_ROTAS.find((x) => x.slug === meta.regiao);
+  return Object.freeze({
+    ...r,
+    pais: meta.pais || "",
+    regiao: regiao ? regiao.slug : "",
+    regiaoNome: regiao ? regiao.nome : "",
+    tempoVoo: TEMPO_VOO[slugDaRota(r.origem, r.destino)] || "",
+    semVisto: meta.semVisto === true,
+    melhoresMeses: Object.freeze(mesesDoTexto(r.meses)),
+  });
+}
+
+export const ROTAS_EVERGREEN = Object.freeze(ROTAS_BASE.map(enriquecer));
 
 const POR_SLUG = new Map(ROTAS_EVERGREEN.map((r) => [slugDaRota(r.origem, r.destino), r]));
 
@@ -346,9 +464,84 @@ export function rotaPorSlug(slug) {
   return POR_SLUG.get(slug.trim().toLowerCase()) || null;
 }
 
-export function listarRotas({ intencao } = {}) {
-  if (!intencao) return [...ROTAS_EVERGREEN];
-  return ROTAS_EVERGREEN.filter((r) => r.intencao === intencao);
+export const INTENCOES_ROTAS = Object.freeze([
+  Object.freeze({ slug: "nacional", nome: "Nacional" }),
+  Object.freeze({ slug: "america-sul", nome: "América do Sul" }),
+  Object.freeze({ slug: "internacional", nome: "Internacional" }),
+]);
+
+/** Origens distintas do catalogo, na ordem em que aparecem, com cidade. */
+export const ORIGENS_ROTAS = Object.freeze(
+  [...new Set(ROTAS_EVERGREEN.map((r) => r.origem))].map((iata) =>
+    Object.freeze({ iata, cidade: cidadeDoIata(iata) || iata })
+  )
+);
+
+/** Texto pesquisavel da rota (sem acento, minusculo): cidade, IATA, pais, regiao, resumo. */
+export function palheiroDaRota(r) {
+  if (!r) return "";
+  return semAcento(
+    [
+      r.origem,
+      rotuloCidade(r.origem),
+      r.destino,
+      rotuloCidade(r.destino),
+      r.pais,
+      r.regiaoNome,
+      r.resumo,
+    ].join(" ")
+  ).replace(/\s+/g, " ");
+}
+
+/**
+ * Normaliza a querystring de /voos. Valor desconhecido e IGNORADO (nunca
+ * vira filtro que esvazia a lista nem chega cru ao HTML).
+ */
+export function normalizarFiltrosRotas(params = {}) {
+  const pega = (k) => {
+    const v = typeof params.get === "function" ? params.get(k) : params[k];
+    return typeof v === "string" ? v : "";
+  };
+  const intencao = pega("intencao").trim().toLowerCase();
+  const origem = pega("origem").trim().toUpperCase();
+  const regiao = pega("regiao").trim().toLowerCase();
+  const sv = pega("sem_visto").trim().toLowerCase();
+  const q = pega("q")
+    .replace(/[\u0000-\u001f\u007f]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 60);
+  return {
+    intencao: INTENCOES_ROTAS.some((x) => x.slug === intencao) ? intencao : "",
+    origem: ORIGENS_ROTAS.some((x) => x.iata === origem) ? origem : "",
+    regiao: REGIOES_ROTAS.some((x) => x.slug === regiao) ? regiao : "",
+    semVisto: sv === "1" || sv === "true",
+    q,
+  };
+}
+
+/** Algum filtro ativo? (decide canonical x noindex). */
+export function filtrosAtivos(f = {}) {
+  return Boolean(f.intencao || f.origem || f.regiao || f.semVisto || (f.q && f.q.trim()));
+}
+
+/**
+ * Lista rotas filtradas. Compativel com o uso antigo `listarRotas({ intencao })`.
+ * `q` casa sem acento e sem caixa; com varias palavras, todas precisam aparecer.
+ */
+export function listarRotas({ intencao, origem, regiao, semVisto, q } = {}) {
+  const termos = semAcento(q || "").split(/\s+/).filter(Boolean);
+  return ROTAS_EVERGREEN.filter((r) => {
+    if (intencao && r.intencao !== intencao) return false;
+    if (origem && r.origem !== String(origem).toUpperCase()) return false;
+    if (regiao && r.regiao !== regiao) return false;
+    if (semVisto && !r.semVisto) return false;
+    if (termos.length) {
+      const p = palheiroDaRota(r);
+      if (!termos.every((t) => p.includes(t))) return false;
+    }
+    return true;
+  });
 }
 
 /** Cidade de exibicao: mapa IATA, senao o proprio codigo. */
