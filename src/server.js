@@ -100,6 +100,9 @@ import { httpCacheStats } from "./httpCache.js";
 import { estatisticasBuscaAoVivo } from "./flights/buscaAoVivoLimite.js";
 import { registrarEvento } from "./analytics/events.js";
 
+import { validarFiltros, montarCalendario } from "./render/calendario.js";
+import { renderCalendarioPage } from "./render/calendarioHtml.js";
+
 let inboundAtual = null;
 
 function corsHeaders() {
@@ -962,6 +965,7 @@ function handleSitemap(res) {
     { loc: "/termos" },
     { loc: "/alertas" },
   ];
+  entradas.push({ loc: "/calendario" });
   for (const id of Object.keys(GUIDES)) entradas.push({ loc: `/guias/${encodeURIComponent(id)}` });
   for (const hub of catalogoDescoberta().hubs) entradas.push({ loc: `/regioes/${hub.slug}` });
   let ofertas = CONTENT_OFFERS;
@@ -1218,6 +1222,29 @@ function handleExitHtml(req, res, id, url) {
   sendHtml(res, 200, renderExitPage(offer, { affiliateUrl }), NOINDEX_HEADERS);
 }
 
+// GET|HEAD /api/calendario e /calendario (ver src/render/calendario.js).
+function handleCalendarioApi(req, res, url) {
+  if (req.method !== "GET" && req.method !== "HEAD") {
+    sendJson(res, 405, { error: "Método não permitido; use GET ou HEAD." }, { Allow: "GET, HEAD" });
+    return;
+  }
+  const { ok, erros, filtros } = validarFiltros(url.searchParams);
+  if (!ok) {
+    sendJson(res, 400, { ok: false, error: erros.map((e) => e.mensagem).join(" "), erros });
+    return;
+  }
+  // Pedido de admin ja chega com "private, no-store"; o cabecalho do writeHead
+  // venceria o do setHeader.
+  const cache = res.hasHeader("Cache-Control") ? {} : { "Cache-Control": "public, max-age=300" };
+  sendJson(res, 200, { ok: true, ...montarCalendario(filtros, { offers: publishedLiveOffers() }) }, cache);
+}
+
+function handleCalendarioHtml(res, url) {
+  const { erros, filtros } = validarFiltros(url.searchParams);
+  const calendario = montarCalendario(filtros, { offers: publishedLiveOffers() });
+  sendHtml(res, 200, renderCalendarioPage(calendario, { erros }), erros.length ? NOINDEX_HEADERS : undefined);
+}
+
 // Codigo IATA: exatamente 3 letras (case-insensitive na entrada).
 const IATA_RE = /^[A-Za-z]{3}$/;
 
@@ -1418,6 +1445,14 @@ export function createServer() {
       }
       if (publicRead && pathname === "/ajuda") {
         sendHtml(res, 200, renderHelpPage({ guia: url.searchParams.get("guia") || "" }));
+        return;
+      }
+      if (publicRead && pathname === "/calendario") {
+        handleCalendarioHtml(res, url);
+        return;
+      }
+      if (pathname === "/api/calendario") {
+        handleCalendarioApi(req, res, url);
         return;
       }
       if (publicRead && pathname === "/salvos") {
