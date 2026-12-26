@@ -534,13 +534,13 @@ test("cliente: busca sem acento casa exatamente com a busca do servidor", () => 
   }
 });
 
-test("cliente: chegando com ?intencao=, campos recarregam via GET e a busca nao filtra em cima do recorte", () => {
+test("cliente: chegando com ?intencao=, busca refina o recorte ao vivo e selects recarregam via GET", () => {
   const p = montaVoos(renderRotasIndexPage({ intencao: "internacional" }));
   const antes = p.visiveis();
   assert.ok(antes.length > 0 && antes.length < TOTAL);
   p.campos["[data-voos-q]"].value = "lisboa";
   p.vf.dispara("input");
-  assert.deepEqual(p.visiveis(), antes, "sem filtro parcial no cliente: o recorte e do servidor");
+  assert.deepEqual(p.visiveis(), ["gru-lis", "gig-lis"], "busca refina ao vivo o recorte do servidor");
   assert.equal(p.vf.dispara("submit"), false, "submit nativo (GET) segue");
   p.campos["[data-voos-regiao]"].value = "europa";
   p.campos["[data-voos-regiao]"].dispara("change");
@@ -557,4 +557,37 @@ test("tempo de voo: rotulos aproximados e POA–MVD coerente com 'rota curta'", 
   const poa = ROTAS_EVERGREEN.find((r) => r.origem === "POA" && r.destino === "MVD");
   assert.match(poa.meses, /rota curta/);
   assert.equal(poa.tempoVoo, "<4h");
+});
+
+
+test("regressao: busca por IATA (SSA, REC, LIS) nao casa substrings dentro de outras palavras", () => {
+  const slugs = (q) => listarRotas({ q }).map((r) => `${r.origem.toLowerCase()}-${r.destino.toLowerCase()}`);
+  assert.deepEqual(slugs("SSA"), ["gru-ssa", "gig-ssa", "cgh-ssa", "bsb-ssa", "cnf-ssa"]);
+  assert.deepEqual(slugs("REC"), ["gru-rec", "rec-gru", "gig-rec"]);
+  assert.deepEqual(slugs("LIS"), ["gru-lis", "gig-lis"]);
+});
+
+test("regressao: busca por nome do aeroporto (Guarulhos, Galeao) encontra as rotas", () => {
+  const slugs = (q) => listarRotas({ q }).map((r) => `${r.origem.toLowerCase()}-${r.destino.toLowerCase()}`);
+  assert.deepEqual(slugs("Guarulhos Lisboa"), ["gru-lis"]);
+  assert.deepEqual(slugs("Galeão Miami"), ["gig-mia"]);
+});
+
+test("regressao: cliente filtra ao vivo em /voos?regiao=europa e normaliza caracteres de controle", () => {
+  const eur = renderRotasIndexPage({ regiao: "europa" });
+  const p = montaVoos(eur);
+  p.campos["[data-voos-regiao]"].value = "europa";
+  p.campos["[data-voos-q]"].value = "GIG";
+  p.vf.dispara("input");
+  assert.deepEqual(p.visiveis(), ["gig-lis"]);
+  assert.equal(p.campos["[data-voos-conta]"].textContent, `Mostrando 1 de ${TOTAL} rotas`);
+  assert.equal(p.urls.at(-1), "/voos?regiao=europa&q=GIG");
+  assert.equal(p.chip("internacional"), "/voos?intencao=internacional&regiao=europa&q=GIG");
+
+  const home = renderRotasIndexPage();
+  const p2 = montaVoos(home);
+  p2.campos["[data-voos-q]"].value = "Lima\u001fPeru";
+  p2.vf.dispara("input");
+  assert.deepEqual(p2.visiveis(), ["gru-lim"]);
+  assert.equal(p2.urls.at(-1), "/voos?q=Lima+Peru");
 });

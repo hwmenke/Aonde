@@ -3432,7 +3432,7 @@ function filtroVoosHtml(f, { mostrando, total }) {
     `<a class="voos-filtro-limpar" href="/voos" data-voos-limpar>Limpar filtros</a>` +
     `</div>` +
     `<p class="voos-filtro-conta" role="status" aria-live="polite" data-voos-conta>${escapeHtml(contagemRotasTexto(mostrando, total))}</p>` +
-    `<p class="voos-filtro-nota">“Sem visto” vale para passaporte brasileiro em turismo; confira a regra vigente na página de cada destino. Tempo de voo é aproximado e soma os trechos quando a rota costuma ter conexão.</p>` +
+    `<p class="voos-filtro-nota">“Sem visto” vale para passaporte brasileiro em turismo (destinos nacionais não exigem visto); em rotas internacionais, confira a regra vigente na página do destino ou nos canais oficiais antes de viajar. Tempo de voo é aproximado e soma os trechos quando a rota costuma ter conexão.</p>` +
     `</form>`
   );
 }
@@ -5212,7 +5212,7 @@ function enhancementScript() {
     var vVazio=document.querySelector('[data-voos-vazio]');
     var vSemAc=function(t){return String(t||'').normalize('NFD').replace(/[\\u0300-\\u036f]/g,'').toLowerCase().trim();};
     var vEstado=function(){
-      return {q:vq?vq.value.replace(/\\s+/g,' ').trim().slice(0,60):'',origem:vo?vo.value:'',regiao:vr?vr.value:'',sv:!!(vs&&vs.checked),intencao:vInt?vInt.value:''};
+      return {q:vq?vq.value.replace(/[\\u0000-\\u001f\\u007f]/g,' ').replace(/\\s+/g,' ').trim().slice(0,60):'',origem:vo?vo.value:'',regiao:vr?vr.value:'',sv:!!(vs&&vs.checked),intencao:vInt?vInt.value:''};
     };
     var vUrl=function(e){
       var p=new URLSearchParams();
@@ -5226,15 +5226,15 @@ function enhancementScript() {
     };
     var vFiltra=function(){
       var e=vEstado();
-      var termos=vSemAc(e.q).split(/\\s+/).filter(Boolean);
+      var termos=vSemAc(e.q).split(/[^a-z0-9]+/).filter(Boolean);
       var n=0;
       vCards.forEach(function(c){
-        var busca=c.getAttribute('data-busca')||'';
+        var palavras=(c.getAttribute('data-busca')||'').split(/[^a-z0-9]+/).filter(Boolean);
         var ok=(!e.intencao||c.getAttribute('data-intencao')===e.intencao)&&
           (!e.origem||c.getAttribute('data-origem')===e.origem)&&
           (!e.regiao||c.getAttribute('data-regiao')===e.regiao)&&
           (!e.sv||c.getAttribute('data-sem-visto')==='1')&&
-          termos.every(function(t){return busca.indexOf(t)!==-1;});
+          termos.every(function(t){return palavras.some(function(w){return w.indexOf(t)===0;});});
         if(ok){c.removeAttribute('hidden');n++;}else{c.setAttribute('hidden','');}
       });
       if(vConta)vConta.textContent='Mostrando '+n+' de '+vTotal+' rotas';
@@ -5267,6 +5267,11 @@ function enhancementScript() {
         });
       }
     }else{
+      var vQInicial=vq?vq.value.replace(/[\\u0000-\\u001f\\u007f]/g,' ').replace(/\\s+/g,' ').trim():'';
+      if(!vQInicial&&vq){
+        vf.addEventListener('input',function(ev){if(ev&&ev.target&&ev.target!==vq)return;vFiltra();});
+        vq.addEventListener('keydown',function(ev){if(ev.key==='Escape'&&vq.value){vq.value='';vFiltra();}});
+      }
       [vo,vr,vs].forEach(function(el){if(el)el.addEventListener('change',function(){vf.submit();});});
     }
   }

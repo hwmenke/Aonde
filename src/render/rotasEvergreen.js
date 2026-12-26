@@ -5,7 +5,7 @@
 // editorial de ofertas esta quase vazio, estas rotas mantêm a home e /ofertas
 // uteis — e indexaveis — sem fingir um achado com tarifa.
 
-import { cidadeDoIata } from "./aeroportos.js";
+import { AEROPORTO_LOCAL, cidadeDoIata } from "./aeroportos.js";
 import { GUIDE_LIST } from "./aondeContent.js";
 import { escapeHtml, semAcento } from "./texto.js";
 import { datasSugeridas } from "../flights/consulta.js";
@@ -372,7 +372,7 @@ const DESTINO_META = {
 export const FAIXAS_TEMPO_VOO = Object.freeze({
   "<4h": "Até cerca de 4h de voo",
   "4-8h": "Cerca de 4h a 8h de voo",
-  "8h+": "Mais de 8h de voo",
+  "8h+": "Cerca de 8h ou mais de voo",
 });
 
 const TEMPO_VOO = {
@@ -484,11 +484,12 @@ export function palheiroDaRota(r) {
     [
       r.origem,
       rotuloCidade(r.origem),
+      AEROPORTO_LOCAL[r.origem] || "",
       r.destino,
       rotuloCidade(r.destino),
+      AEROPORTO_LOCAL[r.destino] || "",
       r.pais,
       r.regiaoNome,
-      r.resumo,
     ].join(" ")
   ).replace(/\s+/g, " ");
 }
@@ -530,15 +531,16 @@ export function filtrosAtivos(f = {}) {
  * `q` casa sem acento e sem caixa; com varias palavras, todas precisam aparecer.
  */
 export function listarRotas({ intencao, origem, regiao, semVisto, q } = {}) {
-  const termos = semAcento(q || "").split(/\s+/).filter(Boolean);
+  const qLimpa = String(q || "").replace(/[\u0000-\u001f\u007f]/g, " ");
+  const termos = semAcento(qLimpa).split(/[^a-z0-9]+/).filter(Boolean);
   return ROTAS_EVERGREEN.filter((r) => {
     if (intencao && r.intencao !== intencao) return false;
     if (origem && r.origem !== String(origem).toUpperCase()) return false;
     if (regiao && r.regiao !== regiao) return false;
     if (semVisto && !r.semVisto) return false;
     if (termos.length) {
-      const p = palheiroDaRota(r);
-      if (!termos.every((t) => p.includes(t))) return false;
+      const palavras = palheiroDaRota(r).split(/[^a-z0-9]+/).filter(Boolean);
+      if (!termos.every((t) => palavras.some((w) => w.startsWith(t)))) return false;
     }
     return true;
   });
