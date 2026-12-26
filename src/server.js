@@ -381,34 +381,61 @@ function recordClick(id) {
   appendFileSync(path.join(dir, "clicks.jsonl"), line, "utf-8");
 }
 
-/**
- * Clique de afiliado: legado (clicks.jsonl) + metrica norte (affiliate_clicks.jsonl)
- * com parceiro / rota / pagina. Sem IP nem User-Agent.
- */
 // Robos e pre-carregamentos nao sao cliques de pessoas. Desde que o menu/rodape
 // de TODA pagina aponta para /saida/hotel, um crawler que ignore rel=nofollow
 // inflaria a metrica norte em uma "saida" por pagina visitada. O User-Agent e
 // so consultado aqui, nunca gravado.
-const BOT_UA_RE = /bot\b|bot\/|crawl|spider|slurp|facebookexternalhit|embedly|preview|lighthouse|headlesschrome/i;
+const BOT_UA_RE =
+  /bot\b|bot\/|crawl|spider|slurp|facebookexternalhit|embedly|preview|lighthouse|headlesschrome|googleother|google-inspectiontool|google-extended|mediapartners-google|adsbot|apis-google|feedfetcher/i;
 export function pedidoAutomatico(req) {
   const h = (req && req.headers) || {};
-  const proposito = String(h["sec-purpose"] || h.purpose || h["x-moz"] || "").toLowerCase();
-  if (proposito.includes("prefetch") || proposito.includes("prerender")) return true;
+  // Todos os cabecalhos de proposito juntos: "Sec-Purpose: preview" nao pode
+  // mascarar um "Purpose: prefetch" no mesmo pedido.
+  const proposito = [h["sec-purpose"], h.purpose, h["x-purpose"], h["x-moz"]]
+    .flat()
+    .filter((v) => typeof v === "string")
+    .join(" ")
+    .toLowerCase();
+  if (/prefetch|prerender|preview/.test(proposito)) return true;
   const ua = typeof h["user-agent"] === "string" ? h["user-agent"] : "";
   return BOT_UA_RE.test(ua);
 }
 
+/**
+ * Clique de afiliado: legado (clicks.jsonl) + metrica norte (affiliate_clicks.jsonl)
+ * com parceiro / rota / pagina. Sem IP nem User-Agent.
+ */
 function recordAffiliateClick({ id, partnerUrl, origem, destino, kind, req, url }) {
   if (pedidoAutomatico(req)) return;
   const alvo = id || "";
-  recordClick(alvo);
-  const partner = parceiroDoUrl(partnerUrl);
-  const route = rotaDoClique({ alvo, origem, destino });
-  const page = paginaDoPedido(req, url);
+  // Falha de disco (EACCES, ENOSPC, ...) nunca pode quebrar a saida da pessoa:
+  // o log e acessorio, a interstitial e o produto.
   try {
+    recordClick(alvo);
+  } catch (err) {
+    console.warn("[aonde] clicks.jsonl indisponivel:", err && err.message);
+  }
+  try {
+    const partner = parceiroDoUrl(partnerUrl);
+    const route = rotaDoClique({ alvo, origem, destino });
+    const page = paginaDoPedido(req, url);
     registrarCliqueAfiliado({ partner, route, page, alvo, kind: kind || "busca" });
   } catch (err) {
-    console.error("[aonde] clique afiliado:", err && err.message);
+    console.warn("[aonde] clique afiliado:", err && err.message);
+  }
+}
+
+/**
+ * Registra uma saida (clique de afiliado + evento "saida" do funil). Robos,
+ * prefetch e HEAD nao registram nada. Nunca lanca.
+ */
+function registrarSaida(req, clique) {
+  if (req.method === "HEAD" || pedidoAutomatico(req)) return;
+  recordAffiliateClick({ ...clique, req });
+  try {
+    registrarEvento({ tipo: "saida", local: "saida", alvo: clique.id || "" });
+  } catch (err) {
+    console.warn("[aonde] saída sem evento:", err && err.message);
   }
 }
 
@@ -445,8 +472,9 @@ function handleHealth(res) {
   // (rascunho bloqueia o editorial de mesmo id) e, havendo publicadas reais,
   // so elas. feed.* e status saem da MESMA conta, entao nunca discordam.
   let saude = null;
+  const agora = new Date();
   try {
-    saude = avaliarSaudeOfertas({ storeOffers: listOffers(), editoriais: CONTENT_OFFERS, hoje: chaveDoDia(new Date()) });
+    saude = avaliarSaudeOfertas({ storeOffers: listOffers(), editoriais: CONTENT_OFFERS, hoje: chaveDoDia(agora), agora });
   } catch (err) {
     console.error("[aonde-affiliates] health: falha ao avaliar saude das ofertas:", err && err.message);
   }
@@ -888,10 +916,11 @@ function handleOffersHtml(res, url) {
   const origem = url.searchParams.get("origem") || undefined;
   const q = url.searchParams.get("q") || "";
   const tipo = url.searchParams.get("tipo") || "";
-  const hoje = chaveDoDia(new Date());
+  const agora = new Date();
+  const hoje = chaveDoDia(agora);
   // Rede de seguranca: nunca envia ao renderer ofertas sem rota/preco reais.
   const live = filtrarOfertasReais(publishedLiveOffers());
-  sendHtml(res, 200, renderOffersPage(live, { origem, q, tipo, hoje, editoriais: editoriaisPublicas() }));
+  sendHtml(res, 200, renderOffersPage(live, { origem, q, tipo, hoje, agora, editoriais: editoriaisPublicas() }));
 }
 
 // Ofertas semelhantes: mesmo `tipo`, exceto a propria, no maximo 3.
@@ -913,10 +942,11 @@ function ofertaPublica(req, id) {
 
 function handleOfferHtml(req, res, id) {
   const apiKey = getConfig().googleMaps.apiKey;
-  const hoje = chaveDoDia(new Date());
+  const agora = new Date();
+  const hoje = chaveDoDia(agora);
   const { live, bloqueada } = ofertaPublica(req, id);
   if (bloqueada) {
-    sendHtml(res, 404, renderOffersPage(publishedLiveOffers(), { naoEncontrada: id, hoje, editoriais: editoriaisPublicas() }));
+    sendHtml(res, 404, renderOffersPage(publishedLiveOffers(), { naoEncontrada: id, hoje, agora, editoriais: editoriaisPublicas() }));
     return;
   }
   if (live) {
@@ -943,7 +973,7 @@ function handleOfferHtml(req, res, id) {
     return;
   }
   // Nao encontrada: devolve o feed de ofertas com 404 (pagina util, nao um JSON seco).
-  sendHtml(res, 404, renderOffersPage(publishedLiveOffers(), { naoEncontrada: id, hoje, editoriais: editoriaisPublicas() }));
+  sendHtml(res, 404, renderOffersPage(publishedLiveOffers(), { naoEncontrada: id, hoje, agora, editoriais: editoriaisPublicas() }));
 }
 
 function handleGuideHtml(res, id) {
@@ -1307,48 +1337,61 @@ async function handleResultsHtml(req, res, url) {
   );
 }
 
+// Canais aceitos em utm_source. A querystring e publica: valor fora da lista
+// nao entra no marker de afiliado.
+const CANAIS_UTM = new Set([
+  "wa", "whatsapp", "ig", "instagram", "fb", "facebook", "tiktok", "twitter", "x", "youtube",
+  "telegram", "google", "email", "newsletter", "digest", "alert",
+]);
+
 // Interstitial de saida: registra o clique e resolve o link do parceiro. Um
 // unico ponto que conserta o tracking e entrega a tela de transicao pos-clique.
 // Quando a oferta tem aviasalesUrl (campo novo), constroi o link tp.media NA
 // HORA usando TRAVELPAYOUTS_MARKER do env — nao armazena marker no codigo.
-// Preserva UTMs da querystring e os usa como sub_id do Travelpayouts.
+// O utm_source conhecido (CANAIS_UTM) entra no sub_id do Travelpayouts.
 // ORIGEM ALTERAVEL: quando ?origem= muda de GRU para outro IATA (ex.: REC),
 // reconstroi o aviasalesUrl com a nova origem, permitindo que pessoas de outros
 // estados reservem a mesma rota (BUE 12-19 set).
 function handleExitHtml(req, res, id, url) {
-  const hoje = chaveDoDia(new Date());
+  const agora = new Date();
+  const hoje = chaveDoDia(agora);
   const { live, bloqueada } = ofertaPublica(req, id);
   if (bloqueada) {
-    sendHtml(res, 404, renderOffersPage(publishedLiveOffers(), { naoEncontrada: id, hoje, editoriais: editoriaisPublicas() }));
+    sendHtml(res, 404, renderOffersPage(publishedLiveOffers(), { naoEncontrada: id, hoje, agora, editoriais: editoriaisPublicas() }));
     return;
   }
   const offer = live || CONTENT_OFFERS.find((o) => o.id === id);
   if (!offer) {
-    sendHtml(res, 404, renderOffersPage(publishedLiveOffers(), { editoriais: editoriaisPublicas() }));
+    sendHtml(res, 404, renderOffersPage(publishedLiveOffers(), { hoje, agora, editoriais: editoriaisPublicas() }));
     return;
   }
   
-  // Extrai UTMs da querystring para tracking.
-  const utmSource = url.searchParams.get("utm_source") || "";
-  const utmMedium = url.searchParams.get("utm_medium") || "";
-  const utmCampaign = url.searchParams.get("utm_campaign") || "";
+  const utmPedido = (url.searchParams.get("utm_source") || "").toLowerCase();
+  const utmSource = CANAIS_UTM.has(utmPedido) ? utmPedido : "";
   
   // Origem alteravel: permite que quem nao e de GRU reserve a mesma rota.
-  const origemAlternativa = url.searchParams.get("origem") || "";
+  const origemPedida = url.searchParams.get("origem") || "";
+  // Preenchida so quando a busca do parceiro muda mesmo de origem; e o que vai
+  // para o marker e para a metrica.
+  let origemTrocada = "";
   
   // Constroi tp.media URL a partir de aviasalesUrl + marker do env.
   let affiliateUrl = live ? live.affiliate_url : offer.affiliateUrl || offer.affiliate_url;
   let aviasalesUrl = offer.aviasalesUrl;
   
   // Se origem foi alterada E a oferta tem aviasalesUrl, reconstroi a URL.
-  if (origemAlternativa && aviasalesUrl && /^[A-Z]{3}$/.test(origemAlternativa.toUpperCase())) {
-    const novaOrigem = origemAlternativa.toUpperCase();
+  if (aviasalesUrl && IATA_RE.test(origemPedida)) {
+    const novaOrigem = origemPedida.toUpperCase();
     const origemOriginal = (offer.origem || "GRU").toUpperCase();
     // Troca a origem na URL do Aviasales: GRU1209BUE19091 -> REC1209BUE19091
-    aviasalesUrl = aviasalesUrl.replace(
+    const urlTrocada = aviasalesUrl.replace(
       new RegExp(`/${origemOriginal}(\\d{4})`, "g"),
       `/${novaOrigem}$1`
     );
+    if (urlTrocada !== aviasalesUrl) {
+      aviasalesUrl = urlTrocada;
+      origemTrocada = novaOrigem;
+    }
   }
   
   if (aviasalesUrl) {
@@ -1356,13 +1399,13 @@ function handleExitHtml(req, res, id, url) {
     if (!marker) {
       // SEM MARKER: nao ha como rastrear a comissao. Em vez de mostrar um botao
       // que nao funciona ou enviar a pessoa para HTTP 409, devolvemos 200 com
-      // uma pagina honesta que explica a limitacao (o renderer trata quando
-      // affiliateUrl === null, mostrando o card da oferta sem link de reserva).
-      sendHtml(res, 200, renderOfferPage(offer, { noindex: true }), NOINDEX_HEADERS);
+      // uma pagina honesta que explica a limitacao: o card da oferta com um
+      // aviso no lugar do botao de reserva.
+      sendHtml(res, 200, renderOfferPage(offer, { noindex: true, linkIndisponivel: true }), NOINDEX_HEADERS);
       return;
     }
     // sub_id para Travelpayouts: {utm_source}_{offer_id}_{origem}, e.g. "wa_gru-eze_rec"
-    const origemSuffix = origemAlternativa ? `_${origemAlternativa.toLowerCase()}` : "";
+    const origemSuffix = origemTrocada ? `_${origemTrocada.toLowerCase()}` : "";
     const subId = utmSource ? `${utmSource}_${id}${origemSuffix}` : `${id}${origemSuffix}`;
     // Monta tp.media: https://tp.media/r?marker={marker}.{subId}&p=4114&u={aviasalesUrl}
     const markerWithSubId = `${marker}.${subId}`;
@@ -1378,25 +1421,17 @@ function handleExitHtml(req, res, id, url) {
   // "javascript:" etc.): nao ha para onde mandar com seguranca; devolve o
   // detalhe da oferta.
   if (!affiliateUrl || !isSafeRedirectUrl(affiliateUrl)) {
-    sendHtml(res, 409, renderOfferPage(offer, { noindex: true }), NOINDEX_HEADERS);
+    sendHtml(res, 409, renderOfferPage(offer, { noindex: true, linkIndisponivel: true }), NOINDEX_HEADERS);
     return;
   }
-  if (req.method !== "HEAD") {
-    recordAffiliateClick({
-      id,
-      partnerUrl: affiliateUrl,
-      origem: offer.origem || origemAlternativa,
-      destino: offer.destino,
-      kind: "oferta",
-      req,
-      url,
-    });
-    try {
-      registrarEvento({ tipo: "saida", local: "saida", alvo: id });
-    } catch (err) {
-      console.error("[aonde] saída sem evento:", err && err.message);
-    }
-  }
+  registrarSaida(req, {
+    id,
+    partnerUrl: affiliateUrl,
+    origem: origemTrocada || offer.origem,
+    destino: offer.destino,
+    kind: "oferta",
+    url,
+  });
   sendHtml(res, 200, renderExitPage(offer, { affiliateUrl }), NOINDEX_HEADERS);
 }
 
@@ -1444,22 +1479,14 @@ function handleExitFlightHtml(req, res, url) {
   // Mesmo log dos outros cliques (data/clicks.jsonl) — identificador
   // "voo:ORIGEM-DESTINO" deixa claro, na curadoria, que e clique de busca por
   // rota (e nao clique numa oferta com id do catalogo).
-  if (req.method !== "HEAD") {
-    recordAffiliateClick({
-      id: `voo:${origem}-${destino}`,
-      partnerUrl: searchUrl,
-      origem,
-      destino,
-      kind: "busca",
-      req,
-      url,
-    });
-    try {
-      registrarEvento({ tipo: "saida", local: "saida", alvo: `voo:${origem}-${destino}` });
-    } catch (err) {
-      console.error("[aonde] saída voo sem evento:", err && err.message);
-    }
-  }
+  registrarSaida(req, {
+    id: `voo:${origem}-${destino}`,
+    partnerUrl: searchUrl,
+    origem,
+    destino,
+    kind: "busca",
+    url,
+  });
   sendHtml(
     res,
     200,
@@ -1486,15 +1513,7 @@ function handleExitHotelHtml(req, res, url) {
     sendJson(res, 409, { error: "Não foi possível montar o link de busca de hospedagem." });
     return;
   }
-  if (req.method !== "HEAD") {
-    const alvo = alvoHotel(destino);
-    recordAffiliateClick({ id: alvo, partnerUrl: searchUrl, kind: "busca", req, url });
-    try {
-      registrarEvento({ tipo: "saida", local: "saida", alvo });
-    } catch (err) {
-      console.error("[aonde] saída hotel sem evento:", err && err.message);
-    }
-  }
+  registrarSaida(req, { id: alvoHotel(destino), partnerUrl: searchUrl, kind: "busca", url });
   sendHtml(res, 200, renderExitHotelPage({ destino, searchUrl }), NOINDEX_HEADERS);
 }
 
@@ -1565,7 +1584,8 @@ export function createServer() {
         // no-store: o status muda na virada do dia BRT; cache de proxy mentiria.
         let saude;
         try {
-          saude = saudeOfertasAtual({ hoje: chaveDoDia(new Date()) });
+          const agora = new Date();
+          saude = saudeOfertasAtual({ hoje: chaveDoDia(agora), agora });
         } catch (err) {
           console.error("[aonde-affiliates] saude-ofertas: falha ao avaliar:", err && err.message);
           sendJson(res, 503, { ok: false, error: "Saúde das ofertas indisponível." }, { "Cache-Control": "no-store" });
@@ -1711,6 +1731,16 @@ export function createServer() {
       }
       // Precisa vir ANTES do match generico /saida/:id logo abaixo, senao
       // "/saida/voo" seria interpretado como id="voo" (oferta inexistente).
+      // Saida explicita de oferta: /saida/oferta/<id>. E o link usado para
+      // ofertas cujo id colide com as saidas de busca ("voo", "hotel") — ver
+      // src/render/saidaOferta.js. /saida/hotel e /saida/voo seguem sempre
+      // sendo as buscas (o menu "Hotéis" de /ofertas/hotel tambem gera
+      // /saida/hotel?pagina=%2Fofertas%2Fhotel, entao nao da para adivinhar).
+      const exitOfertaMatch = pathname.match(/^\/saida\/oferta\/([^/]+)$/);
+      if (publicRead && exitOfertaMatch) {
+        handleExitHtml(req, res, decodeURIComponent(exitOfertaMatch[1]), url);
+        return;
+      }
       if (publicRead && pathname === "/saida/voo") {
         handleExitFlightHtml(req, res, url);
         return;

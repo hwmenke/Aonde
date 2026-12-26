@@ -16,6 +16,9 @@ import {
   resumoSemanal,
   registrarCliqueAfiliado,
 } from "../src/analytics/affiliateClicks.js";
+import { ofertasDoFeed, renderOffersPage } from "../src/render/htmlRenderer.js";
+import { idaDaOferta, ofertaEncerrada, periodoDaOferta, tarifaExpirada } from "../src/offerDeparture.js";
+import { viagemAindaVale } from "../src/offers/elegibilidade.js";
 import { avaliarSaudeOfertas, saudeOfertasAtual, diaIsoValido, referenciaValida } from "../src/analytics/offerFreshness.js";
 
 const execFileP = promisify(execFile);
@@ -71,6 +74,8 @@ test("classificarTipoPagina: todos os buckets", () => {
   assert.equal(classificarTipoPagina("/hoje/2026-12-25"), "/hoje");
   assert.equal(classificarTipoPagina("/resultados"), "/resultados");
   assert.equal(classificarTipoPagina("/resultados/gru-lis"), "/resultados");
+  assert.equal(classificarTipoPagina("/explorar"), "/explorar");
+  assert.equal(classificarTipoPagina("/calendario"), "/calendario");
 });
 
 test("classificarTipoPagina: vazio, desconhecido e prefixos falsos viram outro", () => {
@@ -220,8 +225,8 @@ test("resumoSemanal: topRotas e topPaginas com teto 10 e desempate alfabetico", 
   const dir = await withData(t);
   const ts = "2026-12-23T10:00:00Z";
   const cliques = [];
-  // 12 rotas/paginas: AAA-B01..AAA-B12. As 3 primeiras com 3 cliques, resto 1.
-  const sufixos = ["MMM", "BBB", "ZZZ", "CCC", "DDD", "EEE", "FFF", "GGG", "HHH", "III", "JJJ", "KKK"];
+  // 12 rotas/paginas do catalogo. As 3 primeiras com 3 cliques, resto 1.
+  const sufixos = ["MIA", "BRC", "SSA", "BPS", "CUZ", "EZE", "FEN", "FLN", "FOR", "JFK", "LIM", "LIS"];
   sufixos.forEach((s, i) => {
     const n = i < 3 ? 3 : 1;
     for (let k = 0; k < n; k++) cliques.push({ ts, route: `GRU-${s}`, page: `/voos/gru-${s.toLowerCase()}` });
@@ -233,11 +238,11 @@ test("resumoSemanal: topRotas e topPaginas com teto 10 e desempate alfabetico", 
   assert.equal(r.topPaginas.length, 10);
   assert.deepEqual(
     r.topRotas.map((x) => x.rota),
-    ["GRU-BBB", "GRU-MMM", "GRU-ZZZ", "GRU-CCC", "GRU-DDD", "GRU-EEE", "GRU-FFF", "GRU-GGG", "GRU-HHH", "GRU-III"]
+    ["GRU-BRC", "GRU-MIA", "GRU-SSA", "GRU-BPS", "GRU-CUZ", "GRU-EZE", "GRU-FEN", "GRU-FLN", "GRU-FOR", "GRU-JFK"]
   );
-  assert.deepEqual(r.topRotas[0], { rota: "GRU-BBB", cliques: 3 });
-  assert.deepEqual(r.topPaginas[0], { pagina: "/voos/gru-bbb", tipo: "/voos", cliques: 3 });
-  assert.equal(r.topPaginas[9].pagina, "/voos/gru-iii");
+  assert.deepEqual(r.topRotas[0], { rota: "GRU-BRC", cliques: 3 });
+  assert.deepEqual(r.topPaginas[0], { pagina: "/voos/gru-brc", tipo: "/voos", cliques: 3 });
+  assert.equal(r.topPaginas[9].pagina, "/voos/gru-jfk");
   // porRota continua completo (sem teto).
   assert.equal(Object.keys(r.porRota).length, 12);
 });
@@ -630,8 +635,11 @@ test("CLI check-freshness.js: NOW instante com dia inexistente -> exit 2; instan
 test("CLI cliques-semana.js --json em pipe > 64 KiB sai inteiro (JSON valido)", async (t) => {
   const dir = await withData(t);
   const ts = new Date().toISOString();
-  const cliques = Array.from({ length: 2580 }, (_, i) => ({ ts, page: `/voos/pagina-de-teste-${String(i).padStart(5, "0")}` }));
-  await gravarCliques(dir, cliques);
+  // Paginas de ofertas publicadas: paths fora do catalogo viram "(sem página)"
+  // (A02) e o JSON encolheria para poucas linhas, sem encher o pipe.
+  const ids = Array.from({ length: 2580 }, (_, i) => `oferta-de-teste-${String(i).padStart(5, "0")}`);
+  await writeFile(path.join(dir, "offers.json"), JSON.stringify(ids.map((id) => pub(id, "2099-01-01"))), "utf8");
+  await gravarCliques(dir, ids.map((id) => ({ ts, page: `/ofertas/${id}` })));
   // Pipe de verdade (64 KiB) com leitor lento: e assim que process.exit()
   // cortava a saida em 65.536 bytes. execFile drena rapido demais para ver.
   const { stdout: out } = await execFileP(
@@ -643,6 +651,7 @@ test("CLI cliques-semana.js --json em pipe > 64 KiB sai inteiro (JSON valido)", 
   const r = JSON.parse(out);
   assert.equal(r.total, 2580);
   assert.equal(Object.keys(r.porPagina).length, 2580);
+  assert.equal(r.porPagina["(sem página)"], undefined);
 });
 
 // Mesmas regras de /ofertas: rascunho bloqueia editorial, store publicada
@@ -729,6 +738,12 @@ test("HTTP: saude-ofertas e /api/health contam exatamente o que /ofertas mostra"
       { id: "gru-x", status: "publicada", origem: "GRU", destino: "REC", preco_centavos: 58700, ida: "2000-01-01" },
       { id: "sem-preco", status: "publicada", origem: "GRU", destino: "SSA", ida: futura },
     ],
+    // A05: tarifa que venceu ha um minuto, com a ida ainda no futuro.
+    [
+      pub("vencida", futura, { expires_at: new Date(hoje.getTime() - 60_000).toISOString() }),
+      pub("valida", futura, { expires_at: new Date(hoje.getTime() + 86_400_000).toISOString() }),
+    ],
+    [pub("vencida", futura, { expires_at: new Date(hoje.getTime() - 60_000).toISOString() })],
   ];
   for (const offers of cenarios) {
     await writeFile(path.join(dir, "offers.json"), JSON.stringify(offers), "utf8");
@@ -744,4 +759,138 @@ test("HTTP: saude-ofertas e /api/health contam exatamente o que /ofertas mostra"
     assert.equal(health.feed.empty, naPagina === 0);
     assert.equal(health.feed.status === "empty", naPagina === 0);
   }
+});
+
+// ---------------------------------------------------------------------------
+// A02 + A08 + A19: uma so normalizacao de pagina para todos os agregados
+
+test("A02/A08: porPagina, topPaginas e porTipoPagina contam a mesma pagina normalizada", async (t) => {
+  const dir = await withData(t);
+  const ts = "2026-12-23T10:00:00Z";
+  await gravarCliques(dir, [
+    { ts, page: "/explorar" },
+    { ts, page: "/explorar/" },
+    { ts, page: "/calendario" },
+    { ts, page: "/voos/gru-mco" },
+    // Registros antigos: tem cara de pagina do tipo, mas nao existem no site.
+    { ts, page: "/voos/maria-silva" },
+    { ts, page: "/guias/maria-silva" },
+    { ts, page: "/clients/CPF-12345678909" },
+    { ts },
+  ]);
+  const r = resumoSemanal({ agora: "2026-12-24T12:00:00Z" });
+  assert.equal(r.total, 8);
+  assert.deepEqual(r.porPagina, { "(sem página)": 4, "/explorar": 2, "/calendario": 1, "/voos/gru-mco": 1 });
+  assert.deepEqual(r.porTipoPagina, { outro: 4, "/explorar": 2, "/calendario": 1, "/voos": 1 });
+  assert.deepEqual(r.topPaginas, [
+    { pagina: "(sem página)", tipo: "outro", cliques: 4 },
+    { pagina: "/explorar", tipo: "/explorar", cliques: 2 },
+    { pagina: "/calendario", tipo: "/calendario", cliques: 1 },
+    { pagina: "/voos/gru-mco", tipo: "/voos", cliques: 1 },
+  ]);
+  assert.doesNotMatch(JSON.stringify(r), /maria-silva|CPF/);
+});
+
+// ---------------------------------------------------------------------------
+// A05: tarifa vencida
+
+const MEIO_DIA = new Date("2026-12-26T15:00:00Z"); // 12h em Brasilia
+const idsAtivos = (offers, opts) => ofertasDoFeed(offers, opts).vmsAtivas.map((v) => v.id);
+
+test("A05: tarifa vencida sai do feed e do frescor, nos tres nomes de campo", () => {
+  const passado = "2026-12-26T14:59:00Z";
+  const offers = [
+    pub("a", "2027-02-01", { expires_at: passado }),
+    pub("b", "2027-02-01", { expira_em: passado }),
+    pub("c", "2027-02-01", { expiraEm: passado }),
+    pub("viva", "2027-02-01", { expires_at: "2026-12-26T15:01:00Z" }),
+    pub("sem-validade", "2027-02-01"),
+  ];
+  const vivas = ["viva", "sem-validade"];
+  assert.deepEqual(idsAtivos(offers, { hoje: "2026-12-26", agora: MEIO_DIA }), vivas);
+  assert.deepEqual(idsAtivos(offers, { agora: MEIO_DIA }), vivas);
+  const r = avaliarSaudeOfertas({ storeOffers: offers, hoje: "2026-12-26", agora: MEIO_DIA });
+  assert.equal(r.total, 5);
+  assert.equal(r.ativas, 2);
+  assert.equal(r.expiradas, 3);
+  assert.equal(avaliarSaudeOfertas({ storeOffers: offers, agora: MEIO_DIA }).ativas, 2);
+
+  const html = renderOffersPage(offers.slice(0, 1), { hoje: "2026-12-26", agora: MEIO_DIA });
+  assert.match(html, /Hoje não há achados com datas ainda válidas/);
+});
+
+test("A05: vale tambem para o catalogo editorial", () => {
+  const editoriais = [{ id: "e", origem: "GRU", destino: "LIS", preco: "R$ 1", ida: "2027-02-01", expires_at: "2026-12-20" }];
+  assert.deepEqual(idsAtivos([], { hoje: "2026-12-26", editoriais }), []);
+  assert.equal(avaliarSaudeOfertas({ editoriais, hoje: "2026-12-26" }).status, "empty");
+});
+
+test("A05: validade so-dia vale o dia inteiro em Brasilia; instante e exato; lixo nao vence", () => {
+  const soDia = { expires_at: "2026-12-26" };
+  assert.equal(tarifaExpirada(soDia, new Date("2026-12-27T02:59:00Z")), false);
+  assert.equal(tarifaExpirada(soDia, new Date("2026-12-27T03:00:00Z")), true);
+  assert.equal(tarifaExpirada({ expires_at: "2026-12-26T12:00:00-03:00" }, MEIO_DIA), true);
+  assert.equal(tarifaExpirada({ expires_at: "2026-12-26T12:00:01-03:00" }, MEIO_DIA), false);
+  // Sem fuso = UTC, em qualquer servidor.
+  assert.equal(tarifaExpirada({ expires_at: "2026-12-26T15:00:00" }, MEIO_DIA), true);
+  assert.equal(tarifaExpirada({ expires_at: "2026-12-26T15:00:01" }, MEIO_DIA), false);
+  // So com o dia de referencia, ainda vale no dia em que vence.
+  assert.equal(tarifaExpirada({ expires_at: "2026-12-26T15:00:00Z" }, "2026-12-26"), false);
+  assert.equal(tarifaExpirada({ expires_at: "2026-12-26T15:00:00Z" }, "2026-12-27"), true);
+  for (const v of [null, "", "lixo", "2026-02-31", "2026-02-31T10:00:00Z"]) {
+    assert.equal(tarifaExpirada({ expires_at: v }, MEIO_DIA), false, String(v));
+  }
+});
+
+test("A05: diasAteEsvaziar usa o que vier antes, a ida ou o fim da tarifa", () => {
+  const dias = (...storeOffers) => avaliarSaudeOfertas({ storeOffers, hoje: "2026-12-26", agora: MEIO_DIA });
+  const tarifaCurta = dias(pub("a", "2027-02-01", { expires_at: "2026-12-28T15:00:00Z" }));
+  assert.equal(tarifaCurta.diasAteEsvaziar, 3);
+  assert.equal(tarifaCurta.status, "warning");
+  assert.equal(tarifaCurta.ultimaIdaAtiva, "2027-02-01");
+  assert.equal(dias(pub("a", "2026-12-27", { expires_at: "2027-02-01" })).diasAteEsvaziar, 2);
+  // Meia-noite de Brasilia em ponto: o ultimo dia e o anterior.
+  assert.equal(dias(pub("a", "2027-02-01", { expires_at: "2026-12-27T03:00:00Z" })).diasAteEsvaziar, 1);
+  // O feed dura ate a ULTIMA oferta sair.
+  assert.equal(dias(pub("a", "2027-02-01", { expires_at: "2026-12-27" }), pub("b", "2027-01-04")).diasAteEsvaziar, 10);
+  // Sem ida, mas com validade: agora ha prazo.
+  const semIda = dias(pub("a", undefined, { expires_at: "2026-12-27" }));
+  assert.equal(semIda.semData, 1);
+  assert.equal(semIda.diasAteEsvaziar, 2);
+});
+
+// ---------------------------------------------------------------------------
+// A13: ida com horario ISO / A04: ancora de publicacao
+
+test("A13: ida com horario ISO usa o dia escrito e encerra", () => {
+  for (const ida of ["2026-12-20T10:00:00Z", "2026-12-20T23:30:00-03:00", "2026-12-20 10:00:00", "2026-12-20T00:30:00Z"]) {
+    assert.equal(idaDaOferta({ ida }), "2026-12-20", ida);
+    assert.equal(idaDaOferta({ dataIda: ida }), "2026-12-20", ida);
+    assert.equal(ofertaEncerrada({ ida }, "2026-12-20"), false, ida);
+    assert.equal(ofertaEncerrada({ ida }, "2026-12-21"), true, ida);
+    assert.equal(viagemAindaVale({ ida }, "2026-12-20"), true, ida);
+    assert.equal(viagemAindaVale({ ida }, "2026-12-21"), false, ida);
+    assert.deepEqual(idsAtivos([pub("a", ida)], { hoje: "2026-12-26" }), [], ida);
+    const r = avaliarSaudeOfertas({ storeOffers: [pub("a", ida)], hoje: "2026-12-19" });
+    assert.equal(r.semData, 0, ida);
+    assert.equal(r.diasAteEsvaziar, 2, ida);
+  }
+  assert.deepEqual(periodoDaOferta({ ida: "2026-12-20T10:00:00Z", volta: "2026-12-27T22:00:00-03:00" }), {
+    ida: "2026-12-20",
+    volta: "2026-12-27",
+  });
+  for (const ida of ["2026-02-31T10:00:00Z", "2026-12-20lixo"]) assert.equal(idaDaOferta({ ida }), null, ida);
+});
+
+test("A04: data sem ano ancora no created_at, nao no updated_at", () => {
+  const antiga = {
+    id: "a", status: "publicada", origem: "GRU", destino: "REC", preco_centavos: 58700,
+    datas_sugeridas: "10–12 ago", created_at: "2026-07-25T10:00:00Z", updated_at: "2026-12-26T10:00:00Z",
+  };
+  assert.equal(idaDaOferta(antiga, "2027-06-01"), "2026-08-10");
+  assert.deepEqual(idsAtivos([antiga], { hoje: "2027-06-01" }), []);
+  // Sem created_at legivel, updated_at ainda e melhor que o relogio.
+  const legado = { ...antiga, created_at: "lixo", updated_at: "2026-07-26T10:00:00Z" };
+  assert.equal(idaDaOferta(legado, "2027-06-01"), "2026-08-10");
+  assert.deepEqual(idsAtivos([legado], { hoje: "2027-06-01" }), []);
 });

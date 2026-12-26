@@ -2,12 +2,16 @@
 // sem ano, tipo "12–24 out" ou "27 set–3 out". A ida e o primeiro dia.
 //
 // O ano vem, nesta ordem: da ida ISO da oferta (`ida`), da publicacao
-// (`publicadoEm`: a primeira ocorrencia do dia/mes a partir dela) ou, sem
-// nenhuma das duas, do dia mais proximo de "hoje" no fuso do produto
+// (`publicadoEm`, senao `created_at`, senao `updated_at`: a primeira ocorrencia
+// do dia/mes a partir dela) ou, sem nenhuma delas, do dia mais proximo de "hoje" no fuso do produto
 // (America/Sao_Paulo — o mesmo de `chaveDoDia` em src/daily/dailyPick.js).
 // A publicacao importa: so com "o mais proximo de hoje", um achado de agosto de
 // 2026 voltaria ao ar em fevereiro de 2027, como se fosse de agosto de 2027.
+// `created_at` vem antes de `updated_at` porque o monitor regrava a oferta a cada
+// rodada: ancorar no update empurraria a ida para o ano seguinte.
 // Oferta cuja ida e anterior a hoje esta encerrada.
+//
+// A tarifa tambem pode vencer antes da ida (`expires_at`): ver tarifaExpirada.
 //
 // `hoje` e injetavel (Date, instante ou "AAAA-MM-DD") para testes
 // deterministicos. Entrada ilegivel nao encerra a oferta.
@@ -30,6 +34,8 @@ const MESES = {
 };
 
 const ISO_DIA = /^(\d{4})-(\d{2})-(\d{2})$/;
+// Dia ISO, sozinho ou seguido de horario ("2026-12-20T23:30:00-03:00").
+const ISO_DIA_OU_INSTANTE = /^(\d{4})-(\d{2})-(\d{2})(?:[Tt ]\d{2}:?\d{2}.*)?$/;
 const PARTE_DIA_MES = /^(\d{1,2})(?:\s+([a-zçá-ú]{3,})\.?)?$/i;
 
 function semAcento(s) {
@@ -146,9 +152,23 @@ function textoDatas(offer) {
   return offer.datas || offer.datas_sugeridas || "";
 }
 
+/**
+ * Dia AAAA-MM-DD de uma data ISO com ou sem horario, ou null. Vale o dia
+ * ESCRITO, sem converter fuso: a ida e a data local do embarque.
+ */
 function isoValido(valor) {
-  const m = ISO_DIA.exec(typeof valor === "string" ? valor.trim() : "");
+  const m = ISO_DIA_OU_INSTANTE.exec(typeof valor === "string" ? valor.trim() : "");
   return m ? isoDate(Number(m[1]), Number(m[2]), Number(m[3])) : null;
+}
+
+/** Primeiro instante legivel entre as datas de publicacao da oferta, ou null. */
+function publicacaoDaOferta(offer) {
+  for (const valor of [offer.publicadoEm, offer.created_at, offer.updated_at]) {
+    if (!valor) continue;
+    const d = new Date(valor);
+    if (!Number.isNaN(d.getTime())) return d;
+  }
+  return null;
 }
 
 /** Ida da oferta em AAAA-MM-DD (ver a ordem no topo do arquivo), ou null. */
@@ -158,8 +178,8 @@ export function idaDaOferta(offer, hoje = new Date()) {
   if (explicita) return explicita;
   const partes = partesDoIntervalo(textoDatas(offer));
   if (!partes) return null;
-  const publicada = daOferta.publicadoEm ? new Date(daOferta.publicadoEm) : null;
-  if (publicada && !Number.isNaN(publicada.getTime())) {
+  const publicada = publicacaoDaOferta(daOferta);
+  if (publicada) {
     return primeiraOcorrencia(partes.mes, partes.dia, diaProduto(publicada));
   }
   return anoMaisProximo(partes.mes, partes.dia, diaProduto(hoje));
@@ -185,6 +205,57 @@ export function ofertaEncerrada(offer, hoje = new Date()) {
   const ida = idaDaOferta(offer, hoje);
   if (!ida) return false;
   return ida < diaProduto(hoje);
+}
+
+/**
+ * Fim da validade da tarifa: `{ dia, ms }`, ou null sem data legivel.
+ * `dia` e o ultimo dia (fuso do produto) em que ela ainda vale; `ms` e o
+ * instante exato, ou null quando a oferta so informa o dia (vale o dia todo).
+ * Horario sem fuso e lido como UTC, para nao depender do relogio do servidor.
+ */
+function validadeDaTarifa(offer) {
+  if (!offer || typeof offer !== "object") return null;
+  for (const valor of [offer.expires_at, offer.expira_em, offer.expiraEm]) {
+    let ms = NaN;
+    if (valor instanceof Date) ms = valor.getTime();
+    else if (typeof valor === "number") ms = valor;
+    else if (typeof valor === "string") {
+      const s = valor.trim();
+      const dia = isoValido(s);
+      if (!dia) continue;
+      if (ISO_DIA.test(s)) return { dia, ms: null };
+      const comFuso = /(?:z|[+-]\d{2}(?::?\d{2})?)$/i.test(s.slice(11));
+      ms = Date.parse(`${dia}T${s.slice(11)}${comFuso ? "" : "Z"}`);
+    }
+    // Vencer a meia-noite em ponto e valer ate o fim do dia anterior.
+    const ultimo = new Date(ms - 1);
+    if (!Number.isNaN(ultimo.getTime())) return { dia: diaProduto(ultimo), ms };
+  }
+  return null;
+}
+
+/**
+ * True quando a tarifa ja venceu em `agora`. Com um instante a comparacao e
+ * exata; com so um dia ("AAAA-MM-DD") ela vence no dia seguinte ao ultimo em
+ * que valeu. Data ausente ou ilegivel nao vence a oferta.
+ */
+export function tarifaExpirada(offer, agora = new Date()) {
+  const validade = validadeDaTarifa(offer);
+  if (!validade) return false;
+  if (validade.dia < diaProduto(agora)) return true;
+  if (validade.ms === null || (typeof agora === "string" && ISO_DIA.test(agora.trim()))) return false;
+  return validade.ms <= new Date(agora).getTime();
+}
+
+/**
+ * Ultimo dia em que a oferta pode aparecer: o da ida ou o da validade da
+ * tarifa, o que vier antes. Null quando ela nao tem nenhum dos dois.
+ */
+export function ultimoDiaDaOferta(offer, hoje = new Date()) {
+  const ida = idaDaOferta(offer, hoje);
+  const validade = validadeDaTarifa(offer);
+  if (!ida || !validade) return ida || (validade && validade.dia);
+  return ida < validade.dia ? ida : validade.dia;
 }
 
 export function ofertasAtivas(offers, hoje = new Date()) {

@@ -5,9 +5,11 @@
 // ofertasDoFeed em src/render/htmlRenderer.js): store publicada e real
 // (filtrarOfertasReais) e, so quando nao ha nenhuma, o catalogo editorial sem
 // os ids bloqueados no store (offersParaEscolha). Ida via src/offerDeparture.js
-// sobre o mesmo view-model da pagina. Sem PII: so contagens e datas de ida.
+// sobre o mesmo view-model da pagina. Tarifa vencida (expires_at) conta como
+// expirada, e o prazo do feed usa o que vier antes: a ida ou esse vencimento.
+// Sem PII: so contagens e datas de ida.
 
-import { diaProduto, idaDaOferta } from "../offerDeparture.js";
+import { diaProduto, idaDaOferta, ultimoDiaDaOferta } from "../offerDeparture.js";
 import { offersParaEscolha } from "../offers/elegibilidade.js";
 import { filtrarOfertasReais } from "../offers/emptyFeed.js";
 import { listOffers } from "../store/offersStore.js";
@@ -56,12 +58,17 @@ export function referenciaValida(v) {
   return false;
 }
 
-/** Dia de referencia: hoje > agora > NOW > AONDE_TEST_NOW > relogio (o primeiro valido). */
-function resolverHoje({ hoje, agora } = {}) {
-  for (const v of [hoje, agora, process.env.NOW, process.env.AONDE_TEST_NOW]) {
-    if (referenciaValida(v)) return diaProduto(typeof v === "string" ? v.trim() : v);
-  }
-  return diaProduto(new Date());
+/**
+ * Referencia: hoje > agora > NOW > AONDE_TEST_NOW > relogio (a primeira valida).
+ * `dia` decide a ida; `agora` (instante, ou so o dia quando e o que ha) decide
+ * o vencimento da tarifa. `hoje` so-dia aproveita o `agora` recebido.
+ */
+function resolverReferencia({ hoje, agora } = {}) {
+  const limpar = (v) => (typeof v === "string" ? v.trim() : v);
+  const fonte = [hoje, agora, process.env.NOW, process.env.AONDE_TEST_NOW].find(referenciaValida);
+  const ref = fonte === undefined ? new Date() : limpar(fonte);
+  const soDia = typeof ref === "string" && ISO_DIA.test(ref);
+  return { dia: diaProduto(ref), agora: soDia && referenciaValida(agora) ? limpar(agora) : ref };
 }
 
 function diasEntre(deIso, ateIso) {
@@ -73,7 +80,7 @@ function diasEntre(deIso, ateIso) {
  * `storeOffers` e o store INTEIRO (todos os status): rascunho/arquivada
  * bloqueia o texto editorial de mesmo id, como em /ofertas/:id.
  */
-function poolDoFeed(storeOffers, editoriais, dia) {
+function poolDoFeed(storeOffers, editoriais, { dia, agora }) {
   const store = Array.isArray(storeOffers) ? storeOffers : [];
   const base = Array.isArray(editoriais) ? editoriais : [];
   // = publishedLiveOffers() + filtrarOfertasReais em handleOffersHtml.
@@ -81,7 +88,7 @@ function poolDoFeed(storeOffers, editoriais, dia) {
   // = editoriaisPublicas() em src/server.js.
   const ids = new Set(offersParaEscolha(store, base).map((o) => o.id));
   const editoriaisPublicas = base.filter((o) => o && ids.has(o.id));
-  return ofertasDoFeed(live, { hoje: dia, editoriais: editoriaisPublicas });
+  return ofertasDoFeed(live, { hoje: dia, agora, editoriais: editoriaisPublicas });
 }
 
 const statusPublicavel = (o) => o && typeof o === "object" && (!o.status || o.status === "publicada");
@@ -94,8 +101,9 @@ const statusPublicavel = (o) => o && typeof o === "object" && (!o.status || o.st
  *   ultimaIdaAtiva: string|null, diasAteEsvaziar: number|null }}
  */
 export function avaliarSaudeOfertas({ storeOffers, editoriais, agora, hoje } = {}) {
-  const dia = resolverHoje({ hoje, agora });
-  const { fonte, vms, vmsAtivas } = poolDoFeed(storeOffers, editoriais, dia);
+  const referencia = resolverReferencia({ hoje, agora });
+  const { dia } = referencia;
+  const { fonte, vmsAtivas } = poolDoFeed(storeOffers, editoriais, referencia);
 
   // total: candidatas da fonte que a pagina usaria (publicaveis); o que nao
   // aparece hoje por data conta como expirada.
@@ -105,26 +113,29 @@ export function avaliarSaudeOfertas({ storeOffers, editoriais, agora, hoje } = {
   let semData = 0;
   let menorIdaAtiva = null;
   let ultimaIdaAtiva = null;
+  let ultimoDiaDoFeed = null;
+  let semPrazo = 0;
 
-  for (const vm of vms) {
-    if (!idaDaOferta(vm, dia)) semData += 1;
-  }
   for (const vm of vmsAtivas) {
     const ida = idaDaOferta(vm, dia);
     if (ida) {
       if (!menorIdaAtiva || ida < menorIdaAtiva) menorIdaAtiva = ida;
       if (!ultimaIdaAtiva || ida > ultimaIdaAtiva) ultimaIdaAtiva = ida;
+    } else {
+      semData += 1;
     }
+    const ultimoDia = ultimoDiaDaOferta(vm, dia);
+    if (!ultimoDia) semPrazo += 1;
+    else if (!ultimoDiaDoFeed || ultimoDia > ultimoDiaDoFeed) ultimoDiaDoFeed = ultimoDia;
   }
 
-  // Oferta sem data de ida nunca encerra (ofertaEncerrada), entao com uma
-  // delas ativa o feed nao esvazia sozinho: a ultima ida datada nao serve de
-  // prazo. Nesse caso diasAteEsvaziar = null (semData diz quantas sao).
+  // Oferta sem ida nem vencimento de tarifa nunca sai sozinha, entao com uma
+  // delas ativa o feed nao esvazia: o prazo das outras nao serve. Nesse caso
+  // diasAteEsvaziar = null.
   let diasAteEsvaziar;
   if (ativas === 0) diasAteEsvaziar = 0;
-  else if (semData > 0) diasAteEsvaziar = null;
-  else if (ultimaIdaAtiva) diasAteEsvaziar = Math.max(0, diasEntre(dia, ultimaIdaAtiva) + 1);
-  else diasAteEsvaziar = null;
+  else if (semPrazo > 0) diasAteEsvaziar = null;
+  else diasAteEsvaziar = Math.max(0, diasEntre(dia, ultimoDiaDoFeed) + 1);
 
   let status = "ok";
   if (ativas === 0) status = "empty";

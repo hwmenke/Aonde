@@ -150,7 +150,7 @@ node scripts/enviar-digest-semanal.js
 - `/voos/xxx-yyy` → 404.
 - `/destinos/nao-existe` → 404.
 - `/saida/voo` sem origem/destino → 400.
-- `/saida/hotel` sem destino → 200 com a busca genérica `https://search.hotellook.com/` (clique conta como `hotel`).
+- `/saida/hotel` sem destino → 200 com a busca genérica `https://search.hotellook.com/` (clique conta como `hotel:geral`).
 - Oferta encerrada → `noindex`, fora do sitemap.
 - Tema claro/escuro: ficha do hero e índice de `/guias` legíveis (texto não some).
 
