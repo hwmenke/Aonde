@@ -278,9 +278,12 @@ export function rotuloDia(iso) {
   return `${d} ${MONTH_NAMES[m - 1].toLowerCase()} ${a}`;
 }
 
+// Página de onde sai o clique, para a atribuição (/saida/... lê `pagina`).
+const PAGINA = "/calendario";
+
 /** Saída rastreada do Aonde — nunca o endereço do parceiro direto. */
 export function hrefSaidaVoo({ origem, destino, ida, volta }) {
-  return `/saida/voo?${new URLSearchParams({ origem, destino, ida, volta })}`;
+  return `/saida/voo?${new URLSearchParams({ origem, destino, ida, volta, pagina: PAGINA })}`;
 }
 
 // ---- Ofertas do store ---------------------------------------------------------

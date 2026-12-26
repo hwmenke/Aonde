@@ -161,10 +161,14 @@ function diaEscrito(valor) {
   return m ? isoDate(Number(m[1]), Number(m[2]), Number(m[3])) : null;
 }
 
-/** Primeira data de publicacao legivel da oferta (editorial ou do store), ou null. */
+/**
+ * Primeira data de publicacao legivel da oferta (editorial ou do store), ou null.
+ * `created_at` vem antes de `updated_at`: o store regrava `updated_at` a cada
+ * upsert, e uma edicao tardia faria a oferta velha valer para o ano seguinte.
+ */
 export function publicacaoDaOferta(offer) {
   if (!offer || typeof offer !== "object") return null;
-  const candidatas = [offer.publicadoEm, offer.published_at, offer.updated_at];
+  const candidatas = [offer.publicadoEm, offer.published_at, offer.created_at, offer.updated_at];
   return candidatas.find((v) => v && !Number.isNaN(new Date(v).getTime())) || null;
 }
 

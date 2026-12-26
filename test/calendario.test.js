@@ -273,7 +273,7 @@ test("oferta válida: preço, trecho e datas dela vão para a célula e para o l
   const c = celula(cal, "portodegalinhas", "2027-03");
   assert.equal(c.oferta.precoCentavos, 48900);
   assert.deepEqual(c.considerado, { centavos: 48900, texto: c.oferta.preco, fonte: "oferta" });
-  assert.deepEqual(saida(c.hrefSaida), { origem: "GRU", destino: "REC", ida: "2027-03-09", volta: "2027-03-16" });
+  assert.deepEqual(saida(c.hrefSaida), { origem: "GRU", destino: "REC", ida: "2027-03-09", volta: "2027-03-16", pagina: "/calendario" });
   assert.equal(cal.resumo.tarifaMaisBarata.id, "gru-rec");
 });
 
@@ -478,7 +478,7 @@ test("toda saída da página é /saida/voo, com alvo único e aceito pela teleme
     const tags = html.match(/<a [^>]*data-local="calendario"[^>]*>/g);
     assert.ok(tags.length > 12 * 20, origem);
     const alvos = tags.map((tag) => {
-      assert.match(tag, /href="\/saida\/voo\?origem=[A-Z]{3}&amp;destino=[A-Z]{3}&amp;ida=\d{4}-\d{2}-\d{2}&amp;volta=\d{4}-\d{2}-\d{2}"/);
+      assert.match(tag, /href="\/saida\/voo\?origem=[A-Z]{3}&amp;destino=[A-Z]{3}&amp;ida=\d{4}-\d{2}-\d{2}&amp;volta=\d{4}-\d{2}-\d{2}&amp;pagina=%2Fcalendario"/);
       assert.match(tag, /data-evento="saida"/);
       const alvo = /data-alvo="([^"]*)"/.exec(tag)[1];
       assert.ok(eventoPermitido({ tipo: "saida", local: "calendario", alvo }), alvo);
@@ -781,8 +781,14 @@ test("achado 7: datas sem ano e sem publicação ficam de fora em qualquer époc
   for (const dia of ["2027-01-10", "2027-01-20", "2027-12-10"]) {
     const agora = new Date(`${dia}T15:00:00Z`);
     assert.equal(noAr(velha(), agora), 0, dia);
-    assert.equal(noAr(velha({ created_at: "2027-01-02T12:00:00Z" }), agora), 0, dia);
-    assert.equal(noAr(velha({ updated_at: "2027-01-02T12:00:00Z" }), agora), dia === "2027-01-10" ? 1 : 0, dia);
+    const esperado = dia === "2027-01-10" ? 1 : 0;
+    for (const publicacao of [
+      { created_at: "2027-01-02T12:00:00Z" },
+      { updated_at: "2027-01-02T12:00:00Z" },
+      { created_at: "2027-01-02T12:00:00Z", updated_at: "2027-12-01T12:00:00Z" },
+    ]) {
+      assert.equal(noAr(velha(publicacao), agora), esperado, `${dia} ${JSON.stringify(publicacao)}`);
+    }
   }
 });
 
