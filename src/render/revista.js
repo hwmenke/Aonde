@@ -242,6 +242,7 @@ export function barraDaOfertaHtml({
   href,
   rotulo,
   atributoPreco = "",
+  atributoLink = "",
   forma = ".det-buy-cta",
   ariaLabel = "Resumo da oferta",
   sub = "",
@@ -258,7 +259,7 @@ export function barraDaOfertaHtml({
   return (
     `<aside class="det-barra" data-barra-fixa="${escapeHtml(forma)}" aria-label="${escapeHtml(ariaLabel)}">` +
     linhaPreco +
-    `<a class="btn btn-green" href="${escapeHtml(href)}"${relSaida}>${escapeHtml(rotulo)}</a>` +
+    `<a class="btn btn-green" href="${escapeHtml(href)}"${relSaida}${atributoLink}>${escapeHtml(rotulo)}</a>` +
     `</aside>`
   );
 }

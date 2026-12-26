@@ -6,13 +6,97 @@
 
 import { appendFileSync, readFileSync, writeFileSync, existsSync } from "node:fs";
 import path from "node:path";
+import { getConfig } from "../config.js";
 import { resolveDataDir, ensureDir } from "../store/dataDir.js";
+import { listOffers } from "../store/offersStore.js";
+import { GUIDES, OFFERS as CONTENT_OFFERS } from "../render/aondeContent.js";
+import { DESTINOS_EVERGREEN } from "../render/destinosEvergreen.js";
+import { ROTAS_EVERGREEN, slugDaRota } from "../render/rotasEvergreen.js";
+import { catalogoDescoberta } from "../render/descoberta.js";
 
 const PARCEIROS = new Set(["aviasales", "hotellook", "hurb", "passagens-promo", "awin", "outro"]);
 const ALVO_RE = /^[A-Za-z0-9:_-]{1,80}$/;
 const ROTA_RE = /^[A-Z]{3}-[A-Z]{3}$/;
 const PAGINA_RE = /^\/[A-Za-z0-9/_-]{0,80}$/;
 const MAX_LINHAS = 50_000;
+
+// Paginas do site que podem aparecer em porPagina (publico em
+// /api/metricas/cliques). Antes qualquer path do Referer passava — um 404 em
+// /clients/CPF-12345678909 que clicasse "Hotéis" no menu vazava esse path na
+// metrica publica. Agora so secoes conhecidas; o resto vira "" (sem pagina).
+const PAGINAS_EXATAS = new Set([
+  "/",
+  "/hoje",
+  "/home",
+  "/ofertas",
+  "/resultados",
+  "/mapa",
+  "/guias",
+  "/voos",
+  "/destinos",
+  "/explorar",
+  "/calendario",
+  "/ajuda",
+  "/salvos",
+  "/cancelamentos",
+  "/privacidade",
+  "/termos",
+  "/alertas",
+]);
+// Paginas com slug: so as que existem no catalogo. O formato sozinho nao basta,
+// porque /guias/maria-silva (404) tem cara de guia e exporia o nome.
+const PAGINAS_DO_CATALOGO = new Set([
+  ...Object.keys(GUIDES).map((id) => `/guias/${id}`),
+  ...DESTINOS_EVERGREEN.map((d) => `/destinos/${d.id}`),
+  ...catalogoDescoberta().hubs.map((h) => `/regioes/${h.slug}`),
+  ...ROTAS_EVERGREEN.map((r) => `/voos/${slugDaRota(r.origem, r.destino)}`),
+]);
+
+/** Ids de oferta com pagina publica: editoriais + publicadas no store. */
+function idsDeOfertasPublicas() {
+  const ids = new Set(CONTENT_OFFERS.map((o) => o.id));
+  try {
+    for (const o of listOffers({ status: "publicada" })) ids.add(o.id);
+  } catch {
+    /* store ilegivel: ficam so as editoriais */
+  }
+  return ids;
+}
+
+/**
+ * True quando `page` e uma pagina que existe no site: secao fixa, entrada do
+ * catalogo ou oferta publica.
+ * @param {string} page
+ * @param {Set<string>} [idsOfertas] ids ja carregados (evita reler o store a
+ *   cada registro na agregacao)
+ */
+export function paginaPublica(page, idsOfertas) {
+  if (typeof page !== "string" || !PAGINA_RE.test(page)) return false;
+  if (PAGINAS_EXATAS.has(page) || PAGINAS_DO_CATALOGO.has(page)) return true;
+  const oferta = /^\/ofertas\/([^/]+)$/.exec(page);
+  return !!oferta && (idsOfertas || idsDeOfertasPublicas()).has(oferta[1]);
+}
+
+function normalizarPagina(raw, idsOfertas) {
+  if (typeof raw !== "string") return "";
+  const p = raw.length > 1 ? raw.replace(/\/+$/, "") || "/" : raw;
+  return paginaPublica(p, idsOfertas) ? p : "";
+}
+
+const HOSTS_DO_SITE = new Set(["aonde.com.br", "www.aonde.com.br", "localhost", "127.0.0.1"]);
+
+/** True quando o Referer veio do proprio site (e nao de um site qualquer). */
+function refererDoSite(ref, req) {
+  if (ref.protocol !== "https:" && ref.protocol !== "http:") return false;
+  if (HOSTS_DO_SITE.has(ref.hostname)) return true;
+  const host = req.headers.host;
+  if (typeof host === "string" && host.toLowerCase() === ref.host) return true;
+  try {
+    return new URL(getConfig().siteUrl).host === ref.host;
+  } catch {
+    return false;
+  }
+}
 
 function arquivo() {
   return path.join(resolveDataDir(), "affiliate_clicks.jsonl");
@@ -69,17 +153,18 @@ export function rotaDoClique({ alvo = "", origem = "", destino = "" } = {}) {
   return "";
 }
 
-/** Path da pagina de origem (?pagina= ou Referer). Sem querystring. */
+/** Path da pagina de origem (?pagina= ou Referer do proprio site). Sem querystring. */
 export function paginaDoPedido(req, url) {
   const raw =
     (url && typeof url.searchParams?.get === "function" && (url.searchParams.get("pagina") || url.searchParams.get("from"))) ||
     "";
-  if (typeof raw === "string" && PAGINA_RE.test(raw)) return raw;
+  const daQuery = normalizarPagina(raw);
+  if (daQuery) return daQuery;
   const ref = req && (req.headers?.referer || req.headers?.referrer);
   if (!ref || typeof ref !== "string") return "";
   try {
     const u = new URL(ref);
-    if (PAGINA_RE.test(u.pathname)) return u.pathname;
+    return refererDoSite(u, req) ? normalizarPagina(u.pathname) : "";
   } catch {
     /* ignore */
   }
@@ -98,8 +183,10 @@ export function registrarCliqueAfiliado(evento, agora = new Date()) {
   if (!PARCEIROS.has(partner)) return { ok: false, motivo: "parceiro" };
   const route = String(evento.route || "");
   if (route && !ROTA_RE.test(route)) return { ok: false, motivo: "rota" };
-  const page = String(evento.page || "");
-  if (page && !PAGINA_RE.test(page)) return { ok: false, motivo: "pagina" };
+  const pageRaw = String(evento.page || "");
+  if (pageRaw && !PAGINA_RE.test(pageRaw)) return { ok: false, motivo: "pagina" };
+  // Path desconhecido nao derruba o clique: so nao vira pagina publica.
+  const page = normalizarPagina(pageRaw);
   const alvo = evento.alvo === undefined || evento.alvo === null ? "" : String(evento.alvo);
   if (alvo && !ALVO_RE.test(alvo)) return { ok: false, motivo: "alvo" };
   const kind = evento.kind === "oferta" || evento.kind === "busca" ? evento.kind : "busca";
@@ -195,14 +282,16 @@ export function resumoSemanal({ desde, ate, agora = new Date() } = {}) {
   const porRota = {};
   const porPagina = {};
   let total = 0;
+  // Registros antigos foram gravados com regras mais frouxas: tudo que sai na
+  // metrica publica e revalidado aqui, nao so na gravacao.
+  const idsOfertas = idsDeOfertasPublicas();
   for (const c of lerLinhas()) {
     const t = Date.parse(c.ts);
     if (!Number.isFinite(t) || t < start.getTime() || t >= end.getTime()) continue;
     total += 1;
-    bump(porParceiro, c.partner || "outro");
-    if (c.route) bump(porRota, c.route);
-    if (c.page) bump(porPagina, c.page);
-    else bump(porPagina, "(sem página)");
+    bump(porParceiro, PARCEIROS.has(c.partner) ? c.partner : "outro");
+    if (typeof c.route === "string" && ROTA_RE.test(c.route)) bump(porRota, c.route);
+    bump(porPagina, normalizarPagina(c.page, idsOfertas) || "(sem página)");
   }
   const sortDesc = (obj) =>
     Object.fromEntries(Object.entries(obj).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])));
