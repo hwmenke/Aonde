@@ -73,6 +73,12 @@ import {
   buildRotaWebPage,
   buildDestinoFaq,
   buildDestinoWebPage,
+  buildTouristDestination,
+  buildCollectionPage,
+  buildGuiaDestination,
+  buildGuiaFaq,
+  serializeJsonLd,
+  SITE_URL,
 } from "./structuredData.js";
 import { ofertaEncerrada, periodoDaOferta } from "../offerDeparture.js";
 import {
@@ -115,15 +121,11 @@ import {
 // (0800) por voz. 0800 e linha fixa e NAO recebe WhatsApp — nunca rotular como.
 // ---------------------------------------------------------------------------
 
-// JSON seguro para embutir DENTRO de <script>: neutraliza "</script>" e os
+// JSON seguro para embutir DENTRO de <script>: neutraliza "<", ">", "&" e os
 // separadores de linha U+2028/U+2029 (senao um dado com "</script>" quebra o
-// script e injeta HTML/JS depois — breakout classico).
-function jsonForScript(value) {
-  // Escapa "<" (evita "</script>") e os separadores de linha U+2028/U+2029.
-  return JSON.stringify(value).replace(/[<\u2028\u2029]/g, function (c) {
-    return "\\u" + c.charCodeAt(0).toString(16).padStart(4, "0");
-  });
-}
+// script e injeta HTML/JS depois — breakout classico). Mesma funcao do JSON-LD
+// (structuredData.serializeJsonLd), para nao haver duas regras de escape.
+const jsonForScript = serializeJsonLd;
 
 function atendimento() {
   try {
@@ -140,9 +142,9 @@ function waHref(text) {
 
 // WhatsApp SHARE (diferente de atendimento): compartilha a oferta/pagina com
 // amigos. Nao usa AONDE_WHATSAPP (que e do atendimento), monta wa.me/?text=
-// direto. Adiciona utm_source=wa para tracking.
+// direto. Com 1 argumento, e a mensagem pronta; com 2, "titulo\nurl".
 function waShareLink(title, url) {
-  const message = `${title}\n${url}`;
+  const message = url === undefined ? String(title) : `${title}\n${url}`;
   return `https://wa.me/?text=${encodeURIComponent(message)}`;
 }
 
@@ -3099,7 +3101,22 @@ function regiaoDoGuiaHtml(g) {
   return `<p class="guia-regiao"><a href="/regioes/${escapeHtml(hub.slug)}">Mais roteiros em ${escapeHtml(hub.nome)}</a></p>`;
 }
 
+// FAQ visivel do roteiro, do MESMO builder do FAQPage do JSON-LD: o Google
+// exige que pergunta e resposta marcadas estejam na pagina com o mesmo texto.
+function guiaFaqVisivelHtml(faq) {
+  if (!faq || !Array.isArray(faq.mainEntity) || !faq.mainEntity.length) return "";
+  return (
+    `<section class="rota-faq wrap" aria-labelledby="guia-faq-h">` +
+    `<h2 id="guia-faq-h">Perguntas frequentes</h2>` +
+    faq.mainEntity
+      .map((q) => `<details><summary>${escapeHtml(q.name)}</summary><p>${escapeHtml(q.acceptedAnswer.text)}</p></details>`)
+      .join("") +
+    `</section>`
+  );
+}
+
 function renderGuideVM(g, apiKey, { hoje = new Date(), offers } = {}) {
+  const guiaFaq = buildGuiaFaq(g);
   const map = guideMiniMap(g, apiKey);
   const hero = g.hero || {};
   const heroMedia = hero.url
@@ -3198,6 +3215,10 @@ function renderGuideVM(g, apiKey, { hoje = new Date(), offers } = {}) {
           sub: "Alerta de preço abaixo da média, sem lotar sua caixa de entrada com outros destinos.",
         })
       : "") +
+    guiaFaqVisivelHtml(guiaFaq) +
+    (g.id
+      ? shareStripHtml({ path: `/guias/${g.id}`, mensagem: `Olha este roteiro do Aonde: ${g.titulo}. Dia a dia, com onde comer e onde ficar:` })
+      : "") +
     `<section class="wrap section">` +
     `<div class="guia-cta"><div><h2>${escapeHtml(g.ctaTitulo)}</h2>` +
     `<p>Voo e hospedagem são reservados nos sites dos parceiros, cada um com as próprias condições de pagamento.</p></div>` +
@@ -3210,6 +3231,8 @@ function renderGuideVM(g, apiKey, { hoje = new Date(), offers } = {}) {
 
   const guideJsonld = [
     buildTouristTrip(g),
+    buildGuiaDestination(g),
+    guiaFaq,
     buildBreadcrumbList([
       { name: "Início", url: "/" },
       { name: "Guias de destino", url: "/guias" },
@@ -3407,11 +3430,19 @@ export function renderRotasIndexPage({ intencao = "" } = {}) {
     canonical: intencao ? undefined : "/voos",
     noindex: Boolean(intencao),
     jsonld: [
+      buildCollectionPage({
+        name: "Rotas para pesquisar passagem",
+        description: "Rotas que o brasileiro mais pesquisa. O preço atual fica no parceiro — o Aonde não inventa tarifa nestas páginas.",
+        url: intencao ? `/voos?intencao=${encodeURIComponent(intencao)}` : "/voos",
+        items: filtradas.map((r) => ({
+          name: `${rotuloCidade(r.origem)} → ${rotuloCidade(r.destino)}`,
+          url: hrefRota(r.origem, r.destino),
+        })),
+      }),
       buildBreadcrumbList([
         { name: "Início", url: "/" },
         { name: "Rotas", url: "/voos" },
       ]),
-      buildWebSite(),
     ],
   });
 }
@@ -3422,6 +3453,31 @@ function lodgingCtaHtml(cidade, pagina) {
   const nome = String(cidade || "").trim();
   if (!nome) return "";
   return `<a class="btn btn-ghost rota-cta-hotel" href="${escapeHtml(hrefSaidaHotel(nome, pagina))}" rel="nofollow">Ver hospedagem em ${escapeHtml(nome)} →</a>`;
+}
+
+// Faixa de compartilhamento das paginas evergreen (/voos/:rota,
+// /destinos/:id, /guias/:slug). O WhatsApp e um <a> puro para wa.me/?text=
+// (funciona sem JS e sem handler inline — CSP). A URL vai absoluta e canonica,
+// com utm_source=whatsapp&utm_medium=share para medir o canal. "Copiar link"
+// nasce `hidden` e so aparece quando o enhancementScript() consegue copiar;
+// sem JS ninguem ve um botao que nao faz nada.
+function shareStripHtml({ path, mensagem }) {
+  if (typeof path !== "string" || !/^\/[A-Za-z0-9/_-]*$/.test(path)) return "";
+  const canonical = `${SITE_URL}${path}`;
+  const urlWa = `${canonical}?utm_source=whatsapp&utm_medium=share`;
+  const urlCopia = `${canonical}?utm_source=share&utm_medium=copy`;
+  const texto = `${String(mensagem || "Olha esta página do Aonde:").trim()}\n${urlWa}`;
+  return (
+    `<aside class="wrap share-strip" aria-label="Compartilhar esta página">` +
+    `<p class="share-strip-t">Vai viajar com alguém? Mande esta página.</p>` +
+    `<div class="share-strip-btns">` +
+    `<a class="share-btn share-btn--wa" href="${escapeHtml(waShareLink(texto))}" target="_blank" rel="noopener noreferrer" ` +
+    `aria-label="Compartilhar no WhatsApp (abre em nova aba)"><span aria-hidden="true">💬</span> Compartilhar no WhatsApp</a>` +
+    `<button type="button" class="share-btn share-btn--copy" data-copiar-link="${escapeHtml(urlCopia)}" hidden>` +
+    `<span aria-hidden="true">🔗</span> Copiar link</button>` +
+    `<span class="share-strip-msg" data-copiar-msg role="status" aria-live="polite"></span>` +
+    `</div></aside>`
+  );
 }
 
 export function renderRotaPage(slug, { hoje } = {}) {
@@ -3437,14 +3493,17 @@ export function renderRotaPage(slug, { hoje } = {}) {
   const irmas = listarRotas({ intencao: rota.intencao })
     .filter((r) => !(r.origem === rota.origem && r.destino === rota.destino))
     .slice(0, 4);
-  const faqHtml =
-    `<section class="rota-faq wrap" aria-labelledby="rota-faq-h">` +
-    `<h2 id="rota-faq-h">Perguntas frequentes</h2>` +
-    `<details><summary>O Aonde mostra o preço desta passagem?</summary>` +
-    `<p>Nesta página, não. O botão abre a busca atual no Aviasales. O valor que você vê lá é o do momento da consulta.</p></details>` +
-    `<details><summary>O Aonde ganha comissão se eu comprar?</summary>` +
-    `<p>Sim, quando a compra passa pelo link do parceiro, sem custo extra para você.</p></details>` +
-    `</section>`;
+  // O FAQ visivel e o do JSON-LD saem do MESMO builder: o Google exige que a
+  // pergunta marcada como FAQPage esteja na pagina, com o mesmo texto.
+  const rotaFaq = buildRotaFaq({ ...rota, de, para });
+  const faqHtml = rotaFaq
+    ? `<section class="rota-faq wrap" aria-labelledby="rota-faq-h">` +
+      `<h2 id="rota-faq-h">Perguntas frequentes</h2>` +
+      rotaFaq.mainEntity
+        .map((q) => `<details><summary>${escapeHtml(q.name)}</summary><p>${escapeHtml(q.acceptedAnswer.text)}</p></details>`)
+        .join("") +
+      `</section>`
+    : "";
   const body =
     `<main id="conteudo" tabindex="-1">` +
     `<section class="wrap map-head rota-head">` +
@@ -3461,10 +3520,13 @@ export function renderRotaPage(slug, { hoje } = {}) {
     (guia
       ? `<a class="btn btn-ghost" href="/guias/${escapeHtml(guia.id)}">Ler o roteiro de ${escapeHtml(guia.breadcrumb || guia.titulo)} →</a> `
       : "") +
-    lodgingCtaHtml((destino && destino.nome) || cidadeDoIata(rota.destino), path) +
+    // `rota.hospedagem` cobre aeroporto que nao e onde se dorme (CJC = Calama,
+    // mas a base do Atacama e San Pedro de Atacama, a mesma do roteiro).
+    lodgingCtaHtml(rota.hospedagem || (destino && destino.nome) || cidadeDoIata(rota.destino), path) +
     `</p>` +
     `<p class="rota-aviso">A reserva é no site do parceiro. O Aonde registra o clique e pode receber comissão, sem custo extra para você.</p>` +
     `</section>` +
+    shareStripHtml({ path, mensagem: `Achei esta página de passagens ${de} → ${para} no Aonde. Dá uma olhada:` }) +
     faqHtml +
     (irmas.length
       ? `<section class="wrap section">${gradeRotasHtml(irmas, {
@@ -3509,7 +3571,7 @@ export function renderRotaPage(slug, { hoje } = {}) {
         origem: rota.origem,
         destino: rota.destino,
       }),
-      buildRotaFaq({ ...rota, de, para }),
+      rotaFaq,
     ],
   });
 }
@@ -3576,18 +3638,42 @@ export function renderDestinosIndexPage() {
     script: enhancementScript(),
     canonical: "/destinos",
     jsonld: [
+      buildCollectionPage({
+        name: "Destinos para planejar a viagem",
+        description: "Guias de destino com quando ir, aeroportos e entrada/visto com fontes. Sem preço inventado.",
+        url: "/destinos",
+        items: lista.map((d) => ({ name: d.nome, url: hrefDestino(d.id) })),
+      }),
       buildBreadcrumbList([
         { name: "Início", url: "/" },
         { name: "Destinos", url: "/destinos" },
       ]),
-      buildWebSite(),
     ],
   });
+}
+
+// FAQ visivel do destino a partir do MESMO FAQPage do JSON-LD. As perguntas
+// cuja resposta ja e o texto de uma secao da pagina (Quando ir, Aeroportos,
+// Visto) nao se repetem num <details>: o conteudo ja esta visivel logo acima.
+function destinoFaqVisivelHtml(d, faq) {
+  if (!faq) return "";
+  const jaNaPagina = new Set([d.quandoIr, d.aeroportos, d.entrada && d.entrada.texto].filter(Boolean));
+  const itens = faq.mainEntity.filter((q) => !jaNaPagina.has(q.acceptedAnswer.text));
+  if (!itens.length) return "";
+  return (
+    `<section class="rota-faq wrap" aria-labelledby="destino-faq-h">` +
+    `<h2 id="destino-faq-h">Perguntas frequentes</h2>` +
+    itens
+      .map((q) => `<details><summary>${escapeHtml(q.name)}</summary><p>${escapeHtml(q.acceptedAnswer.text)}</p></details>`)
+      .join("") +
+    `</section>`
+  );
 }
 
 export function renderDestinoPage(id, { hoje } = {}) {
   const d = destinoPorId(id);
   if (!d) return null;
+  const destinoFaq = buildDestinoFaq(d);
   const path = `/destinos/${d.id}`;
   const titulo = tituloDoDestino(d);
   const guia = guiaDoDestino(d);
@@ -3619,6 +3705,7 @@ export function renderDestinoPage(id, { hoje } = {}) {
     `<p class="rota-aviso">A reserva é no site do parceiro. O Aonde registra o clique e pode receber comissão, sem custo extra para você. ` +
     `<a href="/alertas">Crie um alerta grátis</a> se quiser aviso quando a tarifa baixar.</p>` +
     `</section>` +
+    shareStripHtml({ path, mensagem: `Tô pensando em ${d.nome}: quando ir, aeroportos e visto/entrada estão nesta página do Aonde:` }) +
     `<section class="wrap section destino-bloco" id="quando-ir">` +
     `<h2 class="destino-h2">Quando ir</h2>` +
     `<p class="destino-p">${escapeHtml(d.quandoIr)}</p>` +
@@ -3641,13 +3728,7 @@ export function renderDestinoPage(id, { hoje } = {}) {
         fontesDestinoHtml(d.entrada) +
         `</section>`
       : "") +
-    `<section class="rota-faq wrap" aria-labelledby="destino-faq-h">` +
-    `<h2 id="destino-faq-h">Perguntas frequentes</h2>` +
-    `<details><summary>O Aonde mostra o preço da passagem para ${escapeHtml(d.nome)}?</summary>` +
-    `<p>Nesta página, não. Os links abrem a rota ou a busca atual no Aviasales. O valor é o do momento da consulta.</p></details>` +
-    `<details><summary>As regras de visto desta página são uma garantia?</summary>` +
-    `<p>Não. São um resumo com data de conferência e link para a fonte oficial. A companhia e a imigração têm a palavra final.</p></details>` +
-    `</section>` +
+    destinoFaqVisivelHtml(d, destinoFaq) +
     (rotas.length > 1
       ? `<section class="wrap section">${gradeRotasHtml(rotas, {
           titulo: `Voos para ${d.nome}`,
@@ -3683,9 +3764,16 @@ export function renderDestinoPage(id, { hoje } = {}) {
         name: titulo,
         description: descricaoDoDestino(d),
         url: path,
+        destinoNome: d.nome,
+      }),
+      buildTouristDestination({
+        name: d.nome,
+        description: d.resumo,
+        url: path,
+        pais: d.pais,
         iatas: d.iatas,
       }),
-      buildDestinoFaq(d),
+      destinoFaq,
     ],
   });
 }
@@ -5073,6 +5161,43 @@ function enhancementScript() {
     nav.addEventListener('scroll',marcaFim,{passive:true});
     window.addEventListener('resize',marcaFim);
     marcaFim();
+  }
+  // "Copiar link" das faixas de compartilhamento. O botao nasce hidden e so
+  // aparece se der para copiar (Clipboard API em contexto seguro, ou o
+  // execCommand antigo). Listener por addEventListener — nada inline (CSP).
+  var copiarBtns=document.querySelectorAll('[data-copiar-link]');
+  if(copiarBtns.length){
+    var podeClip=!!(navigator.clipboard&&window.isSecureContext);
+    var podeExec=!!(document.queryCommandSupported&&document.queryCommandSupported('copy'));
+    var copiaFallback=function(txt){
+      var ta=document.createElement('textarea');
+      ta.value=txt;ta.setAttribute('readonly','');
+      ta.style.position='fixed';ta.style.top='-1000px';ta.style.opacity='0';
+      document.body.appendChild(ta);ta.select();
+      var ok=false;try{ok=document.execCommand('copy');}catch(e){ok=false;}
+      document.body.removeChild(ta);return ok;
+    };
+    if(podeClip||podeExec){
+      copiarBtns.forEach(function(btn){
+        var msg=btn.parentNode&&btn.parentNode.querySelector('[data-copiar-msg]');
+        var limpa=0;
+        var avisa=function(ok){
+          if(!msg)return;
+          if(limpa)clearTimeout(limpa);
+          limpa=setTimeout(function(){msg.textContent='';limpa=0;},ok?4000:8000);
+          msg.textContent=ok?'Link copiado. É só colar na conversa.':'Não deu para copiar. Copie o endereço da barra do navegador.';
+        };
+        btn.hidden=false;
+        btn.addEventListener('click',function(){
+          var url=btn.getAttribute('data-copiar-link')||location.href;
+          if(podeClip){
+            navigator.clipboard.writeText(url).then(function(){avisa(true);},function(){avisa(podeExec&&copiaFallback(url));});
+          }else{
+            avisa(copiaFallback(url));
+          }
+        });
+      });
+    }
   }
   // Filtro de roteiros do /guias. Compara o que foi digitado (sem acento)
   // com o palheiro que o servidor ja montou em data-rot-busca. Esconde
