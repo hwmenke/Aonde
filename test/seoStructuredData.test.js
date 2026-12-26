@@ -315,3 +315,26 @@ test("GET /saida/hotel?destino=San+Pedro+de+Atacama&pagina=/voos/gru-cjc registr
     assert.equal(l.alvo, "hotel:san-pedro-de-atacama");
   }
 });
+
+
+test("FAQPage de guias usa contracoes corretas de preposicao em pt-BR", () => {
+  const checar = [
+    ["rio", ["ir ao Rio de Janeiro?", "roteiro do Rio de Janeiro?", "ficar no Rio de Janeiro?"]],
+    ["chapada", ["ir à Chapada Diamantina?", "roteiro da Chapada Diamantina?", "ficar na Chapada Diamantina?"]],
+    ["veadeiros", ["ir à Chapada dos Veadeiros?", "roteiro da Chapada dos Veadeiros?", "ficar na Chapada dos Veadeiros?"]],
+    ["lencois", ["ir aos Lençóis Maranhenses?", "roteiro dos Lençóis Maranhenses?", "ficar nos Lençóis Maranhenses?"]],
+    ["salvador", ["ir a Salvador?", "roteiro de Salvador?", "ficar em Salvador?"]],
+  ];
+  for (const [slug, trechos] of checar) {
+    const html = renderGuidePage(slug);
+    const faqs = [...html.matchAll(/<script type="application\/ld\+json">(.*?)<\/script>/g)]
+      .map((m) => JSON.parse(m[1]))
+      .filter((x) => x["@type"] === "FAQPage");
+    assert.equal(faqs.length, 1, slug);
+    const nomes = faqs[0].mainEntity.map((q) => q.name).join(" | ");
+    for (const trecho of trechos) {
+      assert.ok(nomes.includes(trecho), `${slug}: esperado "${trecho}" em "${nomes}"`);
+    }
+    assert.doesNotMatch(nomes, /\b(ir a|roteiro de|ficar em) (Rio de Janeiro|Chapada|Lençóis)\b/);
+  }
+});

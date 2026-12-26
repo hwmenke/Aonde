@@ -18,6 +18,7 @@
 // Organization e BreadcrumbList continuavam apontando para producao — o dado
 // estruturado do staging anunciava as URLs do site de verdade.
 import { getConfig } from "../config.js";
+import { comPreposicao } from "./texto.js";
 
 export const SITE_URL = getConfig().siteUrl;
 
@@ -431,17 +432,17 @@ export function buildDestinoFaq(destino) {
   const entrada = destino.entrada && destino.entrada.texto ? semPreco(String(destino.entrada.texto)) : "";
   return faqPage([
     {
-      q: `Quando ir a ${nome}?`,
+      q: `Quando ir ${comPreposicao("a", nome, destino.artigo)}?`,
       a:
         semPreco(destino.quandoIr) ||
-        `A melhor época depende do que você quer fazer em ${nome}. Confira a seção "Quando ir" nesta página e as fontes oficiais do destino.`,
+        `A melhor época depende do que você quer fazer ${comPreposicao("em", nome, destino.artigo)}. Confira a seção "Quando ir" nesta página e as fontes oficiais do destino.`,
     },
     { q: `Quais aeroportos atendem ${nome}?`, a: semPreco(destino.aeroportos) },
     {
-      q: `O Aonde mostra o preço da passagem para ${nome}?`,
+      q: `O Aonde mostra o preço da passagem ${comPreposicao("para", nome, destino.artigo)}?`,
       a: "Nesta página, não. Os links abrem a rota no Aonde ou a busca atual no Aviasales (parceiro). O preço é o do momento da consulta — o Aonde não inventa tarifa aqui.",
     },
-    entrada ? { q: `Brasileiro precisa de visto para ${nome}?`, a: entrada } : null,
+    entrada ? { q: `Brasileiro precisa de visto ${comPreposicao("para", nome, destino.artigo)}?`, a: entrada } : null,
     entrada
       ? {
           q: "As regras de visto desta página são uma garantia?",
@@ -566,8 +567,8 @@ export function buildGuiaFaq(g) {
   const hosp = g.hospedagem && g.hospedagem.texto ? semPreco(String(g.hospedagem.texto)) : "";
   const ondeFicar = hosp || (base ? `O roteiro usa ${base} como base.` : "");
   return faqPage([
-    epoca ? { q: `Qual a melhor época para ir a ${nome}?`, a: `Segundo este roteiro: ${epoca}.` } : null,
-    duracao ? { q: `Quantos dias tem o roteiro de ${nome}?`, a: `${duracao}, organizado dia a dia nesta página.` } : null,
-    ondeFicar ? { q: `Onde ficar em ${nome}?`, a: ondeFicar } : null,
+    epoca ? { q: `Qual a melhor época para ir ${comPreposicao("a", nome, g.artigo)}?`, a: `Segundo este roteiro: ${epoca}.` } : null,
+    duracao ? { q: `Quantos dias tem o roteiro ${comPreposicao("de", nome, g.artigo)}?`, a: `${duracao}, organizado dia a dia nesta página.` } : null,
+    ondeFicar ? { q: `Onde ficar ${comPreposicao("em", nome, g.artigo)}?`, a: ondeFicar } : null,
   ]);
 }
