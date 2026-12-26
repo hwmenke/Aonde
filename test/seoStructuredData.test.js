@@ -148,9 +148,60 @@ test("/destinos/:id: TouristDestination de topo e o WebPage aponta para ele pelo
   assert.equal(dest.name, "Orlando");
   assert.equal(dest.url, `${SITE_URL}/destinos/orlando`);
   assert.equal(page.about["@id"], dest["@id"]);
-  assert.ok(dest.containsPlace.some((a) => a.iataCode === "MCO"));
   const faq = objs.find((o) => o["@type"] === "FAQPage");
   assert.ok(faq.mainEntity.some((q) => /Quando ir a Orlando/.test(q.name)));
+});
+
+test("destinos e guias: aeroporto de acesso nao vira containsPlace no JSON-LD", () => {
+  const paginas = [
+    ...listarDestinos().map((d) => [`/destinos/${d.id}`, renderDestinoPage(d.id)]),
+    ...Object.keys(GUIDES).map((id) => [`/guias/${id}`, renderGuidePage(id)]),
+  ];
+  for (const [rota, html] of paginas) {
+    const objs = jsonLd(html);
+    assert.ok(objs.some((o) => o["@type"] === "TouristDestination"), `${rota}: TouristDestination`);
+    assert.doesNotMatch(JSON.stringify(objs), /"containsPlace"/, rota);
+  }
+  // O acesso por NAT continua no FAQ, com o municipio verdadeiro do aeroporto.
+  const faq = jsonLd(renderDestinoPage("natal")).find((o) => o["@type"] === "FAQPage");
+  const aeroportos = faq.mainEntity.find((q) => /Quais aeroportos/.test(q.name));
+  assert.match(aeroportos.acceptedAnswer.text, /NAT.*São Gonçalo do Amarante/);
+});
+
+// Pelo HTTP de proposito: o handler e o renderer mudam juntos quando /voos
+// ganha filtros, e uma variavel orfa no JSON-LD so aparece como 500 aqui.
+test("GET /voos e /voos?intencao=internacional: 200 com CollectionPage valido", async (t) => {
+  const server = createServer();
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  t.after(() => new Promise((r) => server.close(r)));
+  const base = `http://127.0.0.1:${server.address().port}`;
+
+  const internacionais = listarRotas({ intencao: "internacional" });
+  assert.ok(internacionais.length > 0 && internacionais.length < listarRotas().length);
+
+  for (const [caminho, rotas] of [
+    ["/voos", listarRotas()],
+    ["/voos?intencao=internacional", internacionais],
+  ]) {
+    const res = await fetch(`${base}${caminho}`);
+    const html = await res.text();
+    assert.equal(res.status, 200, caminho);
+    assert.match(res.headers.get("content-type"), /text\/html/);
+
+    const paginas = jsonLd(html).filter((o) => o["@type"] === "CollectionPage");
+    assert.equal(paginas.length, 1, `${caminho}: um CollectionPage`);
+    const [pagina] = paginas;
+    assert.equal(pagina["@context"], "https://schema.org");
+    assert.ok(pagina.name);
+    assert.equal(pagina.url, `${SITE_URL}${caminho}`);
+    assert.equal(pagina.mainEntity["@type"], "ItemList");
+    assert.equal(pagina.mainEntity.numberOfItems, rotas.length);
+    assert.deepEqual(
+      pagina.mainEntity.itemListElement.map((it) => [it["@type"], it.position, it.url]),
+      rotas.map((r, i) => ["ListItem", i + 1, `${SITE_URL}/voos/${`${r.origem}-${r.destino}`.toLowerCase()}`]),
+      `${caminho}: lista so as rotas do filtro`
+    );
+  }
 });
 
 test("/voos/:rota: FAQ do JSON-LD sai do conteudo visivel da pagina", () => {

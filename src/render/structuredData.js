@@ -454,13 +454,17 @@ export function buildDestinoFaq(destino) {
 
 /**
  * TouristDestination de topo (/destinos/:id). So nome, descricao, URL da
- * pagina, pais e aeroportos (IATA) que a propria pagina lista — sem geo
- * inventada, sem avaliacao, sem preco. `@id` estavel para o WebPage apontar.
+ * pagina e pais — sem geo inventada, sem avaliacao, sem preco. `@id` estavel
+ * para o WebPage apontar.
+ *
+ * Os `iatas` do catalogo dizem por qual aeroporto se CHEGA ao destino, nao que
+ * o aeroporto fica dentro dele (NAT fica em Sao Goncalo do Amarante; CJC, em
+ * Calama, atende San Pedro de Atacama). Por isso nao viram `containsPlace`: os
+ * aeroportos seguem descritos no texto da pagina e no FAQPage.
  */
-export function buildTouristDestination({ name, description, url, pais, iatas }) {
+export function buildTouristDestination({ name, description, url, pais }) {
   if (!name || !url) return null;
   const abs = absUrl(url);
-  const codes = (Array.isArray(iatas) ? iatas : []).filter(Boolean).map((c) => String(c).toUpperCase());
   const dest = {
     "@context": "https://schema.org",
     "@type": "TouristDestination",
@@ -470,7 +474,6 @@ export function buildTouristDestination({ name, description, url, pais, iatas })
   };
   if (description) dest.description = String(description);
   if (pais) dest.containedInPlace = { "@type": "Country", name: String(pais) };
-  if (codes.length) dest.containsPlace = codes.map((code) => ({ "@type": "Airport", iataCode: code }));
   return dest;
 }
 

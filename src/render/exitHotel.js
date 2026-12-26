@@ -76,10 +76,14 @@ export function isHotellookUrl(url) {
   }
 }
 
-/** Identificador ASCII do clique ("hotel" ou "hotel:foz-do-iguacu"). */
+/**
+ * Identificador ASCII do clique: "hotel:foz-do-iguacu", ou "hotel:geral" na
+ * busca sem cidade. Sempre com o prefixo, para nao colidir com uma oferta do
+ * catalogo cujo id seja "hotel".
+ */
 export function alvoHotel(destino) {
   const cidade = normalizarDestinoHotel(destino);
-  if (!cidade) return "hotel";
+  if (!cidade) return "hotel:geral";
   const slug = cidade
     .normalize("NFD")
     .replace(/[̀-ͯ]/g, "")
@@ -88,7 +92,7 @@ export function alvoHotel(destino) {
     .replace(/^-+|-+$/g, "")
     .slice(0, 60)
     .replace(/-+$/g, "");
-  return slug ? `hotel:${slug}` : "hotel";
+  return `hotel:${slug || "geral"}`;
 }
 
 /**
