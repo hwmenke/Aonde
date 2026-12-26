@@ -6,7 +6,13 @@
 
 import { appendFileSync, readFileSync, writeFileSync, existsSync } from "node:fs";
 import path from "node:path";
+import { getConfig } from "../config.js";
 import { resolveDataDir, ensureDir } from "../store/dataDir.js";
+import { listOffers } from "../store/offersStore.js";
+import { GUIDES, OFFERS as CONTENT_OFFERS } from "../render/aondeContent.js";
+import { DESTINOS_EVERGREEN } from "../render/destinosEvergreen.js";
+import { ROTAS_EVERGREEN, slugDaRota } from "../render/rotasEvergreen.js";
+import { catalogoDescoberta } from "../render/descoberta.js";
 
 const PARCEIROS = new Set(["aviasales", "hotellook", "hurb", "passagens-promo", "awin", "outro"]);
 const ALVO_RE = /^[A-Za-z0-9:_-]{1,80}$/;
@@ -28,6 +34,8 @@ const PAGINAS_EXATAS = new Set([
   "/guias",
   "/voos",
   "/destinos",
+  "/explorar",
+  "/calendario",
   "/ajuda",
   "/salvos",
   "/cancelamentos",
@@ -35,29 +43,59 @@ const PAGINAS_EXATAS = new Set([
   "/termos",
   "/alertas",
 ]);
-const PAGINAS_COM_ID = [
-  /^\/ofertas\/[a-z0-9-]{1,60}$/,
-  /^\/guias\/[a-z0-9-]{1,60}$/,
-  /^\/destinos\/[a-z0-9-]{1,60}$/,
-  /^\/regioes\/[a-z0-9-]{1,60}$/,
-  /^\/voos\/[a-z]{3}-[a-z]{3}$/,
-];
+// Paginas com slug: so as que existem no catalogo. O formato sozinho nao basta,
+// porque /guias/maria-silva (404) tem cara de guia e exporia o nome.
+const PAGINAS_DO_CATALOGO = new Set([
+  ...Object.keys(GUIDES).map((id) => `/guias/${id}`),
+  ...DESTINOS_EVERGREEN.map((d) => `/destinos/${d.id}`),
+  ...catalogoDescoberta().hubs.map((h) => `/regioes/${h.slug}`),
+  ...ROTAS_EVERGREEN.map((r) => `/voos/${slugDaRota(r.origem, r.destino)}`),
+]);
 
-/**
- * True quando `page` e uma pagina conhecida do site (secao fixa ou secao/id
- * simples, minusculo, sem sequencia longa de digitos — CPF/telefone/pedido).
- */
-export function paginaPublica(page) {
-  if (typeof page !== "string" || !PAGINA_RE.test(page)) return false;
-  if (PAGINAS_EXATAS.has(page)) return true;
-  if (/\d{6,}/.test(page) || page.replace(/\D/g, "").length >= 6) return false;
-  return PAGINAS_COM_ID.some((re) => re.test(page));
+/** Ids de oferta com pagina publica: editoriais + publicadas no store. */
+function idsDeOfertasPublicas() {
+  const ids = new Set(CONTENT_OFFERS.map((o) => o.id));
+  try {
+    for (const o of listOffers({ status: "publicada" })) ids.add(o.id);
+  } catch {
+    /* store ilegivel: ficam so as editoriais */
+  }
+  return ids;
 }
 
-function normalizarPagina(raw) {
+/**
+ * True quando `page` e uma pagina que existe no site: secao fixa, entrada do
+ * catalogo ou oferta publica.
+ * @param {string} page
+ * @param {Set<string>} [idsOfertas] ids ja carregados (evita reler o store a
+ *   cada registro na agregacao)
+ */
+export function paginaPublica(page, idsOfertas) {
+  if (typeof page !== "string" || !PAGINA_RE.test(page)) return false;
+  if (PAGINAS_EXATAS.has(page) || PAGINAS_DO_CATALOGO.has(page)) return true;
+  const oferta = /^\/ofertas\/([^/]+)$/.exec(page);
+  return !!oferta && (idsOfertas || idsDeOfertasPublicas()).has(oferta[1]);
+}
+
+function normalizarPagina(raw, idsOfertas) {
   if (typeof raw !== "string") return "";
   const p = raw.length > 1 ? raw.replace(/\/+$/, "") || "/" : raw;
-  return paginaPublica(p) ? p : "";
+  return paginaPublica(p, idsOfertas) ? p : "";
+}
+
+const HOSTS_DO_SITE = new Set(["aonde.com.br", "www.aonde.com.br", "localhost", "127.0.0.1"]);
+
+/** True quando o Referer veio do proprio site (e nao de um site qualquer). */
+function refererDoSite(ref, req) {
+  if (ref.protocol !== "https:" && ref.protocol !== "http:") return false;
+  if (HOSTS_DO_SITE.has(ref.hostname)) return true;
+  const host = req.headers.host;
+  if (typeof host === "string" && host.toLowerCase() === ref.host) return true;
+  try {
+    return new URL(getConfig().siteUrl).host === ref.host;
+  } catch {
+    return false;
+  }
 }
 
 function arquivo() {
@@ -115,7 +153,7 @@ export function rotaDoClique({ alvo = "", origem = "", destino = "" } = {}) {
   return "";
 }
 
-/** Path da pagina de origem (?pagina= ou Referer). Sem querystring. */
+/** Path da pagina de origem (?pagina= ou Referer do proprio site). Sem querystring. */
 export function paginaDoPedido(req, url) {
   const raw =
     (url && typeof url.searchParams?.get === "function" && (url.searchParams.get("pagina") || url.searchParams.get("from"))) ||
@@ -125,7 +163,8 @@ export function paginaDoPedido(req, url) {
   const ref = req && (req.headers?.referer || req.headers?.referrer);
   if (!ref || typeof ref !== "string") return "";
   try {
-    return normalizarPagina(new URL(ref).pathname);
+    const u = new URL(ref);
+    return refererDoSite(u, req) ? normalizarPagina(u.pathname) : "";
   } catch {
     /* ignore */
   }
@@ -243,14 +282,16 @@ export function resumoSemanal({ desde, ate, agora = new Date() } = {}) {
   const porRota = {};
   const porPagina = {};
   let total = 0;
+  // Registros antigos foram gravados com regras mais frouxas: tudo que sai na
+  // metrica publica e revalidado aqui, nao so na gravacao.
+  const idsOfertas = idsDeOfertasPublicas();
   for (const c of lerLinhas()) {
     const t = Date.parse(c.ts);
     if (!Number.isFinite(t) || t < start.getTime() || t >= end.getTime()) continue;
     total += 1;
-    bump(porParceiro, c.partner || "outro");
-    if (c.route) bump(porRota, c.route);
-    if (c.page && paginaPublica(c.page)) bump(porPagina, c.page);
-    else bump(porPagina, "(sem página)");
+    bump(porParceiro, PARCEIROS.has(c.partner) ? c.partner : "outro");
+    if (typeof c.route === "string" && ROTA_RE.test(c.route)) bump(porRota, c.route);
+    bump(porPagina, normalizarPagina(c.page, idsOfertas) || "(sem página)");
   }
   const sortDesc = (obj) =>
     Object.fromEntries(Object.entries(obj).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])));

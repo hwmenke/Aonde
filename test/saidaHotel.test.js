@@ -72,7 +72,7 @@ test("buildHotellookSearchUrl: mesmo formato do link antigo, com marker opcional
   assert.equal(buildHotellookSearchUrl("Recife"), "https://search.hotellook.com/?destination=Recife&marker=12345");
   assert.equal(parceiroDoUrl("https://search.hotellook.com/?destination=Recife"), "hotellook");
   assert.equal(alvoHotel("Foz do Iguaçu"), "hotel:foz-do-iguacu");
-  assert.equal(alvoHotel(""), "hotel");
+  assert.equal(alvoHotel(""), "hotel:geral");
   assert.equal(hrefSaidaHotel("Recife", "/voos/gru-rec"), "/saida/hotel?destino=Recife&pagina=%2Fvoos%2Fgru-rec");
   assert.equal(hrefSaidaHotel("", "https://evil.com"), "/saida/hotel");
 });
@@ -155,7 +155,7 @@ test("destino malicioso nunca gera saida para fora de search.hotellook.com", asy
   assert.equal(linhas.length, MALICIOSOS.length);
   for (const l of linhas) {
     assert.equal(l.partner, "hotellook");
-    assert.equal(l.alvo, "hotel");
+    assert.equal(l.alvo, "hotel:geral");
     assert.equal(l.page, "");
   }
 });
@@ -292,7 +292,7 @@ test("AONDE_AFFILIATE_HOSTS=default aceita search.hotellook.com (menu e CTA de c
   assert.deepEqual(
     linhas.map((l) => [l.partner, l.alvo]),
     [
-      ["hotellook", "hotel"],
+      ["hotellook", "hotel:geral"],
       ["hotellook", "hotel:orlando"],
     ]
   );
@@ -337,9 +337,9 @@ test("oferta publicada com id 'hotel' sai pelo Aviasales, nao pelo Hotellook", a
   }
   linhas = await linhasCliques(dir);
   assert.deepEqual(linhas.slice(1).map((l) => [l.partner, l.alvo, l.page]), [
-    ["hotellook", "hotel", ""],
+    ["hotellook", "hotel:geral", ""],
     ["hotellook", "hotel:orlando", "/voos/gru-mco"],
-    ["hotellook", "hotel", "/ofertas/hotel"],
+    ["hotellook", "hotel:geral", "/ofertas/hotel"],
   ]);
 });
 
@@ -438,7 +438,7 @@ test("Referer de path desconhecido (404) nao vaza em affiliate_clicks nem porPag
   assert.equal(paginaPublica("/clients/CPF-12345678909"), false);
   assert.equal(paginaPublica("/admin"), false);
   assert.equal(
-    paginaDoPedido({ headers: { referer: "https://aonde.example/guias/salvador/" } }, { searchParams: new URLSearchParams("pagina=/x/y") }),
+    paginaDoPedido({ headers: { host: "aonde.example", referer: "https://aonde.example/guias/salvador/" } }, { searchParams: new URLSearchParams("pagina=/x/y") }),
     "/guias/salvador"
   );
 });

@@ -1319,11 +1319,18 @@ async function handleResultsHtml(req, res, url) {
   );
 }
 
+// Canais aceitos em utm_source. A querystring e publica: valor fora da lista
+// nao entra no marker de afiliado.
+const CANAIS_UTM = new Set([
+  "wa", "whatsapp", "ig", "instagram", "fb", "facebook", "tiktok", "twitter", "x", "youtube",
+  "telegram", "google", "email", "newsletter", "digest", "alert",
+]);
+
 // Interstitial de saida: registra o clique e resolve o link do parceiro. Um
 // unico ponto que conserta o tracking e entrega a tela de transicao pos-clique.
 // Quando a oferta tem aviasalesUrl (campo novo), constroi o link tp.media NA
 // HORA usando TRAVELPAYOUTS_MARKER do env — nao armazena marker no codigo.
-// Preserva UTMs da querystring e os usa como sub_id do Travelpayouts.
+// O utm_source conhecido (CANAIS_UTM) entra no sub_id do Travelpayouts.
 // ORIGEM ALTERAVEL: quando ?origem= muda de GRU para outro IATA (ex.: REC),
 // reconstroi o aviasalesUrl com a nova origem, permitindo que pessoas de outros
 // estados reservem a mesma rota (BUE 12-19 set).
@@ -1340,27 +1347,32 @@ function handleExitHtml(req, res, id, url) {
     return;
   }
   
-  // Extrai UTMs da querystring para tracking.
-  const utmSource = url.searchParams.get("utm_source") || "";
-  const utmMedium = url.searchParams.get("utm_medium") || "";
-  const utmCampaign = url.searchParams.get("utm_campaign") || "";
+  const utmPedido = (url.searchParams.get("utm_source") || "").toLowerCase();
+  const utmSource = CANAIS_UTM.has(utmPedido) ? utmPedido : "";
   
   // Origem alteravel: permite que quem nao e de GRU reserve a mesma rota.
-  const origemAlternativa = url.searchParams.get("origem") || "";
+  const origemPedida = url.searchParams.get("origem") || "";
+  // Preenchida so quando a busca do parceiro muda mesmo de origem; e o que vai
+  // para o marker e para a metrica.
+  let origemTrocada = "";
   
   // Constroi tp.media URL a partir de aviasalesUrl + marker do env.
   let affiliateUrl = live ? live.affiliate_url : offer.affiliateUrl || offer.affiliate_url;
   let aviasalesUrl = offer.aviasalesUrl;
   
   // Se origem foi alterada E a oferta tem aviasalesUrl, reconstroi a URL.
-  if (origemAlternativa && aviasalesUrl && /^[A-Z]{3}$/.test(origemAlternativa.toUpperCase())) {
-    const novaOrigem = origemAlternativa.toUpperCase();
+  if (aviasalesUrl && IATA_RE.test(origemPedida)) {
+    const novaOrigem = origemPedida.toUpperCase();
     const origemOriginal = (offer.origem || "GRU").toUpperCase();
     // Troca a origem na URL do Aviasales: GRU1209BUE19091 -> REC1209BUE19091
-    aviasalesUrl = aviasalesUrl.replace(
+    const urlTrocada = aviasalesUrl.replace(
       new RegExp(`/${origemOriginal}(\\d{4})`, "g"),
       `/${novaOrigem}$1`
     );
+    if (urlTrocada !== aviasalesUrl) {
+      aviasalesUrl = urlTrocada;
+      origemTrocada = novaOrigem;
+    }
   }
   
   if (aviasalesUrl) {
@@ -1368,13 +1380,13 @@ function handleExitHtml(req, res, id, url) {
     if (!marker) {
       // SEM MARKER: nao ha como rastrear a comissao. Em vez de mostrar um botao
       // que nao funciona ou enviar a pessoa para HTTP 409, devolvemos 200 com
-      // uma pagina honesta que explica a limitacao (o renderer trata quando
-      // affiliateUrl === null, mostrando o card da oferta sem link de reserva).
-      sendHtml(res, 200, renderOfferPage(offer, { noindex: true }), NOINDEX_HEADERS);
+      // uma pagina honesta que explica a limitacao: o card da oferta com um
+      // aviso no lugar do botao de reserva.
+      sendHtml(res, 200, renderOfferPage(offer, { noindex: true, linkIndisponivel: true }), NOINDEX_HEADERS);
       return;
     }
     // sub_id para Travelpayouts: {utm_source}_{offer_id}_{origem}, e.g. "wa_gru-eze_rec"
-    const origemSuffix = origemAlternativa ? `_${origemAlternativa.toLowerCase()}` : "";
+    const origemSuffix = origemTrocada ? `_${origemTrocada.toLowerCase()}` : "";
     const subId = utmSource ? `${utmSource}_${id}${origemSuffix}` : `${id}${origemSuffix}`;
     // Monta tp.media: https://tp.media/r?marker={marker}.{subId}&p=4114&u={aviasalesUrl}
     const markerWithSubId = `${marker}.${subId}`;
@@ -1390,13 +1402,13 @@ function handleExitHtml(req, res, id, url) {
   // "javascript:" etc.): nao ha para onde mandar com seguranca; devolve o
   // detalhe da oferta.
   if (!affiliateUrl || !isSafeRedirectUrl(affiliateUrl)) {
-    sendHtml(res, 409, renderOfferPage(offer, { noindex: true }), NOINDEX_HEADERS);
+    sendHtml(res, 409, renderOfferPage(offer, { noindex: true, linkIndisponivel: true }), NOINDEX_HEADERS);
     return;
   }
   registrarSaida(req, {
     id,
     partnerUrl: affiliateUrl,
-    origem: offer.origem || origemAlternativa,
+    origem: origemTrocada || offer.origem,
     destino: offer.destino,
     kind: "oferta",
     url,
