@@ -125,7 +125,8 @@ import {
   rotaDoClique,
   totalSemanaAtual,
 } from "./analytics/affiliateClicks.js";
-import { feedCurado, filtrarOfertasReais } from "./offers/emptyFeed.js";
+import { filtrarOfertasReais } from "./offers/emptyFeed.js";
+import { avaliarSaudeOfertas, saudeOfertasAtual } from "./analytics/offerFreshness.js";
 import { providerStatus } from "./flights/fareProviders.js";
 import { isSafeRedirectUrl, isSafeInternalPath } from "./security/redirect.js";
 
@@ -467,12 +468,24 @@ function handleHealth(res) {
     });
     return;
   }
-  let feed = { empty: true, activeCount: 0, expiredCount: 0, reason: "sem-publicadas" };
+  // Mesma regra de /ofertas (offerFreshness → ofertasDoFeed): store inteiro
+  // (rascunho bloqueia o editorial de mesmo id) e, havendo publicadas reais,
+  // so elas. feed.* e status saem da MESMA conta, entao nunca discordam.
+  let saude = null;
   try {
-    feed = feedCurado(listOffers({ status: "publicada" }), CONTENT_OFFERS, chaveDoDia(new Date()));
+    saude = avaliarSaudeOfertas({ storeOffers: listOffers(), editoriais: CONTENT_OFFERS, hoje: chaveDoDia(new Date()) });
   } catch (err) {
-    console.error("[aonde-affiliates] health: falha ao avaliar feed curado:", err && err.message);
+    console.error("[aonde-affiliates] health: falha ao avaliar saude das ofertas:", err && err.message);
   }
+  const feed = saude
+    ? {
+        empty: saude.ativas === 0,
+        activeCount: saude.ativas,
+        expiredCount: saude.expiradas,
+        reason: saude.ativas > 0 ? null : saude.expiradas > 0 ? "janela-encerrada" : "sem-publicadas",
+      }
+    : { empty: true, activeCount: 0, expiredCount: 0, reason: "sem-publicadas" };
+  if (!saude) saude = { status: "empty", diasAteEsvaziar: 0 };
   const providers = providerStatus();
   sendJson(res, 200, {
     ok: true,
@@ -493,6 +506,8 @@ function handleHealth(res) {
       activeCount: feed.activeCount,
       expiredCount: feed.expiredCount,
       reason: feed.reason,
+      status: saude.status,
+      diasAteEsvaziar: saude.diasAteEsvaziar,
     },
     memoria: {
       cache: httpCacheStats(),
@@ -1546,6 +1561,20 @@ export function createServer() {
       if (method === "GET" && pathname === "/api/metricas/cliques") {
         // Agregados semanais (parceiro / rota / pagina). Sem PII.
         sendJson(res, 200, { ok: true, ...resumoSemanal() });
+        return;
+      }
+      if (method === "GET" && pathname === "/api/metricas/saude-ofertas") {
+        // Frescor do feed (contagens + datas de ida). Sem PII.
+        // no-store: o status muda na virada do dia BRT; cache de proxy mentiria.
+        let saude;
+        try {
+          saude = saudeOfertasAtual({ hoje: chaveDoDia(new Date()) });
+        } catch (err) {
+          console.error("[aonde-affiliates] saude-ofertas: falha ao avaliar:", err && err.message);
+          sendJson(res, 503, { ok: false, error: "Saúde das ofertas indisponível." }, { "Cache-Control": "no-store" });
+          return;
+        }
+        sendJson(res, 200, saude, { "Cache-Control": "no-store" });
         return;
       }
       if (method === "GET" && pathname === "/api/health") {

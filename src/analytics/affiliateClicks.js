@@ -226,24 +226,127 @@ function bump(map, key) {
   map[key] = (map[key] || 0) + 1;
 }
 
+const TIPOS_PAGINA = ["/voos", "/destinos", "/guias", "/hoje", "/resultados"];
+const DIA_MS = 86_400_000;
+const TOP_N = 10;
+
+/**
+ * Agrupa o path da pagina de origem num tipo de pagina do funil:
+ * "/", "/voos", "/destinos", "/guias", "/hoje", "/resultados" ou "outro".
+ * Subpaginas ("/voos/gru-mco") caem no tipo do prefixo.
+ */
+export function classificarTipoPagina(pagina) {
+  const p = typeof pagina === "string" ? pagina.trim() : "";
+  if (p === "/") return "/";
+  for (const tipo of TIPOS_PAGINA) {
+    if (p === tipo || p.startsWith(tipo + "/")) return tipo;
+  }
+  return "outro";
+}
+
+function dataValida(d) {
+  return d instanceof Date && !Number.isNaN(d.getTime());
+}
+
+/**
+ * Date valida a partir de Date, string parseavel (ISO) ou epoch-ms finito.
+ * Qualquer outra coisa (ou instante invalido) → null.
+ */
+function comoData(v) {
+  if (v instanceof Date) return dataValida(v) ? v : null;
+  if (typeof v === "number") {
+    if (!Number.isFinite(v)) return null;
+  } else if (typeof v === "string") {
+    if (!v.trim()) return null;
+  } else {
+    return null;
+  }
+  const d = new Date(typeof v === "string" ? v.trim() : v);
+  return dataValida(d) ? d : null;
+}
+
+function instantesDosCliques(linhas) {
+  const out = [];
+  for (const c of linhas) {
+    const t = Date.parse(c.ts);
+    if (Number.isFinite(t)) out.push(t);
+  }
+  return out;
+}
+
+function contarEntre(instantes, desdeMs, ateMs, incluirFim = false) {
+  let n = 0;
+  for (const t of instantes) if (t >= desdeMs && (incluirFim ? t <= ateMs : t < ateMs)) n += 1;
+  return n;
+}
+
+/**
+ * Janela atual [fim-7d, fim] (fim inclusivo: um clique no mesmo milissegundo
+ * de "agora" conta) ou [fim-7d, fim) quando `fimExclusivo` (ancorada no `ate`
+ * de resumoSemanal, que e semiaberto). Anterior sempre [fim-14d, fim-7d): o
+ * instante fim-7d cai so na atual, sem contagem dupla.
+ */
+function tendenciaDe(instantes, agora, { fimExclusivo = false } = {}) {
+  const ref = comoData(agora);
+  const fim = ref ? ref.getTime() : Date.now();
+  const meio = fim - 7 * DIA_MS;
+  const inicio = fim - 14 * DIA_MS;
+  const atual = contarEntre(instantes, meio, fim, !fimExclusivo);
+  const anterior = contarEntre(instantes, inicio, meio);
+  // Escala inteira antes de dividir: (delta / anterior) * 1000 perde precisao
+  // (203/400 → 507.49999… → 50.7 em vez de 50.8).
+  const variacaoPct = anterior === 0 ? null : Math.round(((atual - anterior) * 1000) / anterior) / 10;
+  return {
+    atual,
+    anterior,
+    delta: atual - anterior,
+    variacaoPct,
+    janelaAtual: { desde: new Date(meio).toISOString(), ate: new Date(fim).toISOString() },
+    janelaAnterior: { desde: new Date(inicio).toISOString(), ate: new Date(meio).toISOString() },
+  };
+}
+
+/**
+ * Janela movel de 7 dias [agora-7d, agora] contra os 7 dias anteriores
+ * [agora-14d, agora-7d). Sem base anterior (0 cliques), variacaoPct = null.
+ */
+export function tendencia7Dias({ agora = new Date() } = {}) {
+  return tendenciaDe(instantesDosCliques(lerLinhas()), agora);
+}
+
+const ordenarDesc = (a, b) => b[1] - a[1] || a[0].localeCompare(b[0]);
+
 /**
  * Agrega cliques entre [desde, ate) (Date). Default: semana ISO atual.
  * @returns {{ semana: string, desde: string, ate: string, total: number,
  *   porParceiro: Record<string,number>, porRota: Record<string,number>,
- *   porPagina: Record<string,number> }}
+ *   porPagina: Record<string,number>, porTipoPagina: Record<string,number>,
+ *   topRotas: {rota: string, cliques: number}[],
+ *   topPaginas: {pagina: string, tipo: string, cliques: number}[],
+ *   tendencia7d: ReturnType<typeof tendencia7Dias> }}
  */
-export function resumoSemanal({ desde, ate, agora = new Date() } = {}) {
-  const start = desde instanceof Date && !Number.isNaN(desde.getTime()) ? desde : inicioSemanaIso(agora);
-  let end = ate instanceof Date && !Number.isNaN(ate.getTime()) ? ate : null;
+export function resumoSemanal({ desde, ate, agora } = {}) {
+  // agora aceita Date, string ISO ou epoch-ms (como antes da tendencia7d).
+  const agoraData = comoData(agora);
+  const agoraExplicito = agoraData !== null;
+  const ref = agoraData || new Date();
+  const start = dataValida(desde) ? desde : inicioSemanaIso(ref);
+  let end = dataValida(ate) ? ate : null;
+  // Tendencia: agora explicito vence; so `ate` explicito ancora no fim da janela.
+  const refTendencia = agoraExplicito ? agoraData : end || ref;
+  // Ancorada no `ate` (semiaberto), o fim fica exclusivo como no total.
+  const tendenciaFimExclusivo = !agoraExplicito && Boolean(end);
   if (!end) {
     end = new Date(start.getTime());
     end.setUTCDate(end.getUTCDate() + 7);
   }
+  const linhas = lerLinhas();
   const porParceiro = {};
   const porRota = {};
   const porPagina = {};
+  const porTipoPagina = {};
   let total = 0;
-  for (const c of lerLinhas()) {
+  for (const c of linhas) {
     const t = Date.parse(c.ts);
     if (!Number.isFinite(t) || t < start.getTime() || t >= end.getTime()) continue;
     total += 1;
@@ -251,9 +354,17 @@ export function resumoSemanal({ desde, ate, agora = new Date() } = {}) {
     if (c.route) bump(porRota, c.route);
     if (c.page && paginaPublica(c.page)) bump(porPagina, c.page);
     else bump(porPagina, "(sem página)");
+    bump(porTipoPagina, classificarTipoPagina(c.page));
   }
-  const sortDesc = (obj) =>
-    Object.fromEntries(Object.entries(obj).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])));
+  const sortDesc = (obj) => Object.fromEntries(Object.entries(obj).sort(ordenarDesc));
+  const topRotas = Object.entries(porRota)
+    .sort(ordenarDesc)
+    .slice(0, TOP_N)
+    .map(([rota, cliques]) => ({ rota, cliques }));
+  const topPaginas = Object.entries(porPagina)
+    .sort(ordenarDesc)
+    .slice(0, TOP_N)
+    .map(([pagina, cliques]) => ({ pagina, tipo: classificarTipoPagina(pagina), cliques }));
   return {
     semana: rotuloSemanaIso(start),
     desde: start.toISOString(),
@@ -262,6 +373,10 @@ export function resumoSemanal({ desde, ate, agora = new Date() } = {}) {
     porParceiro: sortDesc(porParceiro),
     porRota: sortDesc(porRota),
     porPagina: sortDesc(porPagina),
+    porTipoPagina: sortDesc(porTipoPagina),
+    topRotas,
+    topPaginas,
+    tendencia7d: tendenciaDe(instantesDosCliques(linhas), refTendencia, { fimExclusivo: tendenciaFimExclusivo }),
   };
 }
 
