@@ -546,6 +546,9 @@ function normalizeLiveOffer(offer) {
     tipo: offer.tipo || "",
     cia: offer.cia || "",
     preco,
+    // O dado estruturado sai do numero, nao do texto formatado em `preco`.
+    precoCentavos: offer.preco_centavos ?? null,
+    moeda,
     media,
     economia,
     erro,
@@ -594,6 +597,8 @@ function normalizeContentOffer(o) {
     tipo: o.tipo || "",
     cia: o.cia || "",
     preco: formatMoedaExibicao(o.preco),
+    // So a moeda declarada: sem ela, quem diz e o proprio texto ("USD $268").
+    moeda: o.moeda || o.currency ? moedaDaOferta(o) : "",
     media: formatMoedaExibicao(o.media),
     economia: formatMoedaExibicao(o.economia),
     erro: !!o.erro,

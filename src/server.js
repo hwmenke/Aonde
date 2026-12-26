@@ -1305,6 +1305,8 @@ function handleExitFlightHtml(req, res, url) {
     renderExitFlightPage({
       origem,
       destino,
+      ida: url.searchParams.get("ida") || "",
+      volta: url.searchParams.get("volta") || "",
       searchUrl,
       resumoPax: busca.resumo,
       avisoPax: busca.aviso,

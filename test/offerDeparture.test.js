@@ -10,6 +10,7 @@ import {
   diaProduto,
   ofertaEncerrada,
   ofertasAtivas,
+  publicacaoDaOferta,
 } from "../src/offerDeparture.js";
 import { chaveDoDia } from "../src/daily/dailyPick.js";
 import { OFFERS } from "../src/render/aondeContent.js";
@@ -94,4 +95,21 @@ test("ofertasAtivas devolve so as que ainda nao embarcaram", () => {
 
 test("no recorte de 1 ago 2026 nenhuma oferta editorial esta encerrada", () => {
   assert.equal(ofertasAtivas(OFFERS, "2026-08-01").length, OFFERS.length);
+});
+
+test("A04: publicacaoDaOferta usa created_at antes de updated_at", () => {
+  const [a, b, c, d] = ["2026-07-01", "2026-07-02", "2026-07-03", "2027-03-01"].map((dia) => `${dia}T12:00:00Z`);
+  assert.equal(publicacaoDaOferta({ publicadoEm: a, published_at: b, created_at: c, updated_at: d }), a);
+  assert.equal(publicacaoDaOferta({ published_at: b, created_at: c, updated_at: d }), b);
+  assert.equal(publicacaoDaOferta({ created_at: c, updated_at: d }), c);
+  assert.equal(publicacaoDaOferta({ created_at: c }), c);
+  assert.equal(publicacaoDaOferta({ created_at: "sem data", updated_at: d }), d);
+});
+
+test("A04: oferta sem ano nao ressuscita com updated_at novo ou ausente", () => {
+  const velha = { datas_sugeridas: "10–20 ago", created_at: "2026-07-29T08:15:00Z" };
+  for (const extra of [{}, { updated_at: "2027-03-01T12:00:00Z" }]) {
+    assert.equal(ofertaEncerrada({ ...velha, ...extra }, "2026-08-10"), false);
+    assert.equal(ofertaEncerrada({ ...velha, ...extra }, "2027-03-20"), true);
+  }
 });

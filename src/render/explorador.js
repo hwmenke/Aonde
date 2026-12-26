@@ -312,9 +312,12 @@ export function rotuloDatas({ ida, volta }) {
   return m1 === m2 ? `${d1} a ${fim}` : `${d1} ${MESES_CURTOS[m1 - 1]} a ${fim}`;
 }
 
+// Página de origem do clique nas saídas rastreadas, como nos links de hotel.
+const PAGINA = "/explorar";
+
 /** Saída rastreada do Aonde — nunca o endereço do parceiro direto. */
 export function hrefSaidaVoo(origem, destino, { ida, volta }) {
-  return `/saida/voo?${new URLSearchParams({ origem, destino, ida, volta, adultos: "1" })}`;
+  return `/saida/voo?${new URLSearchParams({ origem, destino, ida, volta, adultos: "1", pagina: PAGINA })}`;
 }
 
 // ---- Ofertas ----------------------------------------------------------------
@@ -385,7 +388,7 @@ function lerOferta(oferta, { origem, mes }, hoje) {
     fontePrecoEm: oferta.fontePrecoEm || oferta.fonte_preco_em || "",
     cia: oferta.cia || "",
     erroDeTarifa: !!(oferta.erro || oferta.is_erro_tarifa),
-    href: temParceiro ? hrefSaidaOferta(oferta.id) : `/ofertas/${encodeURIComponent(oferta.id)}`,
+    href: temParceiro ? `${hrefSaidaOferta(oferta.id)}?${new URLSearchParams({ pagina: PAGINA })}` : `/ofertas/${encodeURIComponent(oferta.id)}`,
   };
 }
 

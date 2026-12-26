@@ -453,12 +453,12 @@ test("oferta do store (centavos) e o código BUE casam com o destino", () => {
   const { oferta: o } = achar(consultar({}, { offers }), "buenosaires");
   assert.equal(o.precoTexto, "R$ 989");
   assert.equal(o.daSuaOrigem, true, "Congonhas também é São Paulo");
-  assert.equal(o.href, "/saida/gru-bue");
+  assert.equal(o.href, "/saida/gru-bue?pagina=%2Fexplorar");
 });
 
 test("oferta com link de parceiro vai para /saida; sem link, para a página da oferta", () => {
   const href = (extra) => achar(consultar({}, { offers: [oferta(extra)] }), "salvador").oferta.href;
-  assert.equal(href({ aviasalesUrl: "https://www.aviasales.com/search/GRU1003SSA17031" }), "/saida/gru-ssa-teste");
+  assert.equal(href({ aviasalesUrl: "https://www.aviasales.com/search/GRU1003SSA17031" }), "/saida/gru-ssa-teste?pagina=%2Fexplorar");
   assert.equal(href({}), "/ofertas/gru-ssa-teste");
 });
 
@@ -492,7 +492,7 @@ test("todo botão de passagem usa /saida/voo com origem, destino, datas e 1 adul
   const links = [...html.matchAll(/<a class="btn btn-green" href="([^"]+)"([^>]*)>/g)];
   assert.equal(links.length, 22 + 2);
   for (const [, href, attrs] of links) {
-    assert.match(href, /^\/saida\/voo\?origem=BEL&destino=[A-Z]{3}&ida=2027-09-\d\d&volta=2027-09-\d\d&adultos=1$/);
+    assert.match(href, /^\/saida\/voo\?origem=BEL&destino=[A-Z]{3}&ida=2027-09-\d\d&volta=2027-09-\d\d&adultos=1&pagina=%2Fexplorar$/);
     const [, tipo, local, alvo] = /data-evento="([^"]+)" data-local="([^"]+)" data-alvo="([^"]+)"/.exec(attrs);
     assert.ok(eventoPermitido({ tipo, local, alvo }), `evento recusado: ${tipo}/${local}/${alvo}`);
     assert.equal(alvo, `voo:BEL-${/destino=([A-Z]{3})/.exec(href)[1]}`);
@@ -769,7 +769,7 @@ test("achado 4: published_at (e depois updated_at) dá o ano; vale a primeira da
   const em2027 = (extra) => idsCom({ ...agosto, ...extra }, { mes: "8", orcamento: "350" }, { hoje: "2027-03-20" });
   const velha = "2026-07-29T08:15:00Z";
   const nova = "2027-03-01T12:00:00Z";
-  for (const campo of ["publicadoEm", "published_at", "updated_at"]) {
+  for (const campo of ["publicadoEm", "published_at", "created_at", "updated_at"]) {
     assert.deepEqual(em2027({ [campo]: velha }), [], campo);
     assert.deepEqual(em2027({ [campo]: nova }), SO_SALVADOR_E_CHAPADA, campo);
   }
@@ -816,8 +816,11 @@ test("achado 6: datas de calendário não andam um dia com o servidor em America
 test("achado 7: cada rota chega ao parceiro com o próprio alvo, sem a deduplicação juntar as duas", async () => {
   resetarEventosMemoria();
   const { resultados } = await (await fetch(`${base}/api/explorar?origem=GIG&mes=7`)).json();
+  const esperados = [];
   for (const id of ["salvador", "foz"]) {
-    const html = await (await fetch(base + resultados.find((r) => r.id === id).hrefVoo)).text();
+    const { hrefVoo, datas, aeroporto } = resultados.find((r) => r.id === id);
+    esperados.push(`voo:GIG-${aeroporto.iata}:${datas.ida}:${datas.volta}`);
+    const html = await (await fetch(base + hrefVoo)).text();
     const [, tipo, local, alvo] = /data-evento="(parceiro)" data-local="([^"]*)" data-alvo="([^"]*)"/.exec(html);
     const r = await fetch(`${base}/api/eventos`, {
       method: "POST",
@@ -828,12 +831,34 @@ test("achado 7: cada rota chega ao parceiro com o próprio alvo, sem a deduplica
     assert.match(html, /<a href="\/ofertas">voos GIG → /, "a trilha não aponta para uma oferta que não existe");
   }
   const gravados = readFileSync(path.join(dir, "events.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l));
-  assert.deepEqual(gravados.filter((ev) => ev.tipo === "parceiro").map((ev) => ev.alvo), ["voo:GIG-SSA", "voo:GIG-IGU"]);
+  assert.deepEqual(gravados.filter((ev) => ev.tipo === "parceiro").map((ev) => ev.alvo), esperados);
+  assert.match(esperados[0], /^voo:GIG-SSA:2027-07-\d\d:2027-07-\d\d$/);
+});
+
+test("alvo da saída de voo: datas só entram quando as duas são legíveis", async () => {
+  const alvo = async (query) =>
+    /data-evento="parceiro"[^>]*data-alvo="([^"]*)"/.exec(await (await fetch(`${base}/saida/voo?origem=gig&destino=ssa${query}`)).text())[1];
+  assert.equal(await alvo("&ida=2027-07-08&volta=2027-07-12"), "voo:GIG-SSA:2027-07-08:2027-07-12");
+  for (const query of ["", "&ida=2027-07-08", "&volta=2027-07-12", "&ida=08/07/2027&volta=2027-07-12"]) {
+    assert.equal(await alvo(query), "voo:GIG-SSA", query);
+  }
+});
+
+test("A08: na página, saídas de voo e de oferta levam pagina=/explorar; a página da oferta não", () => {
+  const comLink = pagina({ mes: "3" }, { offers: [oferta({ affiliateUrl: "https://example.org/" })] });
+  const saidas = [...principal(comLink).matchAll(/href="(\/saida\/[^"]+)"/g)].map((m) => m[1].replaceAll("&amp;", "&"));
+  assert.ok(saidas.some((h) => h.startsWith("/saida/voo?")));
+  assert.ok(saidas.includes("/saida/gru-ssa-teste?pagina=%2Fexplorar"));
+  for (const href of saidas) {
+    assert.match(href, /[?&]pagina=%2Fexplorar$/);
+    assert.equal(new URL(href, base).searchParams.get("pagina"), "/explorar");
+  }
+  assert.match(principal(pagina({ mes: "3" }, { offers: [oferta()] })), /href="\/ofertas\/gru-ssa-teste"/);
 });
 
 test("achado 8: sem TRAVELPAYOUTS_MARKER, a página de saída não aponta para ela mesma", async () => {
   const noAr = consultarExplorador({ mes: "9" }, { hoje: "2026-09-12", offers: OFFERS });
-  assert.equal(achar(noAr, "buenosaires").oferta.href, "/saida/gru-eze");
+  assert.equal(achar(noAr, "buenosaires").oferta.href, "/saida/gru-eze?pagina=%2Fexplorar");
   const antes = process.env.TRAVELPAYOUTS_MARKER;
   delete process.env.TRAVELPAYOUTS_MARKER;
   try {
@@ -1177,7 +1202,7 @@ test("achado 16: affiliateUrl leva ao parceiro como affiliate_url", async () => 
   for (const campo of ["affiliateUrl", "affiliate_url"]) {
     await comStore([guardada({ ida: FUTURA, [campo]: "https://example.org/" })], async () => {
       const href = await hrefDaOferta();
-      assert.equal(href, "/saida/gru-ssa");
+      assert.equal(href, "/saida/gru-ssa?pagina=%2Fexplorar");
       const saida = await fetch(base + href);
       assert.equal(saida.status, 200, campo);
       assert.match(await saida.text(), /class="btn btn-green exit-cta" href="https:\/\/example\.org\/"/);
@@ -1199,7 +1224,7 @@ test('achado 17: id "voo" é recusado em oferta nova, e o registro antigo tem sa
   assert.throws(() => upsert(voo), /reservado/);
   await comStore([voo], async () => {
     const href = await hrefDaOferta();
-    assert.equal(href, "/saida/oferta/voo");
+    assert.equal(href, "/saida/oferta/voo?pagina=%2Fexplorar");
     const saida = await fetch(base + href);
     assert.equal(saida.status, 200);
     assert.match(await saida.text(), /exit-cta" href="https:\/\/example\.org\/"/);

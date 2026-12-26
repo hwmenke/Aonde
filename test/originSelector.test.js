@@ -9,6 +9,10 @@
 import test from "node:test";
 import assert from "node:assert";
 import { createServer } from "../src/server.js";
+import { fixaRelogio } from "../scripts/test-support/relogio.js";
+
+// 3 out 2026: as ofertas citadas aqui (gig-ssa, ida 7 nov) ainda nao embarcaram.
+const COM_OFERTAS_NO_AR = "2026-10-03";
 
 const MARKER = "test-marker-12345";
 let server;
@@ -33,7 +37,8 @@ test.after(async () => {
 // OFERTA GRU-EZE: origem alteravel
 // ---------------------------------------------------------------------------
 
-test("GET /ofertas/gig-ssa mostra seletor de origem", async () => {
+test("GET /ofertas/gig-ssa mostra seletor de origem", async (t) => {
+  fixaRelogio(t, COM_OFERTAS_NO_AR);
   const res = await fetch(`${baseUrl}/ofertas/gig-ssa`);
   assert.strictEqual(res.status, 200, "deve devolver 200 OK");
   const html = await res.text();
@@ -140,7 +145,8 @@ test("GET /hoje sem seletor de origem para ofertas sem aviasalesUrl", async () =
 // HONESTIDADE: preco especifico de GRU nao deve aparecer para outras origens
 // ---------------------------------------------------------------------------
 
-test("JavaScript esconde preco quando origem != original", async () => {
+test("JavaScript esconde preco quando origem != original", async (t) => {
+  fixaRelogio(t, COM_OFERTAS_NO_AR);
   const res = await fetch(`${baseUrl}/ofertas/gig-ssa`);
   assert.strictEqual(res.status, 200, "deve devolver 200 OK");
   const html = await res.text();

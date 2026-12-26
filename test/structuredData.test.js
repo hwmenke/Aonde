@@ -298,3 +298,70 @@ test("XSS: nome de destino de oferta com </script> nao escapa do bloco JSON-LD",
   const product = objs.find((o) => o["@type"] === "Product");
   assert.match(product.name, /Recife/);
 });
+
+// ---------------------------------------------------------------------------
+// A03: preco e moeda do JSON-LD iguais aos da pagina
+// ---------------------------------------------------------------------------
+
+function ofertaDoJsonLd(html) {
+  const blocos = [...html.matchAll(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/g)].map((m) => JSON.parse(m[1]));
+  return blocos.flat().find((b) => b["@type"] === "Product").offers;
+}
+
+test("A03: pagina da oferta em USD, EUR e BRL publica o mesmo valor e a moeda no JSON-LD", () => {
+  const hoje = new Date().toISOString().slice(0, 10);
+  const ontem = new Date(Date.now() - 86400000).toISOString().slice(0, 10);
+  for (const [moeda, visivel] of [["USD", "US$ 1.234,56"], ["EUR", "€ 1.234,56"], ["BRL", "R$ 1.234,56"], [undefined, "R$ 1.234,56"]]) {
+    const html = renderOfferPage(
+      {
+        id: "gru-lis", status: "publicada", origem: "GRU", destino: "LIS", cidade: "Lisboa",
+        preco_centavos: 123456, moeda, ida: "2099-03-10", affiliate_url: "https://parceiro.exemplo/lis", fonte_preco_em: ontem,
+      },
+      { hoje }
+    );
+    assert.ok(html.includes(visivel), visivel);
+    const { price, priceCurrency } = ofertaDoJsonLd(html);
+    assert.deepEqual({ price, priceCurrency }, { price: 1234.56, priceCurrency: moeda || "BRL" });
+  }
+});
+
+const offersDe = (extra) =>
+  buildOfferProduct({ cidade: "Lisboa", href: "/ofertas/x", affiliateUrl: "https://parceiro.exemplo/lis", ...PRECO_FRESCO, ...extra }).offers;
+
+test("A03: preco em texto le milhar e decimal, com a moeda certa", () => {
+  for (const [preco, price, priceCurrency] of [
+    ["US$ 1.234,56", 1234.56, "USD"],
+    ["€ 1.234,56", 1234.56, "EUR"],
+    ["R$ 1.234,56", 1234.56, "BRL"],
+    ["R$\u00a01.234,56", 1234.56, "BRL"],
+    ["EUR 1.234,56", 1234.56, "EUR"],
+    ["US$ 1.234", 1234, "USD"],
+    ["USD $1.234", 1234, "USD"],
+    ["$1,234.56", 1234.56, "USD"],
+    ["$242.50", 242.5, "USD"],
+    ["R$ 1.234.567,8", 1234567.8, "BRL"],
+    ["1.847", 1847, "BRL"],
+  ]) {
+    const offers = offersDe({ preco });
+    assert.deepEqual([offers.price, offers.priceCurrency], [price, priceCurrency], preco);
+  }
+});
+
+test("A03: centavos e moeda mandam sobre o texto; valor ou moeda duvidosos ficam sem preco", () => {
+  const { price, priceCurrency } = offersDe({ preco: "texto qualquer", preco_centavos: 123456, moeda: "eur" });
+  assert.deepEqual([price, priceCurrency], [1234.56, "EUR"]);
+  assert.equal(offersDe({ preco: "1.234,56", moeda: "EUR" }).priceCurrency, "EUR");
+  for (const extra of [
+    { preco: "R$ 300", moeda: "USD" },
+    { preco: "£ 100" },
+    { preco: "R$ 1.570 ou US$ 322" },
+    { preco: "R$ 300 a 500" },
+    { preco: "-R$ 10" },
+    { preco: "R$ -10" },
+    { preco: "R$ 300", precoCentavos: 0 },
+    { preco: "R$ 300", precoCentavos: NaN },
+    { precoCentavos: 30000, moeda: "R$" },
+  ]) {
+    assert.equal(offersDe(extra), undefined, JSON.stringify(extra));
+  }
+});

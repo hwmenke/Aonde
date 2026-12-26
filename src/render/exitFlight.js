@@ -167,12 +167,15 @@ const NOTA_CARTAO =
 /**
  * Monta a pagina de saida (interstitial) para a busca de voos do parceiro
  * numa rota especifica, reaproveitando renderExitPage com um offer sintetico.
- * @param {{ origem: string, destino: string, searchUrl: string }} params
+ * @param {{ origem: string, destino: string, ida?: string, volta?: string, searchUrl: string }} params
+ *   `ida`/`volta` (AAAA-MM-DD) so identificam o clique; o link ja vem pronto
  * @returns {string} HTML completo da pagina
  */
 export function renderExitFlightPage({
   origem,
   destino,
+  ida = "",
+  volta = "",
   searchUrl,
   ctaLabel = "Buscar esta rota no parceiro",
   resumoPax = "",
@@ -194,6 +197,10 @@ export function renderExitFlightPage({
     cia: "Aviasales",
   };
 
+  // A telemetria junta alvos iguais em 30 s: rota e datas separam uma viagem da
+  // outra. Mesma regra do link: data ilegivel, ou uma so, fica de fora.
+  const datas = ddmm(ida) && ddmm(volta) ? `:${ida.trim()}:${volta.trim()}` : "";
+
   const notas = [NOTA_CARTAO];
   if (resumoPax) notas.push(`Passageiros desta busca: ${resumoPax}.`);
   if (avisoPax) notas.push(avisoPax);
@@ -204,6 +211,6 @@ export function renderExitFlightPage({
     affiliateUrl: searchUrl,
     notaExtra: notas.join(" "),
     ctaLabel,
-    alvo: `voo:${o}-${d}`,
+    alvo: `voo:${o}-${d}${datas}`,
   });
 }

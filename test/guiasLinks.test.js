@@ -131,12 +131,12 @@ test("repro: recomendações do roteiro não podem ignorar ida passada nem publi
 
 test("ofertasDoRoteiro so devolve ofertas do mesmo destino", () => {
   for (const g of GUIDE_LIST) {
-    for (const o of ofertasDoRoteiro(g)) {
+    for (const o of ofertasDoRoteiro(g, { data: DATA })) {
       assert.ok(OFFERS.includes(o));
       assert.ok(o.id, "oferta com id para o link");
     }
   }
-  const salvador = ofertasDoRoteiro(GUIDES.salvador);
+  const salvador = ofertasDoRoteiro(GUIDES.salvador, { data: DATA });
   assert.ok(salvador.length >= 1, "ha achado para Salvador nos dados");
   assert.ok(salvador.every((o) => /salvador/i.test(o.cidade || o.destino || "")));
   assert.deepEqual(ofertasDoRoteiro(GUIDES.salvador, { offers: [] }), []);
@@ -188,14 +188,14 @@ test("continuePlanejandoHtml com oferta mostra o card sem inventar preco", () =>
 
 test("ofertaNaCaixaHtml: vazio sem oferta, link para /ofertas/:id com oferta", () => {
   assert.equal(ofertaNaCaixaHtml(GUIDES.salvador, { offers: [] }), "");
-  const html = ofertaNaCaixaHtml(GUIDES.salvador);
+  const html = ofertaNaCaixaHtml(GUIDES.salvador, { data: DATA });
   assert.ok(/href="\/ofertas\/[\w-]+"/.test(html));
 });
 
 test("roteiroStickyCtaHtml: so /ofertas ou /ofertas/:id, textos existentes", () => {
   assert.equal(roteiroStickyCtaHtml(null), "");
   assert.equal(roteiroStickyCtaHtml({ id: "nao-existe" }), "");
-  const comOferta = roteiroStickyCtaHtml(GUIDES.salvador);
+  const comOferta = roteiroStickyCtaHtml(GUIDES.salvador, { data: DATA });
   assert.ok(comOferta.includes('class="guia-sticky-cta"'));
   assert.ok(comOferta.includes("Ver a oferta →"));
   assert.ok(/href="\/ofertas\/[\w-]+"/.test(comOferta));
