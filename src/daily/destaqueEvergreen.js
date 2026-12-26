@@ -67,7 +67,10 @@ export function destaqueEvergreenDoDia(data = new Date(), { catalogo = catalogoD
   const { rota, destino } = catalogo[((indiceDoDia(dia) % n) + n) % n];
   const guia = guiaDaRota(rota) || guiaDoDestino(destino);
   const destaques = [
-    rota.meses ? { rotulo: "Quando ir", texto: rota.meses } : null,
+    // "Quando ir" vem do guia do destino (/destinos/:id), a fonte editorial
+    // da epoca; a rota so preenche quando o destino nao tem o campo. Assim o
+    // destaque nunca contradiz o guia que o proprio card linka.
+    { rotulo: "Quando ir", texto: primeiraFrase(destino.quandoIr) || rota.meses || "" },
     destino.aeroportos ? { rotulo: "Aeroporto", texto: primeiraFrase(destino.aeroportos) } : null,
     destino.passagemBarata ? { rotulo: "Dica de busca", texto: primeiraFrase(destino.passagemBarata) } : null,
   ].filter((x) => x && x.texto);

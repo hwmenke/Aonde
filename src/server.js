@@ -67,6 +67,7 @@ import {
   renderNotFoundPage,
   renderServerErrorPage,
   renderTodayPage,
+  vitrineAtiva,
   renderRegiaoPage,
   renderRotasIndexPage,
   renderRotaPage,
@@ -975,7 +976,18 @@ function handleTodayHtml(res, diaParam) {
     sendHtml(res, 500, renderTodayPage(null, { erro: true }));
     return;
   }
-  sendHtml(res, 200, renderTodayPage(pacote, { aviso }));
+  // Mesma vitrine de /ofertas, no dia mostrado: o fallback evergreen nao pode
+  // dizer que nao ha tarifa conferida no ar se /ofertas tem ofertas ativas.
+  let ofertasAtivas = 0;
+  try {
+    ofertasAtivas = vitrineAtiva(filtrarOfertasReais(publishedLiveOffers()), {
+      hoje: chaveDoDia(new Date()),
+      editoriais: editoriaisPublicas(),
+    }).length;
+  } catch (err) {
+    console.error("[aonde-affiliates] /hoje: falha ao contar ofertas ativas:", err && err.message);
+  }
+  sendHtml(res, 200, renderTodayPage(pacote, { aviso, ofertasAtivas }));
 }
 
 function siteBaseUrl() {

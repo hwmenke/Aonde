@@ -50,7 +50,7 @@ export const ROTAS_EVERGREEN = Object.freeze([
     destino: "EZE",
     intencao: "america-sul",
     destinoId: "buenos-aires",
-    meses: "março a maio e agosto a novembro",
+    meses: "março a maio e setembro a novembro",
     guiaId: "buenosaires",
     resumo:
       "Buenos Aires (Ezeiza) é o clássico curto de fim de semana ou feriado prolongado. Há roteiro de 5 dias no Aonde para combinar com a passagem.",
@@ -97,7 +97,7 @@ export const ROTAS_EVERGREEN = Object.freeze([
     destino: "REC",
     intencao: "nacional",
     destinoId: "recife",
-    meses: "abril a julho (menos chuva no litoral) e setembro a novembro",
+    meses: "setembro a março (mais sol no litoral)",
     guiaId: "portodegalinhas",
     resumo:
       "Recife e Porto de Galinhas são o combo praia + cidade do Nordeste. Há roteiro pronto; a passagem você confere no parceiro.",
@@ -232,7 +232,7 @@ export const ROTAS_EVERGREEN = Object.freeze([
     intencao: "america-sul",
     destinoId: "buenos-aires",
     guiaId: "buenosaires",
-    meses: "março a maio e agosto a novembro",
+    meses: "março a maio e setembro a novembro",
     resumo:
       "Rio–Buenos Aires (Ezeiza) é o pulo internacional curto clássico. Compare no parceiro e abra o roteiro se quiser o dia a dia.",
   },
@@ -381,7 +381,9 @@ export function hrefBuscaParceiro(origem, destino, hoje, pagina = "") {
   const d = String(destino || "").toUpperCase();
   if (!/^[A-Z]{3}$/.test(o) || !/^[A-Z]{3}$/.test(d)) return "";
   const { ida, volta } = datasSugeridas(diaProduto(hoje || new Date()));
-  const params = { origem: o, destino: d, ida, volta };
+  const params = { origem: o, destino: d };
+  // Sem datas validas (dia extremo), a busca abre sem datas; nunca "null".
+  if (ida && volta) Object.assign(params, { ida, volta });
   if (typeof pagina === "string" && /^\/[A-Za-z0-9/_-]{0,80}$/.test(pagina)) params.pagina = pagina;
   return `/saida/voo?${new URLSearchParams(params)}`;
 }

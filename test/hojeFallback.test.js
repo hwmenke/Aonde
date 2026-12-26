@@ -16,6 +16,9 @@ import { destaqueEvergreenDoDia, catalogoDoDestaque } from "../src/daily/destaqu
 import { renderTodayPage } from "../src/render/htmlRenderer.js";
 import { destinoPorId } from "../src/render/destinosEvergreen.js";
 import { fixaRelogio } from "../scripts/test-support/relogio.js";
+import { upsert } from "../src/store/offersStore.js";
+import { eventoPermitido, estatisticasEventos, resetarEventosMemoria } from "../src/analytics/events.js";
+import { datasSugeridas, somarDiasIso } from "../src/flights/consulta.js";
 
 // 3 out 2026: gig-ssa (ida 7 nov) ainda esta no ar.
 const COM_OFERTA = "2026-10-03";
@@ -322,4 +325,109 @@ test("destaque: foto de roteiro de outro lugar nao e rotulada como a cidade (FOR
   assert.match(card, /alt="Foto do roteiro Jericoacoara[^"]*"/);
   assert.match(card, />Roteiro dia a dia: Jericoacoara[^<]*</);
   assert.match(card, /destino=Fortaleza/, "hospedagem continua na cidade de destino do voo");
+});
+
+// ---------------------------------------------------------------------------
+// Revisao Codex (PR #93): regressoes.
+
+test("evento do CTA de /hoje (local hoje) e gravado por POST /api/eventos", async (t) => {
+  fixaRelogio(t, SEM_OFERTA);
+  resetarEventosMemoria();
+  t.after(() => resetarEventosMemoria());
+  const { base, dir } = await withServer(t);
+  const card = cartaoDestaque(await (await fetch(`${base}/hoje`)).text());
+  const m = /class="btn [^"]*hoje-cta-voo"[^>]*data-evento="([^"]+)" data-local="([^"]+)" data-alvo="([^"]+)"/.exec(card);
+  assert.ok(m, "CTA de voo tem data-evento/local/alvo");
+  const corpo = { tipo: m[1], local: m[2], alvo: m[3] };
+  assert.deepEqual(corpo, { tipo: "saida", local: "hoje", alvo: `voo:${destaqueEvergreenDoDia(SEM_OFERTA).origem}-${destaqueEvergreenDoDia(SEM_OFERTA).destino}` });
+  assert.deepEqual(eventoPermitido(corpo), corpo);
+
+  const res = await fetch(`${base}/api/eventos`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(corpo),
+  });
+  assert.equal(res.status, 204);
+  assert.deepEqual(estatisticasEventos(), { gravados: 1, ignorados: 0, duplicados: 0 });
+  const linhas = (await readFile(path.join(dir, "events.jsonl"), "utf8")).split("\n").filter(Boolean).map((l) => JSON.parse(l));
+  assert.equal(linhas.length, 1);
+  assert.equal(linhas[0].local, "hoje");
+  assert.equal(linhas[0].alvo, corpo.alvo);
+});
+
+test("'Quando ir' do destaque nao contradiz o guia do destino (Recife e todo o catalogo)", () => {
+  for (const item of catalogoDoDestaque()) {
+    const d = destaqueEvergreenDoDia(SEM_OFERTA, { catalogo: [item] });
+    const quando = d.destaques.find((x) => x.rotulo === "Quando ir");
+    assert.ok(quando && quando.texto, `${item.destino.id}: tem Quando ir`);
+    assert.ok(item.destino.quandoIr, `${item.destino.id}: guia tem quandoIr`);
+    assert.ok(
+      item.destino.quandoIr.startsWith(quando.texto),
+      `${item.destino.id}: "${quando.texto}" vem do guia /destinos/${item.destino.id}`
+    );
+  }
+  const recife = catalogoDoDestaque().find((c) => c.destino.id === "recife");
+  assert.ok(recife);
+  const texto = destaqueEvergreenDoDia(SEM_OFERTA, { catalogo: [recife] }).destaques.find((x) => x.rotulo === "Quando ir").texto;
+  assert.match(texto, /Setembro–março/);
+  assert.doesNotMatch(texto, /abril a julho \(menos chuva/i);
+  assert.match(recife.rota.meses, /setembro a março/, "rota GRU-REC tambem alinhada ao guia");
+});
+
+test("?dia=9999-12-31: link de voo nunca leva ano 10000 nem volta=null", async (t) => {
+  assert.equal(somarDiasIso("9999-12-31", 30), null);
+  assert.equal(somarDiasIso("9999-12-01", 30), "9999-12-31");
+  assert.equal(somarDiasIso("9999-12-02", 30), null, "estouraria o ano");
+  assert.deepEqual(datasSugeridas("9999-12-31"), { ida: null, volta: null });
+  assert.deepEqual(datasSugeridas("9999-11-26"), { ida: null, volta: null }, "ida valida sem volta valida: nenhuma");
+  assert.deepEqual(datasSugeridas("2027-06-01"), { ida: "2027-07-01", volta: "2027-07-08" });
+
+  fixaRelogio(t, SEM_OFERTA);
+  const { base } = await withServer(t);
+  const html = await (await fetch(`${base}/hoje?dia=9999-12-31`)).text();
+  assert.equal(html.includes("10000-"), false);
+  assert.doesNotMatch(html, /=null|undefined|NaN/);
+  const href = hrefDe(cartaoDestaque(html), "hoje-cta-voo");
+  const voo = new URL(href, "https://aonde.com.br");
+  assert.equal(voo.pathname, "/saida/voo");
+  assert.equal(voo.searchParams.has("ida"), false);
+  assert.equal(voo.searchParams.has("volta"), false);
+  assert.ok(voo.searchParams.get("origem") && voo.searchParams.get("destino"));
+  assert.equal(voo.searchParams.get("pagina"), "/hoje");
+  const saida = await fetch(`${base}${href}`, { redirect: "manual" });
+  assert.ok(saida.status < 500, `saida sem datas nao quebra (${saida.status})`);
+  await saida.text();
+});
+
+test("/hoje nao diz que nao ha tarifa conferida no ar quando /ofertas tem ofertas ativas", async (t) => {
+  fixaRelogio(t, COM_OFERTA);
+  const { base } = await withServer(t);
+  upsert({ id: "gig-ssa", origem: "GIG", destino: "SSA", cidade: "Salvador", status: "rascunho" });
+
+  const ofertas = await (await fetch(`${base}/ofertas`)).text();
+  const n = Number((/(\d+) ofertas? ativas?/.exec(ofertas) || [])[1]);
+  assert.ok(n > 0, "/ofertas tem ofertas ativas");
+
+  const hoje = await (await fetch(`${base}/hoje`)).text();
+  assert.match(hoje, /class="hoje-card hoje-destaque"/, "escolha do dia vazia: cai no destaque");
+  assert.doesNotMatch(hoje, /não há achado com tarifa conferida no ar/);
+  const rotulo = n === 1 ? "1 oferta ativa" : `${n} ofertas ativas`;
+  assert.ok(hoje.includes(`<a href="/ofertas">${rotulo} em /ofertas</a>`), "aponta para as ofertas ativas com a mesma contagem");
+});
+
+test("renderer: sem ofertas ativas a copy de 'nada no ar' continua valendo", () => {
+  const html = renderTodayPage({ dia: SEM_OFERTA, itens: [] }, { ofertasAtivas: 0 });
+  assert.match(html, /Hoje não há achado com tarifa conferida no ar/);
+  const com = renderTodayPage({ dia: SEM_OFERTA, itens: [] }, { ofertasAtivas: 3 });
+  assert.doesNotMatch(com, /não há achado com tarifa conferida no ar/);
+  assert.match(com, /3 ofertas ativas em \/ofertas/);
+});
+
+test("GET /hoje sem nenhuma oferta ativa em /ofertas mantem o aviso honesto", async (t) => {
+  fixaRelogio(t, SEM_OFERTA);
+  const { base } = await withServer(t);
+  const ofertas = await (await fetch(`${base}/ofertas`)).text();
+  assert.doesNotMatch(ofertas, /\b[1-9]\d* ofertas? ativas?/);
+  const hoje = await (await fetch(`${base}/hoje`)).text();
+  assert.match(hoje, /Hoje não há achado com tarifa conferida no ar/);
 });
