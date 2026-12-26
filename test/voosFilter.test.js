@@ -320,6 +320,41 @@ test("GET /voos com lixo e XSS: 200, escapado, filtros desconhecidos ignorados",
   }
 });
 
+// Regressao A01: com o #95 junto, o JSON-LD de /voos referenciava `intencao` fora
+// de escopo e toda a pagina respondia 500.
+for (const [rota, filtro] of [
+  ["/voos", {}],
+  ["/voos?q=LIS", { q: "LIS" }],
+  ["/voos?intencao=internacional", { intencao: "internacional" }],
+  ["/voos?sem_visto=1", { semVisto: true }],
+]) {
+  test(`regressao A01: GET ${rota} responde 200 com HTML completo e JSON-LD valido`, async (t) => {
+    const base = await withServer(t);
+    const r = await fetch(`${base}${rota}`);
+    assert.equal(r.status, 200);
+    assert.match(r.headers.get("content-type"), /^text\/html/);
+    const html = await r.text();
+    assert.match(html, /^<!doctype html>/i);
+    assert.match(html, /<\/html>\s*$/i);
+    assert.match(html, /<h1 class="map-title">Rotas para pesquisar passagem<\/h1>/);
+
+    const esperadas = listarRotas(filtro).map((x) => `${x.origem}-${x.destino}`.toLowerCase());
+    assert.ok(esperadas.length > 0);
+    assert.deepEqual(slugsDosCartoes(html), esperadas);
+
+    // Exatamente um chip ativo, e o da intencao pedida.
+    const ativos = [...html.matchAll(/<a class="chip is-active"[^>]*data-voos-chip="([^"]*)"/g)].map((m) => m[1]);
+    assert.deepEqual(ativos, [filtro.intencao || ""]);
+
+    const blocos = [...html.matchAll(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/g)].map((m) =>
+      JSON.parse(m[1])
+    );
+    assert.ok(blocos.length > 0, "tem bloco JSON-LD");
+    for (const b of blocos) assert.equal(b["@context"], "https://schema.org");
+    assert.ok(blocos.some((b) => b["@type"] === "BreadcrumbList"), "BreadcrumbList presente");
+  });
+}
+
 test("GET /voos: CSP, script externo cacheavel e sem handler inline", async (t) => {
   const base = await withServer(t);
   const r = await fetch(`${base}/voos?regiao=brasil`);
