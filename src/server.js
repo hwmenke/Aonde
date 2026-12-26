@@ -11,6 +11,9 @@
 //   GET  /api/offers/:id          -> oferta ou 404 JSON
 //   POST /api/offers/:id/click    -> registra clique (data/clicks.jsonl) e
 //                                    responde { redirect: affiliate_url }
+//   GET  /api/explorar?origem=&mes=&orcamento=&comparar=... -> destinos por
+//                                    mês, orçamento e origem (mesma consulta
+//                                    da página /explorar)
 //   GET  /saida/voo?origem=&destino= -> interstitial de saida para busca de
 //                                    voo por rota (nao e uma oferta do
 //                                    catalogo); registra clique com id
@@ -70,6 +73,8 @@ import {
   sharedEnhancementScript,
   STYLE_TAG_RE,
 } from "./render/htmlRenderer.js";
+import { renderExplorePage } from "./render/exploradorHtml.js";
+import { consultarExplorador } from "./render/explorador.js";
 import { renderExitFlightPage, montarBuscaAviasales } from "./render/exitFlight.js";
 import { OFFERS as CONTENT_OFFERS, GUIDES } from "./render/aondeContent.js";
 import { ofertaEncerrada, ofertasAtivas } from "./offerDeparture.js";
@@ -830,6 +835,21 @@ function handleTodayHtml(res, diaParam) {
   sendHtml(res, 200, renderTodayPage(pacote, { aviso }));
 }
 
+function consultaExplorar(url) {
+  return consultarExplorador(url.searchParams, {
+    hoje: new Date(),
+    offers: offersParaEscolha(listOffers(), CONTENT_OFFERS),
+  });
+}
+
+function handleExplorarApi(res, url) {
+  const { filtros, total, resultados, comparacao, aviso, origens } = consultaExplorar(url);
+  // Pedido de admin já chega com "private, no-store", e o cabeçalho passado ao
+  // writeHead venceria o do setHeader.
+  const cache = res.hasHeader("Cache-Control") ? {} : { "Cache-Control": "public, max-age=300" };
+  sendJson(res, 200, { ok: true, filtros, total, resultados, comparacao, aviso, origens }, cache);
+}
+
 function siteBaseUrl() {
   // Fonte unica: config.siteUrl (o renderer usa a mesma para canonical/og:url).
   return getConfig().siteUrl;
@@ -956,6 +976,7 @@ function handleSitemap(res) {
     { loc: "/ofertas" },
     { loc: "/guias" },
     { loc: "/mapa" },
+    { loc: "/explorar" },
     { loc: "/ajuda" },
     { loc: "/cancelamentos" },
     { loc: "/privacidade" },
@@ -1395,6 +1416,10 @@ export function createServer() {
         sendHtml(res, 200, renderMapPage({ apiKey: getConfig().googleMaps.apiKey }));
         return;
       }
+      if (publicRead && pathname === "/explorar") {
+        sendHtml(res, 200, renderExplorePage(consultaExplorar(url)));
+        return;
+      }
       if (publicRead && pathname === "/guias") {
         sendHtml(
           res,
@@ -1464,6 +1489,15 @@ export function createServer() {
 
       if (method === "GET" && pathname === "/api/offers") {
         handleListOffers(req, res, url);
+        return;
+      }
+
+      if (pathname === "/api/explorar") {
+        if (!publicRead) {
+          sendJson(res, 405, { error: "Método não permitido; use GET ou HEAD." }, { Allow: "GET, HEAD" });
+          return;
+        }
+        handleExplorarApi(res, url);
         return;
       }
 

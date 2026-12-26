@@ -299,6 +299,8 @@ function mapsDirUrl(pontos) {
 // de importacao com sparkline.js). Reexportados para nao quebrar quem
 // ja importava daqui.
 export { escapeHtml, formatBRL };
+// Moldura do site para páginas que moram em módulo próprio (exploradorHtml.js).
+export { htmlDocument, siteFooter, resilientImg };
 
 // ---------------------------------------------------------------------------
 // Placeholder de imagem (SVG "image-slot") + <img> resiliente
@@ -1279,6 +1281,7 @@ function siteHeader() {
     `<a href="${escapeHtml(hotellookSearch())}" target="_blank" rel="noopener sponsored" title="Abre o site do parceiro Hotellook em nova aba">Hotéis <span class="nav-ext" aria-hidden="true">↗</span></a>` +
     `<a href="/guias">Guias de destino</a>` +
     `<a href="/mapa">Mapa</a>` +
+    `<a href="/explorar" title="Escolher o destino por mês e orçamento">Onde ir</a>` +
     `<a href="/salvos">Salvos</a>` +
     `</nav>` +
     `<div class="site-header-right">` +
@@ -1778,6 +1781,7 @@ function searchCardHtml({ valores = {}, erros = [], buscaAoVivo = false, hoje } 
     `<span><i></i>Parcelamento e Pix, quando o parceiro oferece, aparecem no site dele</span>` +
     (waHref("x") ? `<span><i></i>Atendimento humano por WhatsApp</span>` : "") +
     `</div>` +
+    `<p class="search-explorar">Ainda não sabe para onde ir? <a href="/explorar">Escolha pelo mês e pelo orçamento →</a></p>` +
     `</section>`
   );
 }
@@ -3147,7 +3151,7 @@ export function renderGuidesIndexPage({ regiao = "", estilo = "" } = {}) {
     `<section class="wrap map-head"><p class="eyebrow eyebrow--green">Revista Aonde</p>` +
     `<h1 class="map-title">Roteiros prontos, dia a dia</h1>` +
     `<p class="map-sub">${escapeHtml(GUIDE_LIST.length)} destinos com roteiro de 5 dias na ordem certa e um bom restaurante para cada dia. Escolha o seu.</p>` +
-    `<p class="map-sub map-sub--links">Já sabe para onde quer ir? Veja os <a href="/ofertas">achados de passagem</a> ou a <a href="/hoje">escolha do dia</a>.</p>` +
+    `<p class="map-sub map-sub--links">Em dúvida entre dois ou três? <a href="/explorar">Compare por mês e orçamento</a>. Já sabe para onde quer ir? Veja os <a href="/ofertas">achados de passagem</a> ou a <a href="/hoje">escolha do dia</a>.</p>` +
     `<div class="guia-filtros">` +
     `<p class="guia-filtros-k">Estilo</p><div class="chips">${estilos}</div>` +
     `<p class="guia-filtros-k">Região</p><div class="chips">${regioes}</div>` +

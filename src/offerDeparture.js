@@ -134,9 +134,26 @@ function textoDatas(offer) {
   return offer.datas || offer.datas_sugeridas || "";
 }
 
-/** True quando a ida ja passou (estritamente antes de hoje). */
+/**
+ * Ida informada com ano (`ida` ou `dataIda`, "AAAA-MM-DD" com ou sem hora), ou
+ * null. Vale o dia escrito: a ida e um dia de calendario no aeroporto de saida.
+ */
+export function idaExplicita(offer) {
+  if (!offer || typeof offer !== "object") return null;
+  for (const valor of [offer.ida, offer.dataIda]) {
+    const m = /^(\d{4})-(\d{2})-(\d{2})(?:[T ]|$)/.exec(typeof valor === "string" ? valor.trim() : "");
+    const iso = m && isoDate(Number(m[1]), Number(m[2]), Number(m[3]));
+    if (iso) return iso;
+  }
+  return null;
+}
+
+/**
+ * True quando a ida ja passou (estritamente antes de hoje). A ida com ano manda;
+ * o ano so e inferido de `datas` quando ela falta.
+ */
 export function ofertaEncerrada(offer, hoje = new Date()) {
-  const ida = dataIdaIso(textoDatas(offer), hoje);
+  const ida = idaExplicita(offer) || dataIdaIso(textoDatas(offer), hoje);
   if (!ida) return false;
   return ida < diaProduto(hoje);
 }
