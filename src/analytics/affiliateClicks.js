@@ -200,6 +200,23 @@ function dataValida(d) {
   return d instanceof Date && !Number.isNaN(d.getTime());
 }
 
+/**
+ * Date valida a partir de Date, string parseavel (ISO) ou epoch-ms finito.
+ * Qualquer outra coisa (ou instante invalido) → null.
+ */
+function comoData(v) {
+  if (v instanceof Date) return dataValida(v) ? v : null;
+  if (typeof v === "number") {
+    if (!Number.isFinite(v)) return null;
+  } else if (typeof v === "string") {
+    if (!v.trim()) return null;
+  } else {
+    return null;
+  }
+  const d = new Date(typeof v === "string" ? v.trim() : v);
+  return dataValida(d) ? d : null;
+}
+
 function instantesDosCliques(linhas) {
   const out = [];
   for (const c of linhas) {
@@ -222,12 +239,15 @@ function contarEntre(instantes, desdeMs, ateMs, incluirFim = false) {
  * instante fim-7d cai so na atual, sem contagem dupla.
  */
 function tendenciaDe(instantes, agora, { fimExclusivo = false } = {}) {
-  const fim = dataValida(agora) ? agora.getTime() : Date.now();
+  const ref = comoData(agora);
+  const fim = ref ? ref.getTime() : Date.now();
   const meio = fim - 7 * DIA_MS;
   const inicio = fim - 14 * DIA_MS;
   const atual = contarEntre(instantes, meio, fim, !fimExclusivo);
   const anterior = contarEntre(instantes, inicio, meio);
-  const variacaoPct = anterior === 0 ? null : Math.round(((atual - anterior) / anterior) * 1000) / 10;
+  // Escala inteira antes de dividir: (delta / anterior) * 1000 perde precisao
+  // (203/400 → 507.49999… → 50.7 em vez de 50.8).
+  const variacaoPct = anterior === 0 ? null : Math.round(((atual - anterior) * 1000) / anterior) / 10;
   return {
     atual,
     anterior,
@@ -258,12 +278,14 @@ const ordenarDesc = (a, b) => b[1] - a[1] || a[0].localeCompare(b[0]);
  *   tendencia7d: ReturnType<typeof tendencia7Dias> }}
  */
 export function resumoSemanal({ desde, ate, agora } = {}) {
-  const agoraExplicito = dataValida(agora);
-  const ref = agoraExplicito ? agora : new Date();
+  // agora aceita Date, string ISO ou epoch-ms (como antes da tendencia7d).
+  const agoraData = comoData(agora);
+  const agoraExplicito = agoraData !== null;
+  const ref = agoraData || new Date();
   const start = dataValida(desde) ? desde : inicioSemanaIso(ref);
   let end = dataValida(ate) ? ate : null;
   // Tendencia: agora explicito vence; so `ate` explicito ancora no fim da janela.
-  const refTendencia = agoraExplicito ? agora : end || ref;
+  const refTendencia = agoraExplicito ? agoraData : end || ref;
   // Ancorada no `ate` (semiaberto), o fim fica exclusivo como no total.
   const tendenciaFimExclusivo = !agoraExplicito && Boolean(end);
   if (!end) {

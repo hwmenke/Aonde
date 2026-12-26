@@ -16,7 +16,7 @@ import {
   resumoSemanal,
   registrarCliqueAfiliado,
 } from "../src/analytics/affiliateClicks.js";
-import { avaliarSaudeOfertas, saudeOfertasAtual, diaIsoValido } from "../src/analytics/offerFreshness.js";
+import { avaliarSaudeOfertas, saudeOfertasAtual, diaIsoValido, referenciaValida } from "../src/analytics/offerFreshness.js";
 
 const execFileP = promisify(execFile);
 const RAIZ = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -267,7 +267,8 @@ test("resumoSemanal: ate explicito sem agora ancora a tendencia no fim da janela
 // ---------------------------------------------------------------------------
 // avaliarSaudeOfertas
 
-const pub = (id, ida, extra = {}) => ({ id, status: "publicada", origem: "GRU", destino: "LIS", ida, ...extra });
+// Store real como /ofertas exige (filtrarOfertasReais): rota + preco.
+const pub = (id, ida, extra = {}) => ({ id, status: "publicada", origem: "GRU", destino: "LIS", preco_centavos: 150000, ida, ...extra });
 
 test("avaliarSaudeOfertas: ok com >= 7 dias", () => {
   const r = avaliarSaudeOfertas({
@@ -321,7 +322,7 @@ test("avaliarSaudeOfertas: empty sem ativas (e sem nada)", () => {
 
 test("avaliarSaudeOfertas: ativas sem data de ida -> diasAteEsvaziar null, status ok", () => {
   const r = avaliarSaudeOfertas({
-    storeOffers: [{ id: "x", status: "publicada", origem: "GRU", destino: "LIS" }],
+    storeOffers: [{ id: "x", status: "publicada", origem: "GRU", destino: "LIS", preco_centavos: 150000 }],
     hoje: "2026-10-01",
   });
   assert.equal(r.ativas, 1);
@@ -332,7 +333,7 @@ test("avaliarSaudeOfertas: ativas sem data de ida -> diasAteEsvaziar null, statu
 
 test("avaliarSaudeOfertas: ativa sem data + datada perto de acabar -> nao avisa esvaziamento falso", () => {
   const r = avaliarSaudeOfertas({
-    storeOffers: [pub("a", "2026-10-02"), { id: "x", status: "publicada", origem: "GRU", destino: "LIS" }],
+    storeOffers: [pub("a", "2026-10-02"), { id: "x", status: "publicada", origem: "GRU", destino: "LIS", preco_centavos: 150000 }],
     hoje: "2026-10-01",
   });
   assert.equal(r.ativas, 2);
@@ -374,13 +375,24 @@ test("diaIsoValido", () => {
   }
 });
 
-test("avaliarSaudeOfertas: so conta store publicada e respeita bloqueio editorial", () => {
+test("avaliarSaudeOfertas: como /ofertas, store publicada real substitui o catalogo editorial", () => {
   const r = avaliarSaudeOfertas({
     storeOffers: [pub("a", "2026-10-10"), { id: "b", status: "rascunho", ida: "2026-10-10" }],
     editoriais: [{ id: "b", ida: "2026-12-01" }, { id: "c", ida: "2026-11-01" }],
     hoje: "2026-10-01",
   });
-  assert.equal(r.total, 2);
+  assert.equal(r.total, 1);
+  assert.equal(r.ativas, 1);
+  assert.equal(r.ultimaIdaAtiva, "2026-10-10");
+});
+
+test("avaliarSaudeOfertas: sem store publicada, editorial sem os ids bloqueados por rascunho", () => {
+  const r = avaliarSaudeOfertas({
+    storeOffers: [{ id: "b", status: "rascunho", ida: "2026-10-10" }],
+    editoriais: [{ id: "b", ida: "2026-12-01" }, { id: "c", ida: "2026-11-01" }],
+    hoje: "2026-10-01",
+  });
+  assert.equal(r.total, 1);
   assert.equal(r.ultimaIdaAtiva, "2026-11-01");
 });
 
@@ -553,4 +565,183 @@ test("CLI cliques-semana.js --json e modo legivel", async (t) => {
   assert.match(texto, /Por tipo de página/);
   assert.match(texto, /\/voos\/gru-mco/);
   assert.match(texto, /Frescor do feed/);
+});
+
+// ---------------------------------------------------------------------------
+// Regressoes (review do PR #94)
+
+test("resumoSemanal/tendencia7Dias: agora aceita Date, string ISO e epoch-ms", async (t) => {
+  const dir = await withData(t);
+  await gravarCliques(dir, [{ ts: "2026-06-10T10:00:00Z", page: "/voos" }]);
+  const iso = "2026-06-10T12:00:00Z";
+  for (const agora of [new Date(iso), iso, ` ${iso} `, Date.parse(iso)]) {
+    const r = resumoSemanal({ agora });
+    assert.equal(r.semana, "2026-W24", `agora=${JSON.stringify(agora)}`);
+    assert.equal(r.total, 1, `agora=${JSON.stringify(agora)}`);
+    assert.equal(r.tendencia7d.atual, 1);
+    assert.equal(r.tendencia7d.janelaAtual.ate, new Date(iso).toISOString());
+    assert.equal(tendencia7Dias({ agora }).janelaAtual.ate, new Date(iso).toISOString());
+  }
+  // Lixo / instante invalido continua caindo para o relogio, sem NaN.
+  for (const agora of ["lixo", Number.NaN, Infinity, new Date("x")]) {
+    assert.doesNotMatch(JSON.stringify(resumoSemanal({ agora })), /NaN|Invalid/);
+  }
+});
+
+test("tendencia7Dias: variacaoPct sem erro de ponto flutuante (203/400 = 50.75 -> 50.8)", async (t) => {
+  const dir = await withData(t);
+  await gravarCliques(dir, [...repetir(603, { ts: DIAS(1) }), ...repetir(400, { ts: DIAS(10) })]);
+  const r = tendencia7Dias({ agora: AGORA });
+  assert.equal(r.atual, 603);
+  assert.equal(r.anterior, 400);
+  assert.equal(r.delta, 203);
+  assert.equal(r.variacaoPct, 50.8);
+  assert.equal(resumoSemanal({ agora: AGORA }).tendencia7d.variacaoPct, 50.8);
+});
+
+test("referenciaValida: prefixo AAAA-MM-DD de instante completo e conferido no calendario", (t) => {
+  assert.equal(referenciaValida("2026-02-28T12:00:00Z"), true);
+  assert.equal(referenciaValida("2028-02-29T12:00:00Z"), true);
+  for (const v of ["2026-02-30T12:00:00Z", "2026-02-29T00:00:00-03:00", "2026-04-31 10:00", "2026-13-01T00:00:00Z"]) {
+    assert.equal(referenciaValida(v), false, v);
+  }
+  const original = process.env.NOW;
+  process.env.NOW = "2026-10-01";
+  t.after(() => {
+    if (original === undefined) delete process.env.NOW;
+    else process.env.NOW = original;
+  });
+  // Nunca rola para 2026-03-02: cai para a proxima fonte valida.
+  assert.equal(avaliarSaudeOfertas({ agora: "2026-02-30T12:00:00Z" }).hoje, "2026-10-01");
+  process.env.NOW = "2026-02-30T12:00:00Z";
+  assert.notEqual(avaliarSaudeOfertas({}).hoje, "2026-03-02");
+});
+
+test("CLI check-freshness.js: NOW instante com dia inexistente -> exit 2; instante valido passa", async (t) => {
+  const dir = await withData(t);
+  await assert.rejects(
+    rodar("check-freshness.js", ["--json"], dir, { NOW: "2026-02-30T12:00:00Z" }),
+    (err) => err.code === 2
+  );
+  const ok = JSON.parse(await rodar("check-freshness.js", ["--json"], dir, { NOW: "2026-02-28T12:00:00Z" }));
+  assert.equal(ok.hoje, "2026-02-28");
+});
+
+test("CLI cliques-semana.js --json em pipe > 64 KiB sai inteiro (JSON valido)", async (t) => {
+  const dir = await withData(t);
+  const ts = new Date().toISOString();
+  const cliques = Array.from({ length: 2580 }, (_, i) => ({ ts, page: `/voos/pagina-de-teste-${String(i).padStart(5, "0")}` }));
+  await gravarCliques(dir, cliques);
+  // Pipe de verdade (64 KiB) com leitor lento: e assim que process.exit()
+  // cortava a saida em 65.536 bytes. execFile drena rapido demais para ver.
+  const { stdout: out } = await execFileP(
+    "sh",
+    ["-c", '"$0" "$1" --json | { sleep 0.5; cat; }', process.execPath, path.join(RAIZ, "scripts", "cliques-semana.js")],
+    { cwd: RAIZ, env: { ...process.env, AONDE_DATA_DIR: dir }, maxBuffer: 16 * 1024 * 1024 }
+  );
+  assert.ok(Buffer.byteLength(out) > 65_536, `saida de ${Buffer.byteLength(out)} bytes`);
+  const r = JSON.parse(out);
+  assert.equal(r.total, 2580);
+  assert.equal(Object.keys(r.porPagina).length, 2580);
+});
+
+// Mesmas regras de /ofertas: rascunho bloqueia editorial, store publicada
+// substitui o catalogo, ano inferido pelo created_at, store corrompido.
+const DIA_REVIEW = "2026-12-26";
+
+async function comStore(t, offers) {
+  const dir = await withData(t);
+  await writeFile(path.join(dir, "offers.json"), typeof offers === "string" ? offers : JSON.stringify(offers), "utf8");
+  return dir;
+}
+
+test("saudeOfertasAtual: rascunho bloqueia a oferta editorial de mesmo id (como /ofertas/:id = 404)", async (t) => {
+  const livre = (await withData(t), saudeOfertasAtual({ hoje: DIA_REVIEW }));
+  // Sanidade do cenario: sem o rascunho, gru-mco (10–24 jan) seria a unica ativa.
+  assert.equal(livre.ativas, 1);
+  assert.equal(livre.ultimaIdaAtiva, "2027-01-10");
+
+  await comStore(t, [{ id: "gru-mco", status: "rascunho" }]);
+  const r = saudeOfertasAtual({ hoje: DIA_REVIEW });
+  assert.equal(r.ativas, 0);
+  assert.equal(r.status, "empty");
+  assert.equal(r.diasAteEsvaziar, 0);
+  assert.equal(r.ultimaIdaAtiva, null);
+});
+
+test("saudeOfertasAtual: store publicada encerrada esvazia o feed (editorial nao entra, como /ofertas)", async (t) => {
+  await comStore(t, [
+    { id: "gru-lis", status: "publicada", origem: "GRU", destino: "LIS", preco_centavos: 184700, ida: "2026-12-25" },
+  ]);
+  const r = saudeOfertasAtual({ hoje: DIA_REVIEW });
+  assert.equal(r.ativas, 0);
+  assert.equal(r.expiradas, 1);
+  assert.equal(r.total, 1);
+  assert.equal(r.status, "empty");
+});
+
+test("saudeOfertasAtual: ano da ida do store vem do created_at (como /ofertas)", async (t) => {
+  await comStore(t, [
+    {
+      id: "gru-rec",
+      status: "publicada",
+      origem: "GRU",
+      destino: "REC",
+      preco_centavos: 58700,
+      datas_sugeridas: "10–12 ago",
+      created_at: "2026-07-25T10:00:00Z",
+    },
+  ]);
+  const r = saudeOfertasAtual({ hoje: DIA_REVIEW });
+  assert.equal(r.ativas, 0);
+  assert.equal(r.expiradas, 1);
+  assert.equal(r.status, "empty");
+});
+
+test("saudeOfertasAtual: store corrompido nao cai para o catalogo editorial", async (t) => {
+  await comStore(t, "{invalid");
+  assert.throws(() => saudeOfertasAtual({ hoje: DIA_REVIEW }));
+});
+
+test("HTTP: store corrompido -> saude-ofertas 503 como /api/health, sem vazar caminho", async (t) => {
+  const { base, dir } = await withServer(t);
+  await writeFile(path.join(dir, "offers.json"), "{invalid", "utf8");
+  const saude = await fetch(`${base}/api/metricas/saude-ofertas`);
+  assert.equal(saude.status, 503);
+  const texto = await saude.text();
+  assert.ok(!texto.includes(dir));
+  assert.equal(JSON.parse(texto).ok, false);
+  assert.equal(saude.headers.get("cache-control"), "no-store");
+  const health = await fetch(`${base}/api/health`);
+  assert.equal(health.status, 503);
+});
+
+test("HTTP: saude-ofertas e /api/health contam exatamente o que /ofertas mostra", async (t) => {
+  const { base, dir } = await withServer(t);
+  const hoje = new Date();
+  const futura = new Date(hoje.getTime() + 30 * 86_400_000).toISOString().slice(0, 10);
+  const cenarios = [
+    [],
+    [{ id: "gru-mco", status: "rascunho" }],
+    [{ id: "gru-lis", status: "publicada", origem: "GRU", destino: "LIS", preco_centavos: 184700, ida: "2000-01-01" }],
+    [
+      { id: "gru-lis", status: "publicada", origem: "GRU", destino: "LIS", preco_centavos: 184700, ida: futura },
+      { id: "gru-x", status: "publicada", origem: "GRU", destino: "REC", preco_centavos: 58700, ida: "2000-01-01" },
+      { id: "sem-preco", status: "publicada", origem: "GRU", destino: "SSA", ida: futura },
+    ],
+  ];
+  for (const offers of cenarios) {
+    await writeFile(path.join(dir, "offers.json"), JSON.stringify(offers), "utf8");
+    const html = await (await fetch(`${base}/ofertas`)).text();
+    const m = /<span class="feed-count">(\d+) ofertas? ativas?<\/span>/.exec(html);
+    assert.ok(m, "contagem do feed na pagina");
+    const naPagina = Number(m[1]);
+    const saude = await (await fetch(`${base}/api/metricas/saude-ofertas`)).json();
+    const health = await (await fetch(`${base}/api/health`)).json();
+    const rotulo = JSON.stringify(offers.map((o) => o.id));
+    assert.equal(saude.ativas, naPagina, `saude-ofertas ${rotulo}`);
+    assert.equal(health.feed.activeCount, naPagina, `health ${rotulo}`);
+    assert.equal(health.feed.empty, naPagina === 0);
+    assert.equal(health.feed.status === "empty", naPagina === 0);
+  }
 });

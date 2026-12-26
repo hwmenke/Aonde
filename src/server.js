@@ -125,7 +125,7 @@ import {
   rotaDoClique,
   totalSemanaAtual,
 } from "./analytics/affiliateClicks.js";
-import { feedCurado, filtrarOfertasReais } from "./offers/emptyFeed.js";
+import { filtrarOfertasReais } from "./offers/emptyFeed.js";
 import { avaliarSaudeOfertas, saudeOfertasAtual } from "./analytics/offerFreshness.js";
 import { providerStatus } from "./flights/fareProviders.js";
 import { isSafeRedirectUrl, isSafeInternalPath } from "./security/redirect.js";
@@ -441,22 +441,24 @@ function handleHealth(res) {
     });
     return;
   }
-  let feed = { empty: true, activeCount: 0, expiredCount: 0, reason: "sem-publicadas" };
-  let publicadas = [];
-  const hoje = chaveDoDia(new Date());
+  // Mesma regra de /ofertas (offerFreshness → ofertasDoFeed): store inteiro
+  // (rascunho bloqueia o editorial de mesmo id) e, havendo publicadas reais,
+  // so elas. feed.* e status saem da MESMA conta, entao nunca discordam.
+  let saude = null;
   try {
-    publicadas = listOffers({ status: "publicada" });
-    feed = feedCurado(publicadas, CONTENT_OFFERS, hoje);
-  } catch (err) {
-    console.error("[aonde-affiliates] health: falha ao avaliar feed curado:", err && err.message);
-  }
-  // Falha separada: sem saude, o status segue o feed (nunca "empty" com feed cheio).
-  let saude = { status: feed.empty ? "empty" : "ok", diasAteEsvaziar: feed.empty ? 0 : null };
-  try {
-    saude = avaliarSaudeOfertas({ storeOffers: publicadas, editoriais: CONTENT_OFFERS, hoje });
+    saude = avaliarSaudeOfertas({ storeOffers: listOffers(), editoriais: CONTENT_OFFERS, hoje: chaveDoDia(new Date()) });
   } catch (err) {
     console.error("[aonde-affiliates] health: falha ao avaliar saude das ofertas:", err && err.message);
   }
+  const feed = saude
+    ? {
+        empty: saude.ativas === 0,
+        activeCount: saude.ativas,
+        expiredCount: saude.expiradas,
+        reason: saude.ativas > 0 ? null : saude.expiradas > 0 ? "janela-encerrada" : "sem-publicadas",
+      }
+    : { empty: true, activeCount: 0, expiredCount: 0, reason: "sem-publicadas" };
+  if (!saude) saude = { status: "empty", diasAteEsvaziar: 0 };
   const providers = providerStatus();
   sendJson(res, 200, {
     ok: true,

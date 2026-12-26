@@ -2473,6 +2473,27 @@ function precoSignificadoHtml(vm) {
 }
 
 /**
+ * Regra UNICA do feed /ofertas (tambem usada pelo monitor de frescor em
+ * src/analytics/offerFreshness.js, para que /api/metricas/saude-ofertas e
+ * /api/health nunca contem uma oferta que a pagina nao mostra):
+ *   - com ofertas do store (ja publicadas e reais), o feed mostra SO elas;
+ *   - sem nenhuma, cai para o catalogo editorial recebido;
+ *   - ida explicita anterior a hoje sai (viagemAindaVale), e a ida inferida
+ *     do view-model (store: created_at como publicacao) decide o encerramento.
+ * @returns {{ dia: string, live: boolean, fonte: object[], vms: object[], vmsAtivas: object[] }}
+ */
+export function ofertasDoFeed(offers = [], { hoje = "", editoriais = CONTENT_OFFERS } = {}) {
+  const list = Array.isArray(offers) ? offers : [];
+  const dia = typeof hoje === "string" && /^\d{4}-\d{2}-\d{2}$/.test(hoje) ? hoje : "";
+  const live = list.length > 0;
+  const fonte = live ? list : Array.isArray(editoriais) ? editoriais : [];
+  const base = dia ? fonte.filter((offer) => viagemAindaVale(offer, dia)) : fonte;
+  const vms = base.map((offer) => (live ? normalizeLiveOffer(offer) : normalizeContentOffer(offer))).filter(Boolean);
+  const vmsAtivas = dia ? vms.filter((vm) => !ofertaEncerrada(vm, dia)) : vms;
+  return { dia, live, fonte, vms, vmsAtivas };
+}
+
+/**
  * Pagina de OFERTAS (feed) — porta fiel da tela "ofertas" do prototipo.
  * `offers` no shape de producao (toOffer + enrichOfferWithImage); se vazio,
  * usa a curadoria editorial de aondeContent.
@@ -2481,12 +2502,7 @@ export function renderOffersPage(
   offers = [],
   { title = "Ofertas de viagem — Aonde", origem, q = "", tipo = "", naoEncontrada = "", hoje = "", editoriais = CONTENT_OFFERS } = {}
 ) {
-  const list = Array.isArray(offers) ? offers : [];
-  const dia = /^\d{4}-\d{2}-\d{2}$/.test(hoje) ? hoje : "";
-  const fonte = list.length ? list : editoriais;
-  const base = dia ? fonte.filter((offer) => viagemAindaVale(offer, dia)) : fonte;
-  const vms = base.map((offer) => (list.length ? normalizeLiveOffer(offer) : normalizeContentOffer(offer))).filter(Boolean);
-  const vmsAtivas = dia ? vms.filter((vm) => !ofertaEncerrada(vm, dia)) : vms;
+  const { dia, vms, vmsAtivas } = ofertasDoFeed(offers, { hoje, editoriais });
   const tipos = [...new Set(vmsAtivas.map((v) => v.tipo).filter(Boolean))].sort();
   const busca = limparBusca(q);
   const tipoAtivo = tipos.includes(tipo) ? tipo : "";

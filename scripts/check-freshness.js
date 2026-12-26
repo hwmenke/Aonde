@@ -11,7 +11,7 @@
 // Le <AONDE_DATA_DIR>/offers.json (pode nao existir) + catalogo editorial.
 // Nao chama rede. Sem PII.
 
-import { saudeOfertasAtual, diaIsoValido } from "../src/analytics/offerFreshness.js";
+import { saudeOfertasAtual, diaIsoValido, referenciaValida } from "../src/analytics/offerFreshness.js";
 
 const args = process.argv.slice(2);
 const json = args.includes("--json");
@@ -24,37 +24,44 @@ function valorDe(flag) {
   return eq ? eq.slice(flag.length + 1) : undefined;
 }
 
-// Dia inexistente (2026-02-31) ou flag sem valor: erro, nunca o relogio em silencio.
-const now = valorDe("--now");
-if (now !== undefined && !diaIsoValido(now)) {
-  console.error(`--now espera uma data AAAA-MM-DD valida (recebido: ${now || "(vazio)"})`);
-  process.exit(2);
-}
-const envNow = process.env.NOW;
-const envNowOk = (v) => (/^\d{4}-\d{2}-\d{2}$/.test(v.trim()) ? diaIsoValido(v) : Number.isFinite(Date.parse(v)));
-if (now === undefined && envNow !== undefined && envNow.trim() !== "" && !envNowOk(envNow)) {
-  console.error(`NOW invalido (recebido: ${envNow})`);
-  process.exit(2);
+// Sem process.exit(): com stdout em pipe a escrita e assincrona e exit()
+// cortaria o JSON. process.exitCode deixa o Node sair depois do flush.
+function main() {
+  // Dia inexistente (2026-02-31) ou flag sem valor: erro, nunca o relogio em silencio.
+  const now = valorDe("--now");
+  if (now !== undefined && !diaIsoValido(now)) {
+    console.error(`--now espera uma data AAAA-MM-DD valida (recebido: ${now || "(vazio)"})`);
+    return 2;
+  }
+  // NOW aceita dia ou instante ISO; o prefixo AAAA-MM-DD e conferido no
+  // calendario ("2026-02-30T12:00:00Z" nao rola para 2026-03-02).
+  const envNow = process.env.NOW;
+  if (now === undefined && envNow !== undefined && envNow.trim() !== "" && !referenciaValida(envNow)) {
+    console.error(`NOW invalido (recebido: ${envNow})`);
+    return 2;
+  }
+
+  let saude;
+  try {
+    saude = saudeOfertasAtual(now ? { hoje: now } : {});
+  } catch (err) {
+    // Store ilegivel: /ofertas tambem nao renderiza; nunca reporta "ok".
+    console.error("[aonde] check-freshness: falha ao avaliar ofertas:", err && err.message);
+    return 1;
+  }
+
+  if (json) {
+    process.stdout.write(JSON.stringify(saude, null, 2) + "\n");
+  } else {
+    const dias = saude.diasAteEsvaziar === null ? "n/a (ofertas sem data de ida)" : String(saude.diasAteEsvaziar);
+    console.log(`Frescor do feed — ${saude.hoje} (BRT)`);
+    console.log(`Status: ${saude.status.toUpperCase()}`);
+    console.log(`Ofertas: ${saude.ativas} ativas / ${saude.expiradas} encerradas (total ${saude.total}, sem data ${saude.semData})`);
+    console.log(`Ida ativa mais próxima: ${saude.menorIdaAtiva || "—"}`);
+    console.log(`Última ida ativa: ${saude.ultimaIdaAtiva || "—"}`);
+    console.log(`Dias até o feed esvaziar: ${dias}`);
+  }
+  return strict && saude.status !== "ok" ? 1 : 0;
 }
 
-let saude;
-try {
-  saude = saudeOfertasAtual(now ? { hoje: now } : {});
-} catch (err) {
-  console.error("[aonde] check-freshness: falha ao avaliar ofertas:", err && err.message);
-  process.exit(strict ? 1 : 0);
-}
-
-if (json) {
-  console.log(JSON.stringify(saude, null, 2));
-} else {
-  const dias = saude.diasAteEsvaziar === null ? "n/a (ofertas sem data de ida)" : String(saude.diasAteEsvaziar);
-  console.log(`Frescor do feed — ${saude.hoje} (BRT)`);
-  console.log(`Status: ${saude.status.toUpperCase()}`);
-  console.log(`Ofertas: ${saude.ativas} ativas / ${saude.expiradas} encerradas (total ${saude.total}, sem data ${saude.semData})`);
-  console.log(`Ida ativa mais próxima: ${saude.menorIdaAtiva || "—"}`);
-  console.log(`Última ida ativa: ${saude.ultimaIdaAtiva || "—"}`);
-  console.log(`Dias até o feed esvaziar: ${dias}`);
-}
-
-process.exit(strict && saude.status !== "ok" ? 1 : 0);
+process.exitCode = main();
