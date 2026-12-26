@@ -1328,6 +1328,7 @@ function siteFooter({ places, attribution } = {}) {
     `<p>Viagens pelo Brasil e América do Sul, do jeito que você gosta de viajar.</p></div>` +
     `<div class="foot-col"><span class="foot-title">Reservas</span>` +
     `<a href="/resultados">Passagens aéreas</a>` +
+    `<a href="/calendario">Calendário de passagens</a>` +
     // "Hotéis" vai para a busca real de hospedagem (Hotellook), a mesma do
     // menu do topo — nunca para /ofertas, que e lista de PASSAGENS. Carro e
     // seguro ainda nao tem parceiro: marcados "em breve" e SEM link, para nao
@@ -1458,6 +1459,9 @@ export function scriptAssetPath() {
 export function sharedEnhancementScript() {
   return enhancementScript();
 }
+
+// Moldura do site para a página /calendario, que mora em módulo próprio.
+export { htmlDocument as molduraHtml, siteFooter as rodapeHtml };
 
 function styleTag() {
   return `<style>${pageStyles()}</style>`;
