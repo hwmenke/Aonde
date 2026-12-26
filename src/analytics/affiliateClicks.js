@@ -8,11 +8,57 @@ import { appendFileSync, readFileSync, writeFileSync, existsSync } from "node:fs
 import path from "node:path";
 import { resolveDataDir, ensureDir } from "../store/dataDir.js";
 
-const PARCEIROS = new Set(["aviasales", "hurb", "passagens-promo", "awin", "outro"]);
+const PARCEIROS = new Set(["aviasales", "hotellook", "hurb", "passagens-promo", "awin", "outro"]);
 const ALVO_RE = /^[A-Za-z0-9:_-]{1,80}$/;
 const ROTA_RE = /^[A-Z]{3}-[A-Z]{3}$/;
 const PAGINA_RE = /^\/[A-Za-z0-9/_-]{0,80}$/;
 const MAX_LINHAS = 50_000;
+
+// Paginas do site que podem aparecer em porPagina (publico em
+// /api/metricas/cliques). Antes qualquer path do Referer passava — um 404 em
+// /clients/CPF-12345678909 que clicasse "Hotéis" no menu vazava esse path na
+// metrica publica. Agora so secoes conhecidas; o resto vira "" (sem pagina).
+const PAGINAS_EXATAS = new Set([
+  "/",
+  "/hoje",
+  "/home",
+  "/ofertas",
+  "/resultados",
+  "/mapa",
+  "/guias",
+  "/voos",
+  "/destinos",
+  "/ajuda",
+  "/salvos",
+  "/cancelamentos",
+  "/privacidade",
+  "/termos",
+  "/alertas",
+]);
+const PAGINAS_COM_ID = [
+  /^\/ofertas\/[a-z0-9-]{1,60}$/,
+  /^\/guias\/[a-z0-9-]{1,60}$/,
+  /^\/destinos\/[a-z0-9-]{1,60}$/,
+  /^\/regioes\/[a-z0-9-]{1,60}$/,
+  /^\/voos\/[a-z]{3}-[a-z]{3}$/,
+];
+
+/**
+ * True quando `page` e uma pagina conhecida do site (secao fixa ou secao/id
+ * simples, minusculo, sem sequencia longa de digitos — CPF/telefone/pedido).
+ */
+export function paginaPublica(page) {
+  if (typeof page !== "string" || !PAGINA_RE.test(page)) return false;
+  if (PAGINAS_EXATAS.has(page)) return true;
+  if (/\d{6,}/.test(page) || page.replace(/\D/g, "").length >= 6) return false;
+  return PAGINAS_COM_ID.some((re) => re.test(page));
+}
+
+function normalizarPagina(raw) {
+  if (typeof raw !== "string") return "";
+  const p = raw.length > 1 ? raw.replace(/\/+$/, "") || "/" : raw;
+  return paginaPublica(p) ? p : "";
+}
 
 function arquivo() {
   return path.join(resolveDataDir(), "affiliate_clicks.jsonl");
@@ -50,6 +96,7 @@ export function parceiroDoUrl(url) {
   if (host === "tp.media" || host.endsWith(".tp.media") || host.includes("aviasales") || host.includes("jetradar")) {
     return "aviasales";
   }
+  if (host === "hotellook.com" || host.endsWith(".hotellook.com")) return "hotellook";
   if (host.includes("clubehu") || host.includes("hurb")) return "hurb";
   if (host.includes("parceirospromo") || host.includes("passagenspromo") || host.includes("amopromo")) {
     return "passagens-promo";
@@ -73,12 +120,12 @@ export function paginaDoPedido(req, url) {
   const raw =
     (url && typeof url.searchParams?.get === "function" && (url.searchParams.get("pagina") || url.searchParams.get("from"))) ||
     "";
-  if (typeof raw === "string" && PAGINA_RE.test(raw)) return raw;
+  const daQuery = normalizarPagina(raw);
+  if (daQuery) return daQuery;
   const ref = req && (req.headers?.referer || req.headers?.referrer);
   if (!ref || typeof ref !== "string") return "";
   try {
-    const u = new URL(ref);
-    if (PAGINA_RE.test(u.pathname)) return u.pathname;
+    return normalizarPagina(new URL(ref).pathname);
   } catch {
     /* ignore */
   }
@@ -97,8 +144,10 @@ export function registrarCliqueAfiliado(evento, agora = new Date()) {
   if (!PARCEIROS.has(partner)) return { ok: false, motivo: "parceiro" };
   const route = String(evento.route || "");
   if (route && !ROTA_RE.test(route)) return { ok: false, motivo: "rota" };
-  const page = String(evento.page || "");
-  if (page && !PAGINA_RE.test(page)) return { ok: false, motivo: "pagina" };
+  const pageRaw = String(evento.page || "");
+  if (pageRaw && !PAGINA_RE.test(pageRaw)) return { ok: false, motivo: "pagina" };
+  // Path desconhecido nao derruba o clique: so nao vira pagina publica.
+  const page = normalizarPagina(pageRaw);
   const alvo = evento.alvo === undefined || evento.alvo === null ? "" : String(evento.alvo);
   if (alvo && !ALVO_RE.test(alvo)) return { ok: false, motivo: "alvo" };
   const kind = evento.kind === "oferta" || evento.kind === "busca" ? evento.kind : "busca";
@@ -200,7 +249,7 @@ export function resumoSemanal({ desde, ate, agora = new Date() } = {}) {
     total += 1;
     bump(porParceiro, c.partner || "outro");
     if (c.route) bump(porRota, c.route);
-    if (c.page) bump(porPagina, c.page);
+    if (c.page && paginaPublica(c.page)) bump(porPagina, c.page);
     else bump(porPagina, "(sem página)");
   }
   const sortDesc = (obj) =>

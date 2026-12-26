@@ -174,9 +174,10 @@ for (const [nome, render] of [
     assert.match(col, /<a href="\/resultados">Passagens aéreas<\/a>/);
   });
 
-  test(`${nome}: rodape - Hoteis vai para a busca real do parceiro (Hotellook)`, () => {
+  test(`${nome}: rodape - Hoteis vai para a busca do parceiro (Hotellook) via /saida/hotel`, () => {
     const col = reservasColumn(render());
-    assert.match(col, /<a href="https:\/\/search\.hotellook\.com\/[^"]*" target="_blank" rel="noopener sponsored">Hotéis<\/a>/);
+    assert.match(col, /<a href="\/saida\/hotel(\?pagina=[^"]*)?" rel="nofollow">Hotéis<\/a>/);
+    assert.doesNotMatch(col, /hotellook\.com/);
   });
 
   test(`${nome}: rodape - Carros e Seguro sao "em breve" e NAO sao links`, () => {

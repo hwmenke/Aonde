@@ -56,9 +56,9 @@ Abra e confira título + CTA principal:
 | `/` | Hero, busca, ofertas ou prateleira de rotas se houver poucos achados |
 | `/ofertas` | Achados ativos **ou** rotas evergreen se a lista estiver vazia |
 | `/voos` | Índice de rotas **sem preço inventado** |
-| `/voos/gru-mco` | CTA “Ver preço atual no Aviasales” → `/saida/voo?...&pagina=/voos/gru-mco` |
+| `/voos/gru-mco` | CTA “Ver preço atual no Aviasales” → `/saida/voo?...&pagina=/voos/gru-mco` + secundário “Ver hospedagem em Orlando →” → `/saida/hotel?destino=Orlando&pagina=%2Fvoos%2Fgru-mco` |
 | `/destinos` | Índice de guias de planejamento **sem preço inventado** |
-| `/destinos/orlando` | CTA Aviasales com `?pagina=/destinos/orlando` + barra sticky no celular |
+| `/destinos/orlando` | CTA Aviasales com `?pagina=/destinos/orlando` + “Ver hospedagem em Orlando →” (`/saida/hotel`) + barra sticky no celular |
 | `/guias/salvador` | Roteiro + CTA sticky |
 | `/resultados?origem=GRU&destino=SSA&ida=2027-02-10&volta=2027-02-17` | Exemplos rotulados **ou** voos reais se Amadeus estiver configurado |
 | `/alertas` | Formulário de inscrição (rota + preço) / cancelamento |
@@ -76,12 +76,35 @@ curl -s -o /dev/null -w "%{http_code}\n" \
 # esperado: 200
 ```
 
+Clique de hospedagem (Hotellook) — também passa pelo servidor:
+
+```bash
+curl -s -o /dev/null -w "%{http_code}\n" \
+  "http://127.0.0.1:3333/saida/hotel?destino=Orlando&pagina=/destinos/orlando"
+# esperado: 200 (interstitial noindex; botão vai para https://search.hotellook.com/?destination=Orlando)
+# Robôs e pré-carregamentos recebem a página mas NÃO contam clique (vale também para /saida/voo e /saida/:id):
+curl -s -o /dev/null -A "Googlebot/2.1" "http://127.0.0.1:3333/saida/hotel?destino=Lima"
+curl -s -o /dev/null -H "Sec-Purpose: prefetch" "http://127.0.0.1:3333/saida/hotel?destino=Lima"
+# esperado: o total de /api/metricas/cliques não sobe.
+# robots.txt bloqueia as interstitials:
+curl -s http://127.0.0.1:3333/robots.txt | grep -q 'Disallow: /saida/' && echo OK_robots || echo FAIL
+
+# Nenhum link do site vai direto ao Hotellook (só a interstitial /saida/hotel tem o href externo)
+for p in / /ofertas /voos/gru-mco /destinos/orlando /guias/salvador /resultados; do
+  curl -s "http://127.0.0.1:3333$p" | grep -q 'href="https://search.hotellook' && echo "FAIL $p"
+done; echo hotel_links_ok
+
+# Destino malicioso nunca sai do search.hotellook.com (sem Location, CTA genérico)
+curl -s -D - "http://127.0.0.1:3333/saida/hotel?destino=https://evil.com" | grep -iE '^location:|evil\.com' && echo FAIL || echo OK_sem_open_redirect
+```
+
 ### 4.2 Confirmar que gravou
 
 ```bash
 # Agregado da semana (API)
 curl -s http://127.0.0.1:3333/api/metricas/cliques
-# esperado: ok:true, total >= 1, porParceiro.aviasales >= 1, porRota["GRU-MCO"], porPagina["/voos/gru-mco"]
+# esperado: ok:true, total >= 1, porParceiro.aviasales >= 1, porParceiro.hotellook >= 1,
+#           porRota["GRU-MCO"], porPagina["/voos/gru-mco"], porPagina["/destinos/orlando"]
 
 # CLI semanal (mesma fonte)
 AONDE_DATA_DIR=/tmp/aonde-verify node scripts/cliques-semana.js
@@ -127,6 +150,7 @@ node scripts/enviar-digest-semanal.js
 - `/voos/xxx-yyy` → 404.
 - `/destinos/nao-existe` → 404.
 - `/saida/voo` sem origem/destino → 400.
+- `/saida/hotel` sem destino → 200 com a busca genérica `https://search.hotellook.com/` (clique conta como `hotel`).
 - Oferta encerrada → `noindex`, fora do sitemap.
 - Tema claro/escuro: ficha do hero e índice de `/guias` legíveis (texto não some).
 

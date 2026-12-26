@@ -191,7 +191,7 @@ test("bagagem e regras só aparecem como a resposta da busca trouxe", () => {
   const hotel = html.match(/<aside class="res-hotel">[\s\S]*?<\/aside>/);
   assert.ok(hotel);
   assert.match(hotel[0], /Hospedagem em Recife/);
-  assert.match(hotel[0], /destination=Recife/);
+  assert.match(hotel[0], /href="\/saida\/hotel\?destino=Recife&amp;pagina=%2Fresultados"/);
   assert.match(hotel[0], /Datas e hóspedes não vão nesta URL/);
   assert.doesNotMatch(hotel[0], /checkIn|adults=/);
 });
@@ -207,7 +207,7 @@ test("o dia mostra logística só quando o roteiro trouxe, e o plano original fi
   assert.match(dia3, /Dia de piscinas naturais/);
   assert.doesNotMatch(dia3, /Se o tempo mudar|Acessibilidade/);
   const onde = html.slice(html.indexOf('id="onde-ficar"'), html.indexOf('id="onde-ficar"') + 1200);
-  assert.match(onde, /destination=/);
+  assert.match(onde, /href="\/saida\/hotel\?destino=[^"]+&amp;pagina=%2Fguias%2Fportodegalinhas"/);
   assert.match(onde, /Datas e hóspedes não vão nesta URL/);
 });
 

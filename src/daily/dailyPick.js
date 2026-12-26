@@ -21,6 +21,7 @@ import { OFFERS, GUIDES, melhorMesDoGuia } from "../render/aondeContent.js";
 import { cidadeDoIata } from "../render/aeroportos.js";
 import { viagemAindaVale } from "../offers/elegibilidade.js";
 import { ofertaEncerrada } from "../offerDeparture.js";
+import { hrefSaidaOferta } from "../render/saidaOferta.js";
 
 /**
  * Data como "AAAA-MM-DD" no fuso local.
@@ -229,7 +230,7 @@ export function pacoteDoDia(data = new Date(), opts = {}) {
       // encurta o funil de conversao de /hoje (onde o WhatsApp aterra) em um
       // clique. aviasalesUrl e envolvido em tp.media dentro de /saida/{id}.
       const bookable = !!(offer.affiliateUrl || offer.affiliate_url || offer.aviasalesUrl);
-      const href = bookable && offer.id ? `/saida/${offer.id}` : `/ofertas/${offer.id}`;
+      const href = bookable && offer.id ? hrefSaidaOferta(offer.id) : `/ofertas/${offer.id}`;
       return {
         oferta: {
           id: offer.id,
