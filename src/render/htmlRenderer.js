@@ -47,6 +47,7 @@ import { pageStyles } from "./estilos.js";
 import { createHash } from "node:crypto";
 
 import { getConfig } from "../config.js";
+import { hrefSaidaHotel } from "./exitHotel.js";
 import { rotuloAeroporto, cidadeDoIata, opcoesAeroporto } from "./aeroportos.js";
 import { filtrarGuias, hubPorSlug } from "./descoberta.js";
 import { datasSugeridas } from "../flights/consulta.js";
@@ -166,21 +167,6 @@ function ajudaHref(text) {
   return waHref(text) || "/ajuda";
 }
 
-// Marker de afiliado do Travelpayouts (comissao). Vazio => links sem marker
-// (ainda funcionam, so nao rastreiam/monetizam).
-function tpMarker() {
-  try {
-    return (getConfig().travelpayouts && getConfig().travelpayouts.marker) || "";
-  } catch {
-    return "";
-  }
-}
-function withMarker(url) {
-  const m = tpMarker();
-  if (!m) return url;
-  return url + (url.includes("?") ? "&" : "?") + "marker=" + encodeURIComponent(m);
-}
-
 // Principais origens brasileiras para o seletor de origem alteravel.
 // Cobre as maiores cidades e capitais de onde a maioria dos brasileiros voam.
 const BRAZILIAN_ORIGINS = [
@@ -235,13 +221,11 @@ function saidaVooHref(origem, destino, consulta, pagina = "/resultados") {
   }
   return `/saida/voo?${partes.map(([chave, valor]) => `${encodeURIComponent(chave)}=${encodeURIComponent(valor)}`).join("&")}`;
 }
-// Busca de hospedagem no parceiro (Hotellook), com marker de comissao.
-function hotellookSearch(destino) {
-  const base = destino
-    ? `https://search.hotellook.com/?destination=${encodeURIComponent(destino)}`
-    : "https://search.hotellook.com/";
-  return withMarker(base);
-}
+// Hospedagem (Hotellook): todo link do site passa por /saida/hotel, que monta a
+// URL do parceiro no servidor e registra o clique (metrica norte). Ver
+// src/render/exitHotel.js. O link "generico" (menu/rodape) sai sem ?pagina= e o
+// htmlDocument() completa com o path canonico da pagina, quando existe.
+const SAIDA_HOTEL_GENERICA = "/saida/hotel";
 
 // ---------------------------------------------------------------------------
 // Filtros de voo (/resultados) — o "tipo" vem do TITULO do grupo (paradas,
@@ -1126,7 +1110,7 @@ function fontesEditoriaisHtml(g, hoje) {
 function lodgingHtml(g) {
   const cidade = g.breadcrumb || g.titulo || "seu destino";
   const base = guideBaseArea(g);
-  const busca = hotellookSearch(cidade);
+  const busca = hrefSaidaHotel(cidade, g && g.id ? `/guias/${g.id}` : "");
   return (
     `<section class="wrap section" id="onde-ficar">` +
     `<div class="section-head section-head--tight"><h2>Onde ficar</h2>` +
@@ -1141,7 +1125,7 @@ function lodgingHtml(g) {
       : base
         ? `<p class="lodging-base">Fique em <strong>${escapeHtml(base)}</strong> — a base que deixa o roteiro todo a curta distância, com boas opções de pousada e hotel.</p>`
         : `<p class="lodging-base">Escolha uma base central para ficar perto dos pontos deste roteiro.</p>`) +
-    `<a class="btn btn-green" href="${escapeHtml(busca)}" target="_blank" rel="noopener sponsored">Ver hospedagem em ${escapeHtml(cidade)} →</a>` +
+    `<a class="btn btn-green" href="${escapeHtml(busca)}" rel="nofollow">Ver hospedagem em ${escapeHtml(cidade)} →</a>` +
     `<p class="lodging-nota">O link sugere <strong>${escapeHtml(cidade)}</strong>. Datas e hóspedes não vão nesta URL — informe os dois no site do parceiro.</p>` +
     `</div>` +
     `</section>`
@@ -1312,7 +1296,7 @@ function brandPlaneSvg() {
   );
 }
 
-function siteHeader() {
+function siteHeader({ hrefHotel = SAIDA_HOTEL_GENERICA } = {}) {
   return (
     `<header class="site-header">` +
     `<div class="wrap site-header-in">` +
@@ -1325,9 +1309,9 @@ function siteHeader() {
     `<a href="/hoje">A escolha do dia</a>` +
     `<a href="/ofertas" title="Ver os achados de passagem já conferidos pela curadoria">Ofertas</a>` +
     `<a href="/voos" title="Rotas populares para pesquisar preço no parceiro">Rotas</a>` +
-    // "Hotéis" sai do site (Hotellook) — o icone deixa isso visivel antes do
-    // clique, nao so depois de abrir a aba nova.
-    `<a href="${escapeHtml(hotellookSearch())}" target="_blank" rel="noopener sponsored" title="Abre o site do parceiro Hotellook em nova aba">Hotéis <span class="nav-ext" aria-hidden="true">↗</span></a>` +
+    // "Hotéis" leva ao parceiro (Hotellook) passando pelo aviso /saida/hotel —
+    // o icone deixa visivel, antes do clique, que o destino final e externo.
+    `<a href="${escapeHtml(hrefHotel)}" rel="nofollow" title="Busca de hospedagem no parceiro Hotellook (o Aonde avisa antes de você sair)">Hotéis <span class="nav-ext" aria-hidden="true">↗</span></a>` +
     `<a href="/destinos" title="Quando ir, aeroportos e entrada — sem preço inventado">Destinos</a>` +
     `<a href="/guias">Roteiros de 5 dias</a>` +
     `<a href="/mapa">Mapa</a>` +
@@ -1380,11 +1364,11 @@ function siteFooter({ places, attribution } = {}) {
     `<p>Viagens pelo Brasil e América do Sul, do jeito que você gosta de viajar.</p></div>` +
     `<div class="foot-col"><span class="foot-title">Reservas</span>` +
     `<a href="/resultados">Passagens aéreas</a>` +
-    // "Hotéis" vai para a busca real de hospedagem (Hotellook), a mesma do
+    // "Hotéis" vai para a busca real de hospedagem (Hotellook, via /saida/hotel), a mesma do
     // menu do topo — nunca para /ofertas, que e lista de PASSAGENS. Carro e
     // seguro ainda nao tem parceiro: marcados "em breve" e SEM link, para nao
     // levar a lugar nenhum (mesmo padrao visual/semantico do extras da home).
-    `<a href="${escapeHtml(hotellookSearch())}" target="_blank" rel="noopener sponsored">Hotéis</a>` +
+    `<a href="${SAIDA_HOTEL_GENERICA}" rel="nofollow">Hotéis</a>` +
     `<span class="foot-link--soon" aria-disabled="true" title="Em breve">Aluguel de carros</span>` +
     `<span class="foot-link--soon" aria-disabled="true" title="Em breve">Seguro viagem</span>` +
     `</div>` +
@@ -1626,6 +1610,14 @@ function fontePrecoHtml(fonte, isoDate, className, originIata) {
 }
 
 function htmlDocument({ title, body, script, description, jsonld, canonical, image, noindex = false }) {
+  // Menu/rodape: o link generico de hospedagem ganha ?pagina=<path canonico>
+  // para atribuir o clique. Sem canonical, o servidor usa o Referer (mesma
+  // origem) como fallback — ver paginaDoPedido().
+  const hrefHotel = hrefSaidaHotel("", typeof canonical === "string" ? canonical : "");
+  const hotelGenerico = `href="${SAIDA_HOTEL_GENERICA}"`;
+  if (hrefHotel !== SAIDA_HOTEL_GENERICA && typeof body === "string") {
+    body = body.split(hotelGenerico).join(`href="${escapeHtml(hrefHotel)}"`);
+  }
   const desc = description || DEFAULT_DESCRIPTION;
   const t = escapeHtml(title);
   const d = escapeHtml(desc);
@@ -1679,7 +1671,7 @@ ${jsonLdTags(jsonld)}
 <body>
 ${seasons3dHtml()}
 <a class="skip-link" href="#conteudo">Pular para o conteúdo</a>
-${siteHeader()}
+${siteHeader({ hrefHotel })}
 ${body}
 ${script ? `<script>${script}</script>` : ""}
 </body>
@@ -3424,6 +3416,14 @@ export function renderRotasIndexPage({ intencao = "" } = {}) {
   });
 }
 
+// CTA secundario de hospedagem (destinos/rotas): passa por /saida/hotel, que
+// registra o clique. So o nome real da cidade, sem preco nem promessa.
+function lodgingCtaHtml(cidade, pagina) {
+  const nome = String(cidade || "").trim();
+  if (!nome) return "";
+  return `<a class="btn btn-ghost rota-cta-hotel" href="${escapeHtml(hrefSaidaHotel(nome, pagina))}" rel="nofollow">Ver hospedagem em ${escapeHtml(nome)} →</a>`;
+}
+
 export function renderRotaPage(slug, { hoje } = {}) {
   const rota = rotaPorSlug(slug);
   if (!rota) return null;
@@ -3459,8 +3459,9 @@ export function renderRotaPage(slug, { hoje } = {}) {
       ? `<a class="btn btn-ghost" href="${escapeHtml(hrefDestino(destino.id))}">Guia de ${escapeHtml(destino.nome)} →</a> `
       : "") +
     (guia
-      ? `<a class="btn btn-ghost" href="/guias/${escapeHtml(guia.id)}">Ler o roteiro de ${escapeHtml(guia.breadcrumb || guia.titulo)} →</a>`
+      ? `<a class="btn btn-ghost" href="/guias/${escapeHtml(guia.id)}">Ler o roteiro de ${escapeHtml(guia.breadcrumb || guia.titulo)} →</a> `
       : "") +
+    lodgingCtaHtml((destino && destino.nome) || cidadeDoIata(rota.destino), path) +
     `</p>` +
     `<p class="rota-aviso">A reserva é no site do parceiro. O Aonde registra o clique e pode receber comissão, sem custo extra para você.</p>` +
     `</section>` +
@@ -3612,6 +3613,8 @@ export function renderDestinoPage(id, { hoje } = {}) {
     (primeira && hrefRota(primeira.origem, primeira.destino)
       ? `<a class="btn btn-ghost" href="${escapeHtml(hrefRota(primeira.origem, primeira.destino))}">Ver a rota →</a>`
       : `<a class="btn btn-ghost" href="/voos">Ver rotas →</a>`) +
+    " " +
+    lodgingCtaHtml(d.nome, path) +
     `</p>` +
     `<p class="rota-aviso">A reserva é no site do parceiro. O Aonde registra o clique e pode receber comissão, sem custo extra para você. ` +
     `<a href="/alertas">Crie um alerta grátis</a> se quiser aviso quando a tarifa baixar.</p>` +
@@ -4045,7 +4048,7 @@ function hospedagemDaBuscaHtml(rota, consulta) {
   return (
     `<aside class="res-hotel"><h2>Hospedagem em ${escapeHtml(cidade)}</h2>` +
     `<p>${escapeHtml(texto)}</p>` +
-    `<a class="btn btn-ghost" href="${escapeHtml(hotellookSearch(cidade))}" target="_blank" rel="noopener sponsored">Ver hospedagem em ${escapeHtml(cidade)}</a></aside>`
+    `<a class="btn btn-ghost" href="${escapeHtml(hrefSaidaHotel(cidade, "/resultados"))}" rel="nofollow">Ver hospedagem em ${escapeHtml(cidade)}</a></aside>`
   );
 }
 
@@ -4348,6 +4351,60 @@ export function renderExitPage(offer, { affiliateUrl, notaExtra = "", ctaLabel =
   return htmlDocument({
     title: `Indo para ${parceiro} — ${destinoLabel} · Aonde`,
     description: `Você está saindo do Aonde para ${parceiro}, onde a compra de ${destinoLabel} é concluída com as condições do parceiro.`,
+    body,
+    script: enhancementScript(),
+    noindex: true,
+  });
+}
+
+/**
+ * Interstitial de saida para a busca de HOSPEDAGEM no Hotellook
+ * (GET /saida/hotel). Mesmo visual de renderExitPage, com texto de hotel —
+ * sem "passagem"/"voo", sem preco e sem promessa sobre os hoteis.
+ * `searchUrl` e montada no servidor (buildHotellookSearchUrl) e so aponta
+ * para https://search.hotellook.com/.
+ * @param {{ destino?: string, searchUrl: string }} params
+ */
+export function renderExitHotelPage({ destino = "", searchUrl } = {}) {
+  if (!searchUrl || !/^https:\/\//.test(String(searchUrl))) return renderOffersPage([]);
+  const parceiro = "Hotellook";
+  const cidade = String(destino || "");
+  const alvo = cidade ? `hospedagem em ${cidade}` : "hospedagem";
+  const sub = cidade
+    ? `A busca abre sugerindo <strong>${escapeHtml(cidade)}</strong>. Datas e hóspedes não vão neste link — informe os dois no site do parceiro. A reserva e o pagamento são feitos lá; o Aonde não processa pagamento nem faz reserva.`
+    : `Lá você escolhe a cidade, as datas e os hóspedes. A reserva e o pagamento são feitos no site do parceiro; o Aonde não processa pagamento nem faz reserva.`;
+  const body =
+    `<main id="conteudo" tabindex="-1"><section class="wrap exit">` +
+    `<p class="breadcrumb"><a href="/">Início</a> · <span>Hospedagem</span> · <span>Saindo do Aonde</span></p>` +
+    `<div class="exit-card">` +
+    `<p class="eyebrow eyebrow--lime">Redirecionando</p>` +
+    `<h1>Você está indo para ${escapeHtml(parceiro)}</h1>` +
+    `<p class="exit-sub">${sub}</p>` +
+    `<ul class="exit-trust" aria-label="O que o Aonde garante neste passo">` +
+    `<li>Sem taxa do Aonde neste clique</li>` +
+    `<li>A reserva termina no site do parceiro</li>` +
+    `<li>Você pode voltar pelo navegador a qualquer momento</li>` +
+    `</ul>` +
+    `<a class="btn btn-green exit-cta" href="${escapeHtml(searchUrl)}" target="_blank" rel="noopener sponsored nofollow" data-evento="parceiro" data-local="saida" data-alvo="hotel" autofocus>${escapeHtml(`Continuar para ${parceiro} →`)}</a>` +
+    `<p class="exit-fine">Preço, disponibilidade e regras de cancelamento são definidos no site do parceiro e pelos próprios hotéis, não pelo Aonde.</p>` +
+    `</div>` +
+    `<div class="exit-grid">` +
+    `<div class="exit-block"><h2 class="det-h2">O que esperar agora</h2><ol class="exit-steps">` +
+    `<li>Confira datas de entrada e saída, número de hóspedes e o que está incluído antes de pagar.</li>` +
+    `<li>Leia a política de cancelamento da tarifa escolhida — ela muda de hotel para hotel.</li>` +
+    `<li>A confirmação da reserva chega no seu e-mail <strong>direto do parceiro</strong>, não do Aonde. Guarde o número da reserva.</li>` +
+    `</ol></div>` +
+    `<div class="exit-block exit-help"><h2 class="det-h2">Precisa de ajuda?</h2>` +
+    `<p>Dúvida sobre o Aonde antes de sair? Fale com a gente.</p>` +
+    `<a class="btn btn-dark" href="/ajuda">Central de ajuda</a>` +
+    `<p class="exit-help-note">Depois da reserva, alteração, cancelamento e reembolso são com <strong>o parceiro</strong> ou o hotel — só quem processou seu pagamento pode agir sobre ele.</p>` +
+    `</div>` +
+    `</div>` +
+    `</section></main>` +
+    siteFooter();
+  return htmlDocument({
+    title: `Indo para ${parceiro} — ${alvo} · Aonde`,
+    description: `Você está saindo do Aonde para ${parceiro}, onde a busca e a reserva de ${alvo} acontecem com as condições do parceiro.`,
     body,
     script: enhancementScript(),
     noindex: true,

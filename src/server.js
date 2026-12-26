@@ -15,6 +15,9 @@
 //                                    voo por rota (nao e uma oferta do
 //                                    catalogo); registra clique com id
 //                                    "voo:ORIGEM-DESTINO". Ver handleExitFlightHtml.
+//   GET  /saida/hotel?destino=&pagina= -> interstitial de saida para a busca
+//                                    de hospedagem (Hotellook); URL montada no
+//                                    servidor. Ver handleExitHotelHtml.
 //   POST /api/newsletter/subscribe   -> dispara double opt-in (LGPD)
 //   GET  /api/newsletter/confirm     -> confirma opt-in via token
 //   POST /api/newsletter/unsubscribe -> descadastro idempotente
@@ -52,6 +55,7 @@ import {
   renderResultsPage,
   renderMapPage,
   renderExitPage,
+  renderExitHotelPage,
   renderHelpPage,
   renderSalvosPage,
   renderCancelPage,
@@ -75,6 +79,12 @@ import {
   STYLE_TAG_RE,
 } from "./render/htmlRenderer.js";
 import { renderExitFlightPage, montarBuscaAviasales } from "./render/exitFlight.js";
+import {
+  buildHotellookSearchUrl,
+  normalizarDestinoHotel,
+  isHotellookUrl,
+  alvoHotel,
+} from "./render/exitHotel.js";
 import { OFFERS as CONTENT_OFFERS, GUIDES } from "./render/aondeContent.js";
 import { ROTAS_EVERGREEN, hrefRota } from "./render/rotasEvergreen.js";
 import { DESTINOS_EVERGREEN, hrefDestino } from "./render/destinosEvergreen.js";
@@ -374,7 +384,21 @@ function recordClick(id) {
  * Clique de afiliado: legado (clicks.jsonl) + metrica norte (affiliate_clicks.jsonl)
  * com parceiro / rota / pagina. Sem IP nem User-Agent.
  */
+// Robos e pre-carregamentos nao sao cliques de pessoas. Desde que o menu/rodape
+// de TODA pagina aponta para /saida/hotel, um crawler que ignore rel=nofollow
+// inflaria a metrica norte em uma "saida" por pagina visitada. O User-Agent e
+// so consultado aqui, nunca gravado.
+const BOT_UA_RE = /bot\b|bot\/|crawl|spider|slurp|facebookexternalhit|embedly|preview|lighthouse|headlesschrome/i;
+export function pedidoAutomatico(req) {
+  const h = (req && req.headers) || {};
+  const proposito = String(h["sec-purpose"] || h.purpose || h["x-moz"] || "").toLowerCase();
+  if (proposito.includes("prefetch") || proposito.includes("prerender")) return true;
+  const ua = typeof h["user-agent"] === "string" ? h["user-agent"] : "";
+  return BOT_UA_RE.test(ua);
+}
+
 function recordAffiliateClick({ id, partnerUrl, origem, destino, kind, req, url }) {
+  if (pedidoAutomatico(req)) return;
   const alvo = id || "";
   recordClick(alvo);
   const partner = parceiroDoUrl(partnerUrl);
@@ -1061,7 +1085,7 @@ function handleOgImage(res, pathname) {
 }
 
 function handleRobots(res) {
-  const body = `User-agent: *\nAllow: /\nDisallow: /api/\nDisallow: /resultados\nSitemap: ${siteBaseUrl()}/sitemap.xml\n`;
+  const body = `User-agent: *\nAllow: /\nDisallow: /api/\nDisallow: /resultados\nDisallow: /saida/\nSitemap: ${siteBaseUrl()}/sitemap.xml\n`;
   sendText(res, 200, body);
 }
 
@@ -1434,6 +1458,31 @@ function handleExitFlightHtml(req, res, url) {
   );
 }
 
+// Interstitial de saida para a busca de HOSPEDAGEM (Hotellook). Antes os links
+// "Hotéis"/"Ver hospedagem" iam direto ao parceiro e o clique nao era contado
+// na metrica norte. A URL do parceiro e montada AQUI (buildHotellookSearchUrl),
+// nunca lida da querystring: ?destino= so vira o parametro destination= e,
+// se invalido, cai na busca generica. Sem open redirect.
+function handleExitHotelHtml(req, res, url) {
+  const destino = normalizarDestinoHotel(url.searchParams.get("destino") || "");
+  const searchUrl = buildHotellookSearchUrl(destino);
+  // Teto de seguranca: so https://search.hotellook.com/ sai daqui.
+  if (!isHotellookUrl(searchUrl) || !isSafeRedirectUrl(searchUrl)) {
+    sendJson(res, 409, { error: "Não foi possível montar o link de busca de hospedagem." });
+    return;
+  }
+  if (req.method !== "HEAD") {
+    const alvo = alvoHotel(destino);
+    recordAffiliateClick({ id: alvo, partnerUrl: searchUrl, kind: "busca", req, url });
+    try {
+      registrarEvento({ tipo: "saida", local: "saida", alvo });
+    } catch (err) {
+      console.error("[aonde] saída hotel sem evento:", err && err.message);
+    }
+  }
+  sendHtml(res, 200, renderExitHotelPage({ destino, searchUrl }), NOINDEX_HEADERS);
+}
+
 /**
  * Cria o http.Server da API. NAO chama listen — deixa isso a cargo de quem usa
  * (scripts/serve.js na producao; server.listen(0) nos testes).
@@ -1635,6 +1684,11 @@ export function createServer() {
       // "/saida/voo" seria interpretado como id="voo" (oferta inexistente).
       if (publicRead && pathname === "/saida/voo") {
         handleExitFlightHtml(req, res, url);
+        return;
+      }
+      // Idem para "/saida/hotel" (hospedagem no Hotellook).
+      if (publicRead && pathname === "/saida/hotel") {
+        handleExitHotelHtml(req, res, url);
         return;
       }
       const exitMatch = pathname.match(/^\/saida\/([^/]+)$/);

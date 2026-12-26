@@ -8,7 +8,7 @@ import { appendFileSync, readFileSync, writeFileSync, existsSync } from "node:fs
 import path from "node:path";
 import { resolveDataDir, ensureDir } from "../store/dataDir.js";
 
-const PARCEIROS = new Set(["aviasales", "hurb", "passagens-promo", "awin", "outro"]);
+const PARCEIROS = new Set(["aviasales", "hotellook", "hurb", "passagens-promo", "awin", "outro"]);
 const ALVO_RE = /^[A-Za-z0-9:_-]{1,80}$/;
 const ROTA_RE = /^[A-Z]{3}-[A-Z]{3}$/;
 const PAGINA_RE = /^\/[A-Za-z0-9/_-]{0,80}$/;
@@ -50,6 +50,7 @@ export function parceiroDoUrl(url) {
   if (host === "tp.media" || host.endsWith(".tp.media") || host.includes("aviasales") || host.includes("jetradar")) {
     return "aviasales";
   }
+  if (host === "hotellook.com" || host.endsWith(".hotellook.com")) return "hotellook";
   if (host.includes("clubehu") || host.includes("hurb")) return "hurb";
   if (host.includes("parceirospromo") || host.includes("passagenspromo") || host.includes("amopromo")) {
     return "passagens-promo";

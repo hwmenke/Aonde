@@ -132,7 +132,8 @@ test("renderGuidePage tem a seção 'Onde ficar' com a base e CTA de hospedagem"
   const html = renderGuidePage("salvador");
   assert.ok(html.includes("Onde ficar"), "seção de hospedagem");
   assert.ok(html.includes("Ver hospedagem em"), "CTA de hospedagem");
-  assert.ok(/href="https:\/\/search\.hotellook\.com/.test(html), "busca de hospedagem no parceiro");
+  assert.ok(/href="\/saida\/hotel\?destino=Salvador&amp;pagina=%2Fguias%2Fsalvador"/.test(html), "busca de hospedagem passa pela saida rastreada");
+  assert.ok(!/href="https:\/\/search\.hotellook\.com/.test(html), "nenhum link direto ao Hotellook");
   // usa a 'Base do roteiro' do meta do guia (Salvador: Barra ou Rio Vermelho)
   assert.ok(html.includes("Barra ou Rio Vermelho"), "cita a base do roteiro");
 });
