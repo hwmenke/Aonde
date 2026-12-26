@@ -13,10 +13,11 @@
 import { GUIDE_LIST, OFFERS } from "./aondeContent.js";
 import { cidadeDoIata } from "./aeroportos.js";
 import { partesDaTag } from "./guideLinks.js";
-import { formatBRL, formatMoedaExibicao, semAcento } from "./texto.js";
-import { chaveDoDia, dataValida } from "../daily/dailyPick.js";
-import { dataIdaIso, idaExplicita, ofertaEncerrada } from "../offerDeparture.js";
-import { viagemAindaVale } from "../offers/elegibilidade.js";
+import { formatBRL, formatCentavos, formatMoedaExibicao, semAcento } from "./texto.js";
+import { chaveDoDia } from "../daily/dailyPick.js";
+import { dataIdaIso, diaDaIda, idaExplicita, ofertaEncerrada, voltaExplicita } from "../offerDeparture.js";
+import { formatDateRangePtBr } from "../offerAdapter.js";
+import { hrefSaidaOferta, linkAfiliado, moedaDaOferta, tarifaVencida, viagemAindaVale } from "../offers/elegibilidade.js";
 import { somarDiasIso } from "../flights/consulta.js";
 
 export const ORIGEM_REFERENCIA = "GRU";
@@ -55,16 +56,17 @@ const MESES_CURTOS = MESES.map((m) => m.slice(0, 3));
 
 // `iata` é o aeroporto da referência de preço do roteiro (o mesmo código de
 // `opt.destName`; há teste para isso). `proximo` marca quando ele fica em outra
-// cidade e o resto do caminho é por terra.
+// cidade e o resto do caminho é por terra. `acessos` são aeroportos menores, já
+// perto do destino: oferta para eles serve a este roteiro e a nenhum outro.
 const DESTINOS = {
   portodegalinhas: { iata: "REC", proximo: true, estilos: ["praia", "historia"], base: "2 noites em Recife + 2 noites em Porto de Galinhas" },
   salvador: { iata: "SSA", estilos: ["cidade", "historia", "praia"] },
   noronha: { iata: "FEN", estilos: ["praia", "natureza"] },
   rio: { iata: "GIG", estilos: ["cidade", "praia"] },
   bariloche: { iata: "BRC", estilos: ["neve", "natureza"] },
-  chapada: { iata: "SSA", proximo: true, estilos: ["natureza"] },
+  chapada: { iata: "SSA", proximo: true, acessos: ["LEC"], estilos: ["natureza"] },
   foz: { iata: "IGU", estilos: ["natureza"] },
-  jeri: { iata: "FOR", proximo: true, estilos: ["praia", "natureza"] },
+  jeri: { iata: "FOR", proximo: true, acessos: ["JJD"], estilos: ["praia", "natureza"] },
   buenosaires: { iata: "EZE", estilos: ["cidade"] },
   gramado: { iata: "POA", proximo: true, estilos: ["cidade", "natureza"] },
   maceio: { iata: "MCZ", estilos: ["praia"] },
@@ -73,7 +75,7 @@ const DESTINOS = {
   ouropreto: { iata: "CNF", proximo: true, estilos: ["historia", "cidade"] },
   florianopolis: { iata: "FLN", estilos: ["praia"] },
   paraty: { iata: "GIG", proximo: true, estilos: ["historia", "praia", "natureza"] },
-  bonito: { iata: "CGR", proximo: true, estilos: ["natureza"] },
+  bonito: { iata: "CGR", proximo: true, acessos: ["BYO"], estilos: ["natureza"] },
   veadeiros: { iata: "BSB", proximo: true, estilos: ["natureza"] },
   manaus: { iata: "MAO", estilos: ["natureza", "cidade"] },
   cusco: { iata: "CUZ", estilos: ["historia", "natureza"] },
@@ -83,14 +85,12 @@ const DESTINOS = {
 
 const PAISES_VIZINHOS = new Set(["Argentina", "Chile", "Peru", "Uruguai"]);
 
-// Códigos da mesma cidade (ou do mesmo destino final), para casar ofertas.
+// Códigos da mesma cidade, para casar ofertas. Aeroporto de acesso a um destino
+// não entra aqui (Jericoacoara não é Fortaleza): vai em `acessos`, acima.
 const MESMA_CIDADE = [
   ["GRU", "CGH"],
   ["GIG", "SDU"],
   ["EZE", "AEP", "BUE"],
-  ["FOR", "JJD"],
-  ["SSA", "LEC"],
-  ["CGR", "BYO"],
 ];
 
 function mesmaCidadeIata(a, b) {
@@ -105,8 +105,16 @@ export function rotuloCidade(iata) {
 
 // ---- Leitura dos campos do roteiro ---------------------------------------
 
-/** "R$ 1.680" -> 168000. Outra moeda ou texto sem valor -> null. */
+const centavosValidos = (centavos) => Number.isSafeInteger(centavos) && centavos > 0;
+
+/** "R$ 1.680" -> 168000. Outra moeda, texto sem valor ou valor impossível -> null. */
 export function precoEmCentavos(texto) {
+  const centavos = lerReais(texto);
+  return centavosValidos(centavos) ? centavos : null;
+}
+
+/** O número escrito, sem julgar se é um preço possível; null quando não é real. */
+function lerReais(texto) {
   const m = /^R\$\s*(\d{1,3}(?:\.\d{3})+|\d+)(?:,(\d{2}))?$/.exec(String(texto || "").replace(/ /g, " ").trim());
   if (!m) return null;
   return Number(m[1].replace(/\./g, "")) * 100 + Number(m[2] || 0);
@@ -311,70 +319,94 @@ export function hrefSaidaVoo(origem, destino, { ida, volta }) {
 
 // ---- Ofertas ----------------------------------------------------------------
 
-const FOLGA_PUBLICACAO_DIAS = 90;
-
-/**
- * Dia da ida (AAAA-MM-DD), ou null quando a oferta não diz.
- *
- * A ida com ano manda. Sem ela, "10–20 ago" não tem ano, e o mais próximo de
- * hoje engana: meio ano depois da viagem, a oferta velha voltaria como se fosse
- * a do ano seguinte. Por isso o ano sai da publicação, no fuso do produto. A
- * folga é porque `updated_at` pode ser de semanas depois da viagem; com ela, a
- * ida cai entre uns 3 meses antes e uns 9 meses depois da publicação.
- */
-function diaDaIda(oferta, hoje) {
-  const explicita = idaExplicita(oferta);
-  if (explicita) return explicita;
-  const publicada = oferta.publicadoEm || oferta.updated_at;
-  const referencia = publicada && dataValida(publicada) ? somarDiasIso(chaveDoDia(publicada), FOLGA_PUBLICACAO_DIAS) : hoje;
-  return dataIdaIso(oferta.datas || oferta.datas_sugeridas, referencia);
+/** `agora` guarda a hora do pedido: `expires_at` é um instante, não um dia. */
+function ofertaNoAr(oferta, dia, agora) {
+  return !!(oferta && oferta.id) && viagemAindaVale(oferta, dia) && !ofertaEncerrada(oferta, dia) && !tarifaVencida(oferta, agora);
 }
 
-function ofertaNoAr(oferta, hoje) {
-  if (!oferta || !oferta.id || !viagemAindaVale(oferta, hoje) || ofertaEncerrada(oferta, hoje)) return false;
-  const ida = diaDaIda(oferta, hoje);
-  return !ida || ida >= hoje;
+/**
+ * Preço em reais entra em `centavos` e conta para orçamento e ordem. Outra moeda
+ * só aparece como texto. Valor impossível (zero, fração de centavo, estouro) é o
+ * mesmo que não ter preço.
+ */
+function precoDaOferta(oferta) {
+  const moeda = moedaDaOferta(oferta);
+  if (typeof oferta.preco_centavos === "number") {
+    const valido = centavosValidos(oferta.preco_centavos);
+    return {
+      centavos: valido && moeda === "BRL" ? oferta.preco_centavos : null,
+      texto: valido ? formatCentavos(oferta.preco_centavos, moeda) : "",
+    };
+  }
+  const emReais = lerReais(oferta.preco);
+  if (emReais === null) return { centavos: null, texto: formatMoedaExibicao(oferta.preco) };
+  // "R$" no texto com outra moeda no registro: não dá para saber qual vale.
+  const centavos = moeda === "BRL" && centavosValidos(emReais) ? emReais : null;
+  return { centavos, texto: centavos === null ? "" : formatBRL(centavos) };
+}
+
+/**
+ * As datas com ano mandam; o texto guardado só fica quando diz o mesmo que elas
+ * (há registro com "28 fev–04 mar" para uma viagem de 1 a 5 de março).
+ */
+function datasDaOferta(oferta) {
+  const texto = oferta.datas || oferta.datas_sugeridas || "";
+  const ida = idaExplicita(oferta);
+  if (!ida) return texto;
+  const volta = voltaExplicita(oferta);
+  if (!volta || volta < ida) return dataIdaIso(texto, ida) === ida ? texto : formatDateRangePtBr(ida, null);
+  const certo = formatDateRangePtBr(ida, volta);
+  const semZero = (t) => t.replace(/\b0(?=\d)/g, "");
+  return semZero(texto) === semZero(certo) ? texto : certo;
 }
 
 function lerOferta(oferta, { origem, mes }, hoje) {
   const ida = diaDaIda(oferta, hoje);
   const mesDaIda = ida ? Number(ida.slice(5, 7)) : null;
-  const emReais = !oferta.moeda || oferta.moeda === "BRL";
-  const centavos =
-    typeof oferta.preco_centavos === "number"
-      ? emReais && oferta.preco_centavos > 0 ? oferta.preco_centavos : null
-      : precoEmCentavos(oferta.preco);
-  const temParceiro = !!(oferta.affiliate_url || oferta.affiliateUrl || oferta.aviasalesUrl);
+  const preco = precoDaOferta(oferta);
+  const temParceiro = !!(linkAfiliado(oferta) || oferta.aviasalesUrl);
   return {
     id: oferta.id,
     origem: oferta.origem,
     origemRotulo: rotuloCidade(oferta.origem),
     destinoRotulo: rotuloCidade(oferta.destino),
     daSuaOrigem: mesmaCidadeIata(oferta.origem, origem),
-    precoCentavos: centavos,
-    precoTexto: centavos === null ? formatMoedaExibicao(oferta.preco) : formatBRL(centavos),
-    datas: oferta.datas || oferta.datas_sugeridas || "",
+    precoCentavos: preco.centavos,
+    precoTexto: preco.texto,
+    datas: datasDaOferta(oferta),
     mesDaIda,
     // null sem mês escolhido. Com mês, só `true` conta para orçamento e ordem;
     // oferta sem data legível não conta, porque não sabemos se é daquele mês.
     idaNoMes: mes ? mesDaIda === mes : null,
+    // Preço visto numa consulta, sem reserva confirmada no parceiro: aparece
+    // como consulta e não conta para orçamento nem ordem.
+    soConsulta: oferta.aviasalesBuy === false,
+    fontePreco: oferta.fontePreco || oferta.fonte_preco || "",
+    fontePrecoEm: oferta.fontePrecoEm || oferta.fonte_preco_em || "",
     cia: oferta.cia || "",
     erroDeTarifa: !!(oferta.erro || oferta.is_erro_tarifa),
-    href: `/${temParceiro ? "saida" : "ofertas"}/${encodeURIComponent(oferta.id)}`,
+    href: temParceiro ? hrefSaidaOferta(oferta.id) : `/ofertas/${encodeURIComponent(oferta.id)}`,
   };
 }
 
 /**
- * Oferta no ar para o aeroporto: a do mês escolhido vence; depois, a da origem
- * escolhida; depois, a mais barata.
+ * Oferta no ar para o destino: a do mês escolhido vence; depois, a que dá para
+ * reservar; depois, a da origem escolhida; depois, a mais barata.
  */
-function ofertaDoDestino(iata, filtros, hoje, ofertasNoAr) {
+function ofertaDoDestino(destino, filtros, hoje, ofertasNoAr) {
+  const { iata, acessos = [] } = DESTINOS[destino.id];
   const preco = (o) => (o.precoCentavos === null ? Infinity : o.precoCentavos);
   return (
     ofertasNoAr
-      .filter((o) => mesmaCidadeIata(o.destino, iata))
+      .filter((o) => mesmaCidadeIata(o.destino, iata) || acessos.includes(o.destino))
       .map((o) => lerOferta(o, filtros, hoje))
-      .sort((a, b) => b.idaNoMes - a.idaNoMes || b.daSuaOrigem - a.daSuaOrigem || (preco(a) === preco(b) ? 0 : preco(a) - preco(b)))[0] || null
+      .sort(
+        (a, b) =>
+          b.idaNoMes - a.idaNoMes ||
+          a.soConsulta - b.soConsulta ||
+          b.daSuaOrigem - a.daSuaOrigem ||
+          (preco(a) === preco(b) ? 0 : preco(a) - preco(b))
+      )[0] || null
   );
 }
 
@@ -437,7 +469,7 @@ function montarResultado(destino, filtros, hoje, ofertasNoAr) {
   const datas = datasDoDestino(destino, mes, hoje);
   const mesDaIda = Number(datas.ida.slice(5, 7));
   const centavosDoMes = referenciaPorMes[mesDaIda - 1];
-  const oferta = mesmaCidade ? null : ofertaDoDestino(destino.aeroporto.iata, filtros, hoje, ofertasNoAr);
+  const oferta = mesmaCidade ? null : ofertaDoDestino(destino, filtros, hoje, ofertasNoAr);
   return {
     ...publico,
     precoConsiderado: precoConsiderado(destino, mes, oferta),
@@ -465,20 +497,24 @@ function montarResultado(destino, filtros, hoje, ofertasNoAr) {
  * - "mes": a referência do mês escolhido;
  * - "roteiro": sem mês escolhido, o preço em destaque do roteiro;
  * - "oferta": oferta mais barata que a referência, saindo da origem escolhida e,
- *   com mês escolhido, com ida naquele mês. As outras aparecem no cartão, mas
- *   não fazem o destino caber no orçamento.
+ *   com mês escolhido, com ida naquele mês. As outras, e as que são só consulta
+ *   de preço, aparecem no cartão, mas não fazem o destino caber no orçamento.
  */
 function precoConsiderado(destino, mes, oferta) {
   const doMes = mes ? destino.referenciaPorMes[mes - 1] : 0;
   const centavos = doMes || destino.referencia.centavos;
-  if (oferta && oferta.daSuaOrigem && oferta.idaNoMes !== false && oferta.precoCentavos !== null && oferta.precoCentavos < centavos) {
+  if (contaNaBusca(oferta) && oferta.daSuaOrigem && oferta.precoCentavos !== null && oferta.precoCentavos < centavos) {
     return { centavos: oferta.precoCentavos, texto: formatBRL(oferta.precoCentavos), fonte: "oferta" };
   }
   return { centavos, texto: formatBRL(centavos), fonte: doMes ? "mes" : "roteiro" };
 }
 
+function contaNaBusca(oferta) {
+  return !!oferta && oferta.idaNoMes !== false && !oferta.soConsulta;
+}
+
 const menorPreco = (r) => r.precoConsiderado.centavos;
-const pesoDaOferta = (r) => (r.oferta && r.oferta.idaNoMes !== false ? (r.oferta.daSuaOrigem ? 2 : 1) : 0);
+const pesoDaOferta = (r) => (contaNaBusca(r.oferta) ? (r.oferta.daSuaOrigem ? 2 : 1) : 0);
 const minutosOuFim = (r) => r.voo.minutos ?? Number.MAX_SAFE_INTEGER;
 
 const COMPARADORES = {
@@ -490,13 +526,14 @@ const COMPARADORES = {
 
 /**
  * @param {object|URLSearchParams} params filtros crus, como vieram do endereço
- * @param {{hoje?: Date|string, offers?: object[]}} [opts] `offers` já conciliadas
+ * @param {{hoje?: Date|string, offers?: object[]}} [opts] `hoje` pode ser um dia
+ *   ou um instante (com ele, `expires_at` vence na hora certa); `offers` já conciliadas
  *   com o que está guardado (offersParaEscolha); o padrão é o catálogo editorial
  */
 export function consultarExplorador(params = {}, { hoje = new Date(), offers = OFFERS } = {}) {
   const dia = chaveDoDia(hoje);
   const { filtros, avisos } = lerFiltros(params);
-  const ofertasNoAr = (Array.isArray(offers) ? offers : []).filter((o) => ofertaNoAr(o, dia));
+  const ofertasNoAr = (Array.isArray(offers) ? offers : []).filter((o) => ofertaNoAr(o, dia, hoje));
   const todos = CATALOGO.map((d) => montarResultado(d, filtros, dia, ofertasNoAr));
 
   const resultados = todos

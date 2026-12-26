@@ -10,6 +10,7 @@
 import path from "node:path";
 
 import { resolveDataDir, readJsonSafe, writeJsonAtomic } from "./dataDir.js";
+import { idDeOfertaReservado } from "../offers/elegibilidade.js";
 
 function offersFile() {
   return path.join(resolveDataDir(), "offers.json");
@@ -38,6 +39,10 @@ export function upsert(offer) {
 
   let stored;
   if (index === -1) {
+    // Só na criação: registro antigo com esse id ainda pode ser atualizado.
+    if (idDeOfertaReservado(offer.id)) {
+      throw new Error(`upsert: o id "${offer.id}" e reservado para uma rota do site`);
+    }
     stored = { ...offer, created_at: now, updated_at: now };
     all.push(stored);
   } else {

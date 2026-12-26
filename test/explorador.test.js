@@ -6,9 +6,10 @@
 
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import vm from "node:vm";
 
 import {
   CATALOGO,
@@ -24,11 +25,14 @@ import {
   sugerirDatasParaMes,
 } from "../src/render/explorador.js";
 import { renderExplorePage } from "../src/render/exploradorHtml.js";
-import { renderHomePage, renderGuidesIndexPage } from "../src/render/htmlRenderer.js";
-import { GUIDE_LIST } from "../src/render/aondeContent.js";
+import { renderHomePage, renderGuidesIndexPage, renderOfferPage } from "../src/render/htmlRenderer.js";
+import { GUIDE_LIST, OFFERS } from "../src/render/aondeContent.js";
 import { cidadeDoIata } from "../src/render/aeroportos.js";
-import { eventoPermitido } from "../src/analytics/events.js";
+import { eventoPermitido, resetarEventosMemoria } from "../src/analytics/events.js";
 import { ofertaEncerrada } from "../src/offerDeparture.js";
+import { toOffer } from "../src/offerAdapter.js";
+import { viagemAindaVale } from "../src/offers/elegibilidade.js";
+import { upsert } from "../src/store/offersStore.js";
 import { pageStyles } from "../src/render/estilos.js";
 import { createServer } from "../src/server.js";
 
@@ -690,4 +694,519 @@ test("POST /api/eventos grava o clique vindo de /explorar", async () => {
   });
   assert.equal(r.status, 204);
   assert.match(readFileSync(path.join(dir, "events.jsonl"), "utf8"), /"local":"explorar","alvo":"voo:GRU-REC"/);
+});
+
+// ---- Regressões da auditoria do PR #97 (uma por achado) --------------------------------------
+
+/** Registro como o store guarda: centavos, sem `preco` em texto. */
+const guardada = (extra = {}) => ({
+  id: "gru-ssa", status: "publicada", origem: "GRU", destino: "SSA", ida: "2027-03-10", preco_centavos: 30000, ...extra,
+});
+const MARCO_350 = { mes: "3", orcamento: "350" };
+const idsCom = (offer, params = MARCO_350, opts = {}) => ids(consultar(params, { offers: [offer], ...opts })).sort();
+const SO_SALVADOR_E_CHAPADA = ["chapada", "salvador"];
+
+test("achado 1: aeroporto de acesso (JJD, LEC, BYO) não vale como cidade de saída nem para outro roteiro", () => {
+  // Saída por Jericoacoara não é saída por Fortaleza.
+  const deJeri = guardada({ id: "jjd-ssa", origem: "JJD" });
+  const deFortaleza = consultar({ origem: "FOR", ...MARCO_350 }, { offers: [deJeri] });
+  assert.ok(!ids(deFortaleza).includes("salvador"));
+  const salvador = achar(consultar({ origem: "FOR", mes: "3" }, { offers: [deJeri] }), "salvador");
+  assert.equal(salvador.oferta.daSuaOrigem, false);
+  assert.notEqual(salvador.precoConsiderado.fonte, "oferta");
+  assert.equal(achar(consultar({ origem: "SSA" }, { offers: [guardada({ origem: "LEC", destino: "REC" })] }), "portodegalinhas").oferta.daSuaOrigem, false);
+
+  // Destino: cada acesso serve só ao roteiro dele.
+  const comOferta = (destino) => consultar({}, { offers: [guardada({ destino })] }).resultados.filter((r) => r.oferta).map((r) => r.id).sort();
+  assert.deepEqual(comOferta("LEC"), ["chapada"]);
+  assert.deepEqual(comOferta("JJD"), ["jeri"]);
+  assert.deepEqual(comOferta("BYO"), ["bonito"]);
+  assert.deepEqual(comOferta("SSA"), SO_SALVADOR_E_CHAPADA);
+  assert.deepEqual(idsCom(guardada({ destino: "LEC" })), ["chapada"]);
+
+  // Aeroportos da mesma cidade continuam equivalentes.
+  assert.equal(achar(consultar({ origem: "GIG" }, { offers: [guardada({ origem: "SDU" })] }), "salvador").oferta.daSuaOrigem, true);
+});
+
+test("achado 2: tarifa em dólar guarda a moeda, aparece como dólar e não entra no orçamento em reais", () => {
+  const deal = { origin: "GRU", destination: "SSA", price: 300, departDate: "2027-03-10", returnDate: "2027-03-14" };
+  const emDolar = toOffer({ ...deal, currency: "USD" }, { status: "publicada" });
+  assert.equal(emDolar.moeda, "USD");
+  assert.deepEqual(idsCom(emDolar), []);
+  const { oferta: o, precoConsiderado } = achar(consultar({ mes: "3" }, { offers: [emDolar] }), "salvador");
+  assert.equal(o.precoCentavos, null);
+  assert.equal(o.precoTexto, "US$ 300");
+  assert.notEqual(precoConsiderado.fonte, "oferta");
+  assert.doesNotMatch(textoVisivel(pagina({ mes: "3" }, { offers: [emDolar] })), /R\$ 300\b/);
+  // A página da oferta, um clique depois, diz a mesma moeda.
+  assert.match(textoVisivel(renderOfferPage(emDolar)), /US\$ 300/);
+  assert.doesNotMatch(textoVisivel(renderOfferPage(emDolar)), /(?<!U)R\$ 300/);
+  // `currency` cru e código em minúsculas também contam como outra moeda.
+  for (const extra of [{ currency: "EUR" }, { moeda: "usd" }, { preco_centavos: undefined, preco: "R$ 300", moeda: "USD" }]) {
+    assert.deepEqual(idsCom(guardada(extra)), [], JSON.stringify(extra));
+  }
+  // Real explícito e registro antigo sem moeda seguem valendo.
+  for (const extra of [{}, { moeda: "BRL" }]) assert.deepEqual(idsCom(guardada(extra)), SO_SALVADOR_E_CHAPADA);
+  assert.deepEqual(idsCom(toOffer({ ...deal, currency: "BRL" }, { status: "publicada" })), SO_SALVADOR_E_CHAPADA);
+});
+
+test("achado 3: expires_at vence no instante do pedido, não no fim do dia", () => {
+  const offer = guardada({ expires_at: "2026-12-26T14:00:00Z" });
+  const as = (hoje, extra = {}) => idsCom({ ...offer, ...extra }, MARCO_350, { hoje });
+  assert.deepEqual(as(new Date("2026-12-26T15:00:00Z")), []);
+  assert.deepEqual(as("2026-12-26T15:00:00Z"), []);
+  assert.deepEqual(as(new Date("2026-12-26T14:00:00Z")), [], "no instante exato já venceu");
+  assert.deepEqual(as(new Date("2026-12-26T13:59:59Z")), SO_SALVADOR_E_CHAPADA);
+  assert.doesNotMatch(textoVisivel(pagina({ mes: "3" }, { offers: [offer], hoje: new Date("2026-12-26T15:00:00Z") })), /Oferta no ar/);
+  // Só o dia: vale até o fim dele, no fuso do produto.
+  assert.deepEqual(as(new Date("2026-12-27T01:00:00Z"), { expires_at: "2026-12-26" }), SO_SALVADOR_E_CHAPADA);
+  assert.deepEqual(as(new Date("2026-12-27T04:00:00Z"), { expires_at: "2026-12-26" }), []);
+  for (const expires_at of [null, "", "sem data"]) assert.deepEqual(as(new Date("2026-12-26T15:00:00Z"), { expires_at }), SO_SALVADOR_E_CHAPADA);
+});
+
+test("achado 4: published_at (e depois updated_at) dá o ano; vale a primeira data legível", () => {
+  const agosto = guardada({ ida: undefined, datas_sugeridas: "10–20 ago" });
+  const em2027 = (extra) => idsCom({ ...agosto, ...extra }, { mes: "8", orcamento: "350" }, { hoje: "2027-03-20" });
+  const velha = "2026-07-29T08:15:00Z";
+  const nova = "2027-03-01T12:00:00Z";
+  for (const campo of ["publicadoEm", "published_at", "updated_at"]) {
+    assert.deepEqual(em2027({ [campo]: velha }), [], campo);
+    assert.deepEqual(em2027({ [campo]: nova }), SO_SALVADOR_E_CHAPADA, campo);
+  }
+  assert.deepEqual(em2027({ publicadoEm: "sem data", published_at: velha, updated_at: nova }), [], "ilegível passa para a próxima");
+  assert.deepEqual(em2027({ published_at: velha, updated_at: nova }), [], "publicação vem antes da atualização");
+});
+
+test("achado 5: a mesma oferta tem a mesma ida em dezembro e em março, no explorador e na página dela", () => {
+  const offer = guardada({ ida: undefined, datas_sugeridas: "10–20 ago", publicadoEm: "2026-12-20T12:00:00Z" });
+  for (const hoje of ["2026-12-26", "2027-03-01", "2027-08-10"]) {
+    const c = consultar({ mes: "8", orcamento: "350" }, { hoje, offers: [offer] });
+    assert.deepEqual(ids(c).sort(), SO_SALVADOR_E_CHAPADA, hoje);
+    assert.equal(achar(c, "salvador").oferta.mesDaIda, 8);
+    assert.equal(ofertaEncerrada(offer, hoje), false, hoje);
+    assert.doesNotMatch(renderOfferPage(offer, { hoje }), /Esta oferta já encerrou/, hoje);
+  }
+  assert.deepEqual(idsCom(offer, { mes: "8", orcamento: "350" }, { hoje: "2027-08-11" }), []);
+  assert.match(renderOfferPage(offer, { hoje: "2027-08-11" }), /Esta oferta já encerrou/);
+});
+
+test("achado 6: datas de calendário não andam um dia com o servidor em America/Sao_Paulo", () => {
+  const tzAntes = process.env.TZ;
+  try {
+    for (const tz of ["America/Sao_Paulo", "UTC", "Asia/Tokyo"]) {
+      process.env.TZ = tz;
+      const deal = { origin: "GRU", destination: "SSA", price: 300, currency: "BRL", departDate: "2027-03-01", returnDate: "2027-03-05" };
+      const offer = toOffer(deal, { status: "publicada" });
+      assert.equal(offer.datas_sugeridas, "01–05 mar", tz);
+      assert.equal(toOffer({ ...deal, returnDate: null }).datas_sugeridas, "a partir de 01 mar", tz);
+      const texto = textoVisivel(pagina({ mes: "3" }, { offers: [offer] }));
+      assert.match(texto, /saindo de São Paulo \(GRU\) · 01–05 mar/, tz);
+      // Registro já gravado com o texto errado: as datas com ano corrigem.
+      const errada = { ...offer, datas_sugeridas: "28 fev–04 mar" };
+      assert.equal(achar(consultar({ mes: "3" }, { offers: [errada] }), "salvador").oferta.datas, "01–05 mar", tz);
+      const soIda = { ...errada, volta: null };
+      assert.equal(achar(consultar({ mes: "3" }, { offers: [soIda] }), "salvador").oferta.datas, "a partir de 01 mar", tz);
+    }
+  } finally {
+    if (tzAntes === undefined) delete process.env.TZ;
+    else process.env.TZ = tzAntes;
+  }
+});
+
+test("achado 7: cada rota chega ao parceiro com o próprio alvo, sem a deduplicação juntar as duas", async () => {
+  resetarEventosMemoria();
+  const { resultados } = await (await fetch(`${base}/api/explorar?origem=GIG&mes=7`)).json();
+  for (const id of ["salvador", "foz"]) {
+    const html = await (await fetch(base + resultados.find((r) => r.id === id).hrefVoo)).text();
+    const [, tipo, local, alvo] = /data-evento="(parceiro)" data-local="([^"]*)" data-alvo="([^"]*)"/.exec(html);
+    const r = await fetch(`${base}/api/eventos`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ tipo, local, alvo }),
+    });
+    assert.equal(r.status, 204);
+    assert.match(html, /<a href="\/ofertas">voos GIG → /, "a trilha não aponta para uma oferta que não existe");
+  }
+  const gravados = readFileSync(path.join(dir, "events.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l));
+  assert.deepEqual(gravados.filter((ev) => ev.tipo === "parceiro").map((ev) => ev.alvo), ["voo:GIG-SSA", "voo:GIG-IGU"]);
+});
+
+test("achado 8: sem TRAVELPAYOUTS_MARKER, a página de saída não aponta para ela mesma", async () => {
+  const noAr = consultarExplorador({ mes: "9" }, { hoje: "2026-09-12", offers: OFFERS });
+  assert.equal(achar(noAr, "buenosaires").oferta.href, "/saida/gru-eze");
+  const antes = process.env.TRAVELPAYOUTS_MARKER;
+  delete process.env.TRAVELPAYOUTS_MARKER;
+  try {
+    for (const [id, destino] of [["gru-eze", "EZE"], ["gru-fln", "FLN"]]) {
+      const r = await fetch(`${base}/saida/${id}`);
+      assert.equal(r.status, 200);
+      const html = principal(await r.text());
+      assert.doesNotMatch(html, /href="\/saida\//, id);
+      assert.doesNotMatch(html, /Reservar no Aviasales|Ver busca no Aviasales/, id);
+      assert.match(html, new RegExp(`det-buy-cta" href="/resultados\\?origem=GRU&destino=${destino}"`), id);
+      assert.match(html, /link do parceiro para esta oferta está indisponível/, id);
+    }
+    process.env.TRAVELPAYOUTS_MARKER = "marcador";
+    assert.match(await (await fetch(`${base}/saida/gru-eze`)).text(), /tp\.media\/r\?marker=marcador\.gru-eze/);
+  } finally {
+    if (antes === undefined) delete process.env.TRAVELPAYOUTS_MARKER;
+    else process.env.TRAVELPAYOUTS_MARKER = antes;
+  }
+});
+
+// O script da página roda aqui de verdade, sobre um DOM mínimo montado com o HTML
+// do servidor. Cada fetch fica pendente até o teste responder, na ordem que quiser.
+
+const lerAtributos = (tag) =>
+  Object.fromEntries([...tag.matchAll(/([\w-]+)(?:="([^"]*)")?/g)].slice(1).map((m) => [m[1], (m[2] ?? "").replaceAll("&amp;", "&")]));
+
+function elemento(tag) {
+  const attrs = lerAtributos(tag);
+  return {
+    name: attrs.name || "", type: attrs.type || "", value: attrs.value || "", checked: "checked" in attrs, hidden: "hidden" in attrs,
+    getAttribute: (nome) => attrs[nome] ?? null,
+    setAttribute: (nome, valor) => { attrs[nome] = valor; },
+  };
+}
+
+function camposDoFormulario(html) {
+  const selects = [...html.matchAll(/<select[^>]*name="([^"]+)">([\s\S]*?)<\/select>/g)].map(([, name, opcoes]) => ({
+    name, type: "select-one", value: (/value="([^"]*)" selected/.exec(opcoes) || /value="([^"]*)"/.exec(opcoes))[1],
+  }));
+  return [...selects, ...[...html.matchAll(/<input[^>]*>/g)].map(([tag]) => elemento(tag))];
+}
+
+function pedacos(html) {
+  const entre = (a, b) => html.slice(html.indexOf(a) + a.length, html.indexOf(b, html.indexOf(a)));
+  return {
+    painel: entre("<div data-exp-painel>", '</div><p class="exp-conta"'),
+    conta: /data-exp-conta>([^<]*)</.exec(html)[1],
+    saida: entre("data-exp-saida>", "</div></section></main>"),
+  };
+}
+
+function abrirNavegador(inicial) {
+  const servir = (href) => pagina(Object.fromEntries(new URL(href, "http://x").searchParams));
+  const pilha = [inicial];
+  let posicao = 0;
+  const ouvintes = {};
+  const pedidos = [];
+  const empurrados = [];
+
+  const painel = {
+    set innerHTML(html) {
+      this.html = html;
+      this.form = { elements: camposDoFormulario(html), closest: () => this.form };
+      this.limpar = elemento(/<a[^>]*data-exp-limpar[^>]*>/.exec(html)[0]);
+    },
+    querySelector(seletor) {
+      if (seletor === "[data-exp-form]") return this.form;
+      if (seletor === "[data-exp-limpar]") return this.limpar;
+      if (seletor === '[name="comparar"]') return this.form.elements.find((c) => c.name === "comparar");
+      throw new Error(`seletor não previsto: ${seletor}`);
+    },
+    contains: () => false,
+  };
+  const saida = { innerHTML: "", contains: () => false, querySelector: () => null };
+  const conta = { textContent: "", rolagens: 0, scrollIntoView() { this.rolagens += 1; }, focus() {} };
+  const html = servir(inicial);
+  const primeiro = pedacos(html);
+  painel.innerHTML = primeiro.painel;
+  saida.innerHTML = primeiro.saida;
+  conta.textContent = primeiro.conta;
+
+  const raiz = {
+    querySelector: (s) => ({ "[data-exp-painel]": painel, "[data-exp-saida]": saida, "[data-exp-conta]": conta })[s] || null,
+    setAttribute() {}, removeAttribute() {},
+    addEventListener: (tipo, fn) => { ouvintes[tipo] = fn; },
+  };
+  const janela = {
+    URLSearchParams,
+    document: { querySelector: () => raiz, activeElement: null },
+    location: {
+      get pathname() { return new URL(pilha[posicao], "http://x").pathname; },
+      get search() { return new URL(pilha[posicao], "http://x").search; },
+      assign() { throw new Error("o script desistiu e recarregou a página"); },
+    },
+    history: {
+      pushState(_estado, _titulo, href) { pilha.splice(posicao + 1, Infinity, href); posicao += 1; empurrados.push(href); },
+    },
+    addEventListener: (tipo, fn) => { ouvintes[tipo] = fn; },
+    fetch: (href) => new Promise((resolve) => {
+      pedidos.push({ href, responder: async () => {
+        resolve({ ok: true, text: async () => servir(href) });
+        await new Promise((pronto) => setTimeout(pronto, 5));
+      } });
+    }),
+    FormData: class {
+      constructor(form) { this.form = form; }
+      forEach(fn) {
+        for (const c of this.form.elements) if (c.name && (!["radio", "checkbox"].includes(c.type) || c.checked)) fn(c.value, c.name);
+      }
+    },
+    DOMParser: class {
+      parseFromString(texto) {
+        const p = pedacos(texto);
+        const novo = Object.create(painel);
+        novo.innerHTML = p.painel;
+        return { querySelector: (s) => ({ "[data-exp-painel]": { innerHTML: p.painel }, "[data-exp-saida]": { innerHTML: p.saida }, "[data-exp-conta]": { textContent: p.conta } })[s] || novo.querySelector(s) };
+      }
+    },
+  };
+  janela.window = janela;
+  const inicio = html.indexOf("(function(){\n  var raiz=document.querySelector('[data-explorar]')");
+  vm.runInNewContext(html.slice(inicio, html.indexOf("\n})();", inicio) + 6), janela);
+
+  const mudarHistorico = (passo) => { posicao += passo; ouvintes.popstate({}); };
+  return {
+    pedidos, empurrados, conta, saida, painel,
+    get barra() { return pilha[posicao]; },
+    links: () => [...`${painel.html}${saida.innerHTML}`.matchAll(/<a [^>]*data-exp-nav[^>]*>/g)].map(([tag]) => elemento(tag)),
+    clicar(achou) {
+      const a = this.links().find(achou);
+      assert.ok(a, "link não encontrado");
+      ouvintes.click({ target: { closest: (s) => (s === "a[data-exp-nav]" ? a : null) }, preventDefault() {} });
+    },
+    comparar(id) { this.clicar((a) => a.getAttribute("data-exp-foco") === `comparar-${id}`); },
+    escolher(nome, valor) {
+      for (const c of painel.form.elements.filter((x) => x.name === nome)) {
+        if (["radio", "checkbox"].includes(c.type)) c.checked = c.value === valor;
+        else c.value = valor;
+      }
+      ouvintes.change({ target: painel.form });
+    },
+    enviar() { ouvintes.submit({ target: painel.form, preventDefault() {} }); },
+    voltar: () => mudarHistorico(-1),
+    avancar: () => mudarHistorico(1),
+    ancora() { ouvintes.popstate({}); },
+  };
+}
+
+const ultimo = (nav) => nav.pedidos.at(-1);
+
+test("achado 9: cliques e filtros rápidos se somam em vez de um apagar o outro", async () => {
+  const dois = abrirNavegador("/explorar");
+  dois.comparar("rio");
+  dois.comparar("foz");
+  assert.deepEqual(dois.pedidos.map((p) => p.href), ["/explorar?comparar=rio", "/explorar?comparar=rio,foz"]);
+  await dois.pedidos[1].responder();
+  await dois.pedidos[0].responder();
+  assert.equal(dois.barra, "/explorar?comparar=rio,foz");
+  assert.match(dois.saida.innerHTML, /<table class="exp-tabela">/);
+
+  const mesDepois = abrirNavegador("/explorar");
+  mesDepois.escolher("mes", "7");
+  mesDepois.comparar("rio");
+  await ultimo(mesDepois).responder();
+  assert.equal(mesDepois.barra, "/explorar?mes=7&comparar=rio");
+  assert.match(mesDepois.conta.textContent, /em julho/);
+
+  const mesAntes = abrirNavegador("/explorar");
+  mesAntes.comparar("rio");
+  mesAntes.escolher("mes", "7");
+  await ultimo(mesAntes).responder();
+  assert.equal(mesAntes.barra, "/explorar?mes=7&comparar=rio");
+  mesAntes.comparar("foz");
+  await ultimo(mesAntes).responder();
+  assert.equal(mesAntes.barra, "/explorar?mes=7&comparar=rio,foz");
+
+  // Clique duplo não desfaz, tirar vale com pedido pendente, e o quarto não entra.
+  const varios = abrirNavegador("/explorar?comparar=salvador");
+  for (const id of ["rio", "rio", "salvador", "foz", "noronha", "cusco"]) varios.comparar(id);
+  assert.equal(ultimo(varios).href, "/explorar?comparar=rio,foz,noronha");
+
+  // "Limpar filtros" com pedido pendente: o filtro limpo não volta na mudança seguinte.
+  const limpo = abrirNavegador("/explorar?mes=7&estilo=praia&comparar=rio");
+  limpo.clicar((a) => a.getAttribute("data-exp-limpar") !== null);
+  assert.equal(ultimo(limpo).href, "/explorar?comparar=rio");
+  limpo.escolher("escopo", "nacional");
+  assert.equal(ultimo(limpo).href, "/explorar?escopo=nacional&comparar=rio");
+});
+
+test("achado 9: sem nada pendente, o script pede o mesmo endereço que o link tem sem JavaScript", () => {
+  for (const inicial of ["/explorar", "/explorar?origem=GIG&mes=7&orcamento=899.99&ordenar=voo-curto&soMelhorEpoca=1&comparar=salvador,noronha", "/explorar?origem=REC&orcamento=1"]) {
+    const total = abrirNavegador(inicial).links().length;
+    for (let i = 0; i < total; i += 1) {
+      const nav = abrirNavegador(inicial);
+      const link = nav.links()[i];
+      nav.clicar((a) => a.getAttribute("href") === link.getAttribute("href"));
+      assert.equal(nav.pedidos[0]?.href ?? inicial, link.getAttribute("href"));
+    }
+  }
+});
+
+test("achado 10: Voltar e Avançar rápidos terminam com resultado e endereço iguais", async () => {
+  const nav = abrirNavegador("/explorar?mes=6");
+  nav.escolher("mes", "7");
+  await ultimo(nav).responder();
+  assert.equal(nav.barra, "/explorar?mes=7");
+  nav.voltar();
+  const junho = ultimo(nav);
+  assert.equal(junho.href, "/explorar?mes=6");
+  nav.avancar();
+  await junho.responder();
+  assert.equal(nav.barra, "/explorar?mes=7");
+  assert.match(nav.conta.textContent, /em julho/);
+  await ultimo(nav).responder();
+  assert.match(nav.conta.textContent, /em julho/);
+  assert.equal(nav.painel.form.elements.find((c) => c.name === "mes").value, "7");
+  assert.equal(nav.empurrados.length, 1, "andar no histórico não cria entrada");
+
+  // "Ver lado a lado" é só âncora: não descarta o filtro que está a caminho.
+  nav.escolher("mes", "8");
+  const agosto = ultimo(nav);
+  nav.ancora();
+  await agosto.responder();
+  assert.equal(nav.barra, "/explorar?mes=8");
+});
+
+test("achado 11: aviasalesBuy:false aparece como consulta e não conta no orçamento nem na ordem", () => {
+  const opts = { hoje: "2026-09-12", offers: OFFERS };
+  const floripa = achar(consultar({ mes: "9" }, opts), "florianopolis");
+  assert.equal(floripa.oferta.id, "gru-fln");
+  assert.equal(floripa.oferta.soConsulta, true);
+  assert.equal(floripa.oferta.fontePreco, "Google Flights");
+  const texto = textoVisivel(pagina({ mes: "9", comparar: "florianopolis,rio" }, opts));
+  assert.doesNotMatch(texto, /Oferta no ar: R\$ 1\.566/);
+  assert.match(texto, /Consulta de preço: R\$ 1\.566 →/);
+  assert.match(texto, /Consulta: R\$ 1\.566 →/, "na tabela também");
+  assert.match(texto, /Preço visto no Google Flights em 10\/09\/2026, sem reserva confirmada no parceiro: não conta no orçamento/);
+
+  const barata = guardada({ aviasalesBuy: false });
+  assert.deepEqual(idsCom(barata), []);
+  assert.deepEqual(ids(consultar({ mes: "3" }, { offers: [barata] })), ids(consultar({ mes: "3" })), "não muda a ordem");
+  const reservavel = guardada({ id: "reservavel", preco_centavos: 34000 });
+  assert.equal(achar(consultar({ mes: "3" }, { offers: [barata, reservavel] }), "salvador").oferta.id, "reservavel");
+});
+
+test("achado 12: ida impossível dá lugar a dataIda em toda parte", () => {
+  const impossivel = guardada({ ida: "2026-02-30", dataIda: "2027-03-10", datas_sugeridas: "10–14 mar" });
+  assert.equal(viagemAindaVale(impossivel, HOJE), true);
+  assert.equal(viagemAindaVale(impossivel, "2027-03-11"), false);
+  assert.deepEqual(idsCom(impossivel), SO_SALVADOR_E_CHAPADA);
+
+  const desconhecida = { ida: "unknown", dataIda: "2027-10-01" };
+  for (const offer of [guardada({ ...desconhecida, datas_sugeridas: "1–5 out" }), oferta({ ...desconhecida, datas: "1–5 out", publicadoEm: undefined })]) {
+    assert.ok(achar(consultar({}, { hoje: "2027-03-01", offers: [offer] }), "salvador").oferta);
+    assert.doesNotMatch(renderOfferPage(offer, { hoje: "2027-03-01" }), /Esta oferta já encerrou/);
+    assert.match(renderOfferPage(offer, { hoje: "2027-10-02" }), /Esta oferta já encerrou/);
+  }
+});
+
+test("achado 13: preço zero, fração de centavo e estouro valem como sem preço", () => {
+  const ruins = [
+    { preco: "R$ 0" }, { preco: "R$ 0,00" }, { preco: `R$ ${"9".repeat(310)}` }, { preco: "R$ 99999999999999999" },
+    ...[0, 0.1, 30000.5, -1, NaN, Infinity, 2 ** 53].map((preco_centavos) => ({ preco_centavos })),
+  ];
+  for (const ruim of ruins) {
+    const offer = guardada({ preco_centavos: undefined, ...ruim });
+    const { oferta: o, precoConsiderado } = achar(consultar({ mes: "3" }, { offers: [offer] }), "salvador");
+    assert.equal(o.precoCentavos, null, JSON.stringify(ruim));
+    assert.equal(o.precoTexto, "", JSON.stringify(ruim));
+    assert.equal(precoConsiderado.fonte, "mes");
+    assert.deepEqual(idsCom(offer, { mes: "3", orcamento: "1" }), []);
+    assert.doesNotMatch(textoVisivel(pagina({ mes: "3" }, { offers: [offer] })), /∞|R\$ 0\b|NaN/);
+  }
+  assert.equal(precoEmCentavos("R$ 0"), null);
+  assert.equal(precoEmCentavos(`R$ ${"9".repeat(310)}`), null);
+  assert.equal(precoEmCentavos("R$ 0,01"), 1);
+});
+
+test("achado 14: enviar os mesmos filtros não busca nem cria outra entrada no histórico", async () => {
+  const nav = abrirNavegador("/explorar");
+  nav.escolher("mes", "7");
+  nav.enviar();
+  assert.equal(nav.pedidos.length, 1, "o pedido já está a caminho");
+  await ultimo(nav).responder();
+  nav.enviar();
+  assert.equal(nav.pedidos.length, 1);
+  assert.equal(nav.empurrados.length, 1);
+  assert.equal(nav.conta.rolagens, 2, "o botão continua levando até a contagem");
+  nav.voltar();
+  assert.equal(nav.barra, "/explorar");
+
+  // Endereço com os padrões escritos é o mesmo estado; mudar e desmudar também.
+  const extenso = abrirNavegador("/explorar?origem=GRU&mes=7&ordenar=recomendado&escopo=todos");
+  extenso.enviar();
+  assert.equal(extenso.pedidos.length, 0);
+  extenso.escolher("mes", "8");
+  extenso.escolher("mes", "7");
+  for (const p of extenso.pedidos) await p.responder();
+  assert.deepEqual(extenso.empurrados, []);
+  assert.match(extenso.conta.textContent, /em julho/);
+});
+
+test("achado 15: botão verde e menu continuam legíveis com o mouse em cima, nos dois temas", () => {
+  const css = pageStyles();
+  assert.match(css, /\.btn-green:hover\{background:var\(--green-2\);color:var\(--on-green\);\}/);
+  assert.match(css, /\.site-nav a:hover\{color:var\(--text\);\}/);
+  const luminancia = (hex) => {
+    const cheio = hex.length === 4 ? hex.replace(/[0-9a-f]/gi, "$&$&") : hex;
+    const [r, g, b] = [1, 3, 5].map((i) => Number.parseInt(cheio.slice(i, i + 2), 16) / 255)
+      .map((c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  };
+  const contraste = (a, b) => {
+    const [claro, escuro] = [luminancia(a), luminancia(b)].sort((x, y) => y - x);
+    return (claro + 0.05) / (escuro + 0.05);
+  };
+  const temas = [...css.matchAll(/:root[^{]*\{([^}]*--on-green[^}]*)\}/g)];
+  assert.equal(temas.length, 4, "claro e escuro, pelo sistema e pelo botão");
+  for (const [, bloco] of temas) {
+    const cor = (nome) => new RegExp(`--${nome}:(#[0-9a-f]+)`, "i").exec(bloco)[1];
+    assert.ok(contraste(cor("on-green"), cor("green-2")) >= 4.5);
+    assert.ok(contraste(cor("text"), cor("bg")) >= 4.5);
+  }
+});
+
+/** Grava ofertas no store do servidor de teste só durante `fn`. */
+async function comStore(offers, fn) {
+  const arquivo = path.join(dir, "offers.json");
+  writeFileSync(arquivo, JSON.stringify(offers));
+  try {
+    await fn();
+  } finally {
+    rmSync(arquivo, { force: true });
+  }
+}
+const FUTURA = "2099-03-10";
+const hrefDaOferta = async () =>
+  (await (await fetch(`${base}/api/explorar?mes=3`)).json()).resultados.find((r) => r.id === "salvador").oferta.href;
+
+test("achado 16: affiliateUrl leva ao parceiro como affiliate_url", async () => {
+  for (const campo of ["affiliateUrl", "affiliate_url"]) {
+    await comStore([guardada({ ida: FUTURA, [campo]: "https://example.org/" })], async () => {
+      const href = await hrefDaOferta();
+      assert.equal(href, "/saida/gru-ssa");
+      const saida = await fetch(base + href);
+      assert.equal(saida.status, 200, campo);
+      assert.match(await saida.text(), /class="btn btn-green exit-cta" href="https:\/\/example\.org\/"/);
+      assert.match(await (await fetch(`${base}/ofertas/gru-ssa`)).text(), /det-buy-cta" href="\/saida\/gru-ssa"/);
+      const clique = await fetch(`${base}/api/offers/gru-ssa/click`, { method: "POST" });
+      assert.deepEqual([clique.status, await clique.json()], [200, { redirect: "https://example.org/" }]);
+    });
+  }
+  // Esquema proibido segue barrado, sem botão que volte para a própria página.
+  await comStore([guardada({ ida: FUTURA, affiliateUrl: "javascript:alert(1)" })], async () => {
+    const r = await fetch(`${base}/saida/gru-ssa`);
+    assert.equal(r.status, 409);
+    assert.doesNotMatch(principal(await r.text()), /javascript:|href="\/saida\//);
+  });
+});
+
+test('achado 17: id "voo" é recusado em oferta nova, e o registro antigo tem saída própria', async () => {
+  const voo = guardada({ id: "voo", ida: FUTURA, affiliate_url: "https://example.org/" });
+  assert.throws(() => upsert(voo), /reservado/);
+  await comStore([voo], async () => {
+    const href = await hrefDaOferta();
+    assert.equal(href, "/saida/oferta/voo");
+    const saida = await fetch(base + href);
+    assert.equal(saida.status, 200);
+    assert.match(await saida.text(), /exit-cta" href="https:\/\/example\.org\/"/);
+    assert.match(await (await fetch(`${base}/ofertas/voo`)).text(), /det-buy-cta" href="\/saida\/oferta\/voo"/);
+    assert.equal(upsert({ id: "voo", status: "expirada" }).status, "expirada", "dá para retirar o registro antigo");
+  });
+  // A busca por rota continua dona de /saida/voo.
+  assert.equal((await fetch(`${base}/saida/voo`)).status, 400);
+  assert.equal((await fetch(`${base}/saida/voo?origem=GRU&destino=SSA`)).status, 200);
 });

@@ -133,6 +133,16 @@ test("runMonitor faz upsert por id sem duplicar entre rodadas", async (t) => {
   assert.ok(getOffer("gru-lis"));
 });
 
+test("runMonitor grava a moeda, e uma rodada em BRL nao herda o USD da anterior", async (t) => {
+  await setup(t, async () => jsonResponse({ success: true, data: [apiDeal("GRU", "LIS", 1000, 0)] }));
+  const routes = [{ origin: "GRU", destination: "LIS" }];
+  await runMonitor({ routes, currency: "USD" });
+  assert.equal(getOffer("gru-lis").moeda, "USD");
+  clearHttpCache();
+  await runMonitor({ routes });
+  assert.equal(getOffer("gru-lis").moeda, "BRL");
+});
+
 test("runMonitor marca is_erro_tarifa quando ha desconto forte e amostra suficiente", async (t) => {
   await setup(t, async (url) => {
     const u = String(url);

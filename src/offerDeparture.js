@@ -5,6 +5,9 @@
 // (America/Sao_Paulo — o mesmo de `chaveDoDia` em src/daily/dailyPick.js).
 // Oferta cuja ida e anterior a hoje esta encerrada.
 //
+// Quando a oferta diz quando foi publicada, o ano sai da publicacao, nao de
+// "hoje" (ver diaDaIda).
+//
 // `hoje` e injetavel (Date, instante ou "AAAA-MM-DD") para testes
 // deterministicos. Entrada ilegivel nao encerra a oferta.
 
@@ -140,20 +143,52 @@ function textoDatas(offer) {
  */
 export function idaExplicita(offer) {
   if (!offer || typeof offer !== "object") return null;
-  for (const valor of [offer.ida, offer.dataIda]) {
-    const m = /^(\d{4})-(\d{2})-(\d{2})(?:[T ]|$)/.exec(typeof valor === "string" ? valor.trim() : "");
-    const iso = m && isoDate(Number(m[1]), Number(m[2]), Number(m[3]));
-    if (iso) return iso;
-  }
-  return null;
+  return diaEscrito(offer.ida) || diaEscrito(offer.dataIda);
 }
 
+/** Volta informada com ano (`volta` ou `dataVolta`), com a mesma regra da ida. */
+export function voltaExplicita(offer) {
+  if (!offer || typeof offer !== "object") return null;
+  return diaEscrito(offer.volta) || diaEscrito(offer.dataVolta);
+}
+
+function diaEscrito(valor) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})(?:[T ]|$)/.exec(typeof valor === "string" ? valor.trim() : "");
+  return m ? isoDate(Number(m[1]), Number(m[2]), Number(m[3])) : null;
+}
+
+/** Primeira data de publicacao legivel da oferta (editorial ou do store), ou null. */
+export function publicacaoDaOferta(offer) {
+  if (!offer || typeof offer !== "object") return null;
+  const candidatas = [offer.publicadoEm, offer.published_at, offer.updated_at];
+  return candidatas.find((v) => v && !Number.isNaN(new Date(v).getTime())) || null;
+}
+
+const FOLGA_PUBLICACAO_DIAS = 90;
+
 /**
- * True quando a ida ja passou (estritamente antes de hoje). A ida com ano manda;
- * o ano so e inferido de `datas` quando ela falta.
+ * Dia da ida (AAAA-MM-DD), ou null quando a oferta nao diz. Regra unica: quem
+ * decide se a oferta vale, em que mes ela cai e o que mostrar usa esta data.
+ *
+ * A ida com ano manda. Sem ela, "10–20 ago" nao tem ano, e o mais proximo de
+ * hoje engana: meio ano depois da viagem, a oferta velha voltaria como se fosse
+ * a do ano seguinte. Por isso o ano sai da publicacao, no fuso do produto. A
+ * folga e porque `updated_at` pode ser de semanas depois da viagem; com ela, a
+ * ida cai entre uns 3 meses antes e uns 9 meses depois da publicacao.
  */
+export function diaDaIda(offer, hoje = new Date()) {
+  const explicita = idaExplicita(offer);
+  if (explicita) return explicita;
+  const publicada = publicacaoDaOferta(offer);
+  if (!publicada) return dataIdaIso(textoDatas(offer), hoje);
+  const referencia = new Date(`${diaProduto(publicada)}T12:00:00Z`);
+  referencia.setUTCDate(referencia.getUTCDate() + FOLGA_PUBLICACAO_DIAS);
+  return dataIdaIso(textoDatas(offer), referencia.toISOString().slice(0, 10));
+}
+
+/** True quando a ida ja passou (estritamente antes de hoje). */
 export function ofertaEncerrada(offer, hoje = new Date()) {
-  const ida = idaExplicita(offer) || dataIdaIso(textoDatas(offer), hoje);
+  const ida = diaDaIda(offer, hoje);
   if (!ida) return false;
   return ida < diaProduto(hoje);
 }

@@ -150,6 +150,9 @@ export async function runMonitor(options = {}) {
       }
 
       const offer = toOffer(best, { mediaCentavos, status: draftStatus });
+      // Sempre gravada: o upsert junta com o registro anterior, que pode ter
+      // outra moeda.
+      offer.moeda = String(best.currency || currency).toUpperCase();
 
       // Deteccao de erro de tarifa continua exigindo HISTORICO PROPRIO (com
       // sampleCount): a mediana da Amadeus, por nao trazer contagem de amostra,

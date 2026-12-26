@@ -71,7 +71,7 @@ function filtrosHtml({ filtros, origens }) {
     `</div>` +
     `<div class="exp-acoes">` +
     `<label class="exp-check"><input type="checkbox" name="soMelhorEpoca" value="1"${filtros.soMelhorEpoca ? " checked" : ""}> Só na melhor época</label>` +
-    `<a class="exp-limpar" href="${e(hrefExplorar({ comparar: filtros.comparar }))}" data-exp-nav data-exp-limpar${temFiltro ? "" : " hidden"}>Limpar filtros</a>` +
+    `<a class="exp-limpar" href="${e(hrefExplorar({ comparar: filtros.comparar }))}" data-exp-nav data-exp-manter="comparar" data-exp-limpar${temFiltro ? "" : " hidden"}>Limpar filtros</a>` +
     `<input type="hidden" name="comparar" value="${e(filtros.comparar.join(","))}">` +
     `<button class="btn btn-green" type="submit">Ver destinos</button>` +
     `</div></form>`
@@ -129,12 +129,18 @@ function detalheDaOferta(o) {
 }
 
 function tituloDaOferta(o) {
+  if (o.soConsulta) return `Consulta de preço${o.idaNoMes === false && o.mesDaIda ? ` em ${MESES[o.mesDaIda - 1]}` : ""}`;
   if (o.idaNoMes !== false) return "Oferta no ar";
   return o.mesDaIda ? `Oferta em ${MESES[o.mesDaIda - 1]}` : "Oferta sem mês informado";
 }
 
-/** Com mês escolhido, diz por que a oferta de outro mês não mexe na busca. */
-function avisoDeOutroMes(o, mes) {
+/** Diz por que uma consulta de preço, ou a oferta de outro mês, não mexe na busca. */
+function avisoForaDaBusca(o, mes) {
+  if (o.soConsulta) {
+    const quando = /^\d{4}-\d{2}-\d{2}$/.test(o.fontePrecoEm) ? ` em ${o.fontePrecoEm.split("-").reverse().join("/")}` : "";
+    const visto = o.fontePreco ? `Preço visto no ${o.fontePreco}${quando}, sem` : "Sem";
+    return `${visto} reserva confirmada no parceiro: não conta no orçamento nem na ordem desta busca.`;
+  }
   return o.idaNoMes === false ? `Não é uma oferta para ${MESES[mes - 1]}: não conta no orçamento nem na ordem desta busca.` : "";
 }
 
@@ -156,7 +162,7 @@ function linkComparar(r, filtros) {
   const lista = marcado ? filtros.comparar.filter((id) => id !== r.id) : [...filtros.comparar, r.id];
   const texto = marcado ? "Tirar da comparação" : "Comparar";
   return (
-    `<a class="exp-link" href="${e(hrefExplorar(filtros, { comparar: lista }))}" data-exp-nav data-exp-foco="comparar-${e(r.id)}" ` +
+    `<a class="exp-link" href="${e(hrefExplorar(filtros, { comparar: lista }))}" data-exp-nav data-exp-${marcado ? "tira" : "poe"}="${e(r.id)}" data-exp-foco="comparar-${e(r.id)}" ` +
     `aria-label="${e(`${texto}: ${r.nome}`)}">${texto}</a>`
   );
 }
@@ -184,7 +190,7 @@ function cartaoHtml(r, filtros) {
       ? linkOferta(
           r,
           `<strong>${e([tituloDaOferta(o), o.precoTexto].filter(Boolean).join(": "))} →</strong>` +
-            e([detalheDaOferta(o), avisoDeOutroMes(o, filtros.mes), o.erroDeTarifa ? AVISO_ERRO : ""].filter(Boolean).join(". ")),
+            e([detalheDaOferta(o), avisoForaDaBusca(o, filtros.mes), o.erroDeTarifa ? AVISO_ERRO : ""].filter(Boolean).join(". ")),
           "exp-oferta"
         )
       : "") +
@@ -230,9 +236,9 @@ function comparacaoHtml(destinos, filtros) {
     linha("Onde ficar", (r) => e(r.base)) +
     linha("Oferta no ar", (r) =>
       r.oferta
-        ? linkOferta(r, `${e(r.oferta.precoTexto || "Ver oferta")} →`) +
+        ? linkOferta(r, `${e([r.oferta.soConsulta ? "Consulta" : "", r.oferta.precoTexto].filter(Boolean).join(": ") || "Ver oferta")} →`) +
           detalhe(detalheDaOferta(r.oferta)) +
-          detalhe(avisoDeOutroMes(r.oferta, filtros.mes)) +
+          detalhe(avisoForaDaBusca(r.oferta, filtros.mes)) +
           (r.oferta.erroDeTarifa ? detalhe(AVISO_ERRO) : "")
         : "Nenhuma no momento"
     ) +
@@ -241,7 +247,7 @@ function comparacaoHtml(destinos, filtros) {
     `</tbody></table></div>` +
     `<div class="exp-comparar-acoes">` +
     `<button type="button" class="btn btn-ghost btn-ghost--claro" data-exp-copiar="${e(hrefExplorar(filtros))}" hidden>Copiar link da comparação</button>` +
-    `<a class="exp-limpar" href="${e(hrefExplorar(filtros, { comparar: [] }))}" data-exp-nav>Limpar comparação</a>` +
+    `<a class="exp-limpar" href="${e(hrefExplorar(filtros, { comparar: [] }))}" data-exp-nav data-exp-tira="*">Limpar comparação</a>` +
     `<span role="status" data-exp-copiado></span>` +
     `</div></section>`
   );
@@ -256,7 +262,7 @@ function barraHtml(destinos, filtros) {
     (destinos.length > 1
       ? `<a class="exp-link" href="#comparacao">Ver lado a lado</a>`
       : `<span class="exp-link exp-link--parado">Escolha mais um destino</span>`) +
-    `<a class="exp-link" href="${e(hrefExplorar(filtros, { comparar: [] }))}" data-exp-nav>Limpar</a>` +
+    `<a class="exp-link" href="${e(hrefExplorar(filtros, { comparar: [] }))}" data-exp-nav data-exp-tira="*">Limpar</a>` +
     `</div>`
   );
 }
@@ -295,7 +301,7 @@ function saidaHtml(consulta) {
     (resultados.length
       ? `<ul class="exp-grid">${resultados.map((r) => cartaoHtml(r, filtros)).join("")}</ul>`
       : `<div class="exp-vazio"><p>Nenhum dos nossos ${CATALOGO.length} roteiros combina com esses filtros. Aumente o orçamento, troque o mês ou ` +
-        `<a href="${e(hrefExplorar({ origem: filtros.origem, comparar: filtros.comparar }))}" data-exp-nav>veja todos os destinos</a>.</p></div>`) +
+        `<a data-exp-manter="origem,comparar" href="${e(hrefExplorar({ origem: filtros.origem, comparar: filtros.comparar }))}" data-exp-nav>veja todos os destinos</a>.</p></div>`) +
     barraHtml(comparacao, filtros)
   );
 }
@@ -338,8 +344,32 @@ function scriptExplorar() {
   var painel=raiz.querySelector('[data-exp-painel]');
   var saida=raiz.querySelector('[data-exp-saida]');
   var conta=raiz.querySelector('[data-exp-conta]');
-  var atual=location.pathname+location.search;
+  var ORDEM=['origem','mes','orcamento','escopo','estilo','ordenar','soMelhorEpoca','comparar'];
+  var PADRAO={origem:'${ORIGEM_REFERENCIA}',escopo:'todos',ordenar:'recomendado'};
   var vez=0;
+  // barra: o endereço na barra do navegador. pedido: o último que a pessoa pediu,
+  // que pode ainda estar a caminho. Todo clique parte do pedido, não do que está
+  // desenhado; senão, o segundo clique rápido apagaria o primeiro.
+  var barra=location.pathname+location.search;
+  var pedido=comLista(barra);
+  function estado(href){
+    var f={};
+    new URLSearchParams(href.split('?')[1]||'').forEach(function(v,k){f[k]=v;});
+    return f;
+  }
+  // O mesmo formato de hrefExplorar(): sem o que é padrão, sempre na mesma ordem.
+  function endereco(f){
+    var q=ORDEM.filter(function(k){return f[k]&&f[k]!==PADRAO[k];})
+      .map(function(k){return k+'='+encodeURIComponent(f[k]).replace(/%2C/g,',');});
+    return '/explorar'+(q.length?'?'+q.join('&'):'');
+  }
+  function igual(a,b){return endereco(estado(a))===endereco(estado(b));}
+  // A comparação que vale é a que o servidor aceitou, guardada no formulário.
+  function comLista(href){
+    var f=estado(href);
+    f.comparar=painel.querySelector('[name="comparar"]').value;
+    return endereco(f);
+  }
   function mostraCopiar(){
     var b=raiz.querySelector('[data-exp-copiar]');
     if(b)b.hidden=false;
@@ -349,11 +379,14 @@ function scriptExplorar() {
   // Se a mudança veio do formulário, ele fica como está para não perder o foco.
   function vai(href,doForm,semHistorico){
     var minha=++vez;
+    pedido=href;
     raiz.setAttribute('aria-busy','true');
     fetch(href,{headers:{Accept:'text/html'}})
       .then(function(r){if(!r.ok)throw new Error('falha');return r.text();})
       .then(function(html){
         if(minha!==vez)return;
+        // Voltar/Avançar: a barra já mudou de novo, e outro popstate vem aí.
+        if(semHistorico&&location.pathname+location.search!==href)return;
         var doc=new DOMParser().parseFromString(html,'text/html');
         var ativo=document.activeElement;
         var dentro=saida.contains(ativo)||(!doForm&&painel.contains(ativo));
@@ -364,13 +397,17 @@ function scriptExplorar() {
           var aqui=painel.querySelector('[data-exp-limpar]');
           aqui.hidden=limpar.hidden;
           aqui.setAttribute('href',limpar.getAttribute('href'));
+          painel.querySelector('[name="comparar"]').value=doc.querySelector('[name="comparar"]').value;
         }else painel.innerHTML=doc.querySelector('[data-exp-painel]').innerHTML;
         saida.innerHTML=doc.querySelector('[data-exp-saida]').innerHTML;
         conta.textContent=doc.querySelector('[data-exp-conta]').textContent;
         raiz.removeAttribute('aria-busy');
         mostraCopiar();
-        atual=href;
-        if(!semHistorico)history.pushState({},'',href);
+        pedido=comLista(href);
+        if(!semHistorico&&!igual(href,barra)){
+          history.pushState({},'',href);
+          barra=href;
+        }
         if(!dentro)return;
         // A tabela entra acima dos cartões: compensa a rolagem para o cartão
         // em que a pessoa clicou não fugir da tela.
@@ -382,19 +419,46 @@ function scriptExplorar() {
       })
       .catch(function(){if(minha===vez)location.assign(href);});
   }
+  // Pedido igual ao que já está na tela, ou a caminho, não busca de novo.
+  function pede(href,doForm){if(!igual(href,pedido))vai(href,doForm);}
   function enderecoDoForm(form){
-    var q=new URLSearchParams();
-    new FormData(form).forEach(function(v,k){if(v!=='')q.set(k,v);});
-    var t=q.toString().replace(/%2C/g,',');
-    return '/explorar'+(t?'?'+t:'');
+    var f={};
+    new FormData(form).forEach(function(v,k){f[k]=v;});
+    f.comparar=estado(pedido).comparar;
+    return endereco(f);
+  }
+  function enderecoDoLink(a){
+    var f=estado(pedido);
+    var manter=a.getAttribute('data-exp-manter');
+    var poe=a.getAttribute('data-exp-poe');
+    var tira=a.getAttribute('data-exp-tira');
+    if(manter){
+      manter=manter.split(',');
+      ORDEM.forEach(function(k){if(manter.indexOf(k)<0)delete f[k];});
+      limpaForm(manter);
+    }
+    var lista=(f.comparar||'').split(',').filter(function(id){return id&&id!==tira&&tira!=='*';});
+    if(poe&&lista.indexOf(poe)<0&&lista.length<${MAX_COMPARAR})lista.push(poe);
+    f.comparar=lista.join(',');
+    return endereco(f);
+  }
+  // O formulário acompanha na hora: a próxima mudança nele é lida inteira.
+  function limpaForm(manter){
+    [].forEach.call(painel.querySelector('[data-exp-form]').elements,function(c){
+      if(!c.name||c.type==='hidden'||manter.indexOf(c.name)>=0)return;
+      var padrao=PADRAO[c.name]||'';
+      if(c.type==='checkbox')c.checked=false;
+      else if(c.type==='radio')c.checked=c.value===padrao;
+      else c.value=padrao;
+    });
   }
   raiz.addEventListener('change',function(ev){
     var form=ev.target.closest('[data-exp-form]');
-    if(form)vai(enderecoDoForm(form),true);
+    if(form)pede(enderecoDoForm(form),true);
   });
   raiz.addEventListener('submit',function(ev){
     ev.preventDefault();
-    vai(enderecoDoForm(ev.target),true);
+    pede(enderecoDoForm(ev.target),true);
     conta.scrollIntoView({block:'center'});
   });
   raiz.addEventListener('click',function(ev){
@@ -410,11 +474,15 @@ function scriptExplorar() {
     var a=ev.target.closest('a[data-exp-nav]');
     if(!a||ev.button||ev.metaKey||ev.ctrlKey||ev.shiftKey||ev.altKey)return;
     ev.preventDefault();
-    vai(a.getAttribute('href'));
+    pede(enderecoDoLink(a));
   });
   window.addEventListener('popstate',function(){
     var href=location.pathname+location.search;
-    if(href!==atual)vai(href,false,true);
+    // Só a âncora mudou ("Ver lado a lado"): os resultados são os mesmos.
+    if(href===barra)return;
+    barra=href;
+    // Busca mesmo que seja o que está na tela: é o que descarta o pedido anterior.
+    vai(href,false,true);
   });
   mostraCopiar();
 })();`;
