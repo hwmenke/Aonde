@@ -6,7 +6,7 @@ import path from "node:path";
 import { resolveDataDir, ensureDir } from "../store/dataDir.js";
 
 const TIPOS = new Set(["busca", "guia-oferta", "saida", "parceiro"]);
-const LOCAIS = new Set(["formulario", "guia-lateral", "oferta-relacionada", "saida", "lista"]);
+const LOCAIS = new Set(["formulario", "guia-lateral", "oferta-relacionada", "saida", "lista", "hoje"]);
 const ALVO = /^[A-Za-z0-9:_-]{0,80}$/;
 const MAX_LINHAS = 1000;
 const DEDUP_MS = 30_000;

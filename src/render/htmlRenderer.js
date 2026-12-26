@@ -54,6 +54,7 @@ import { filtrarGuias, hubPorSlug } from "./descoberta.js";
 import { datasSugeridas } from "../flights/consulta.js";
 import { viagemAindaVale } from "../offers/elegibilidade.js";
 import { chaveDoDia } from "../daily/dailyPick.js";
+import { destaqueEvergreenDoDia } from "../daily/destaqueEvergreen.js";
 import { isIataCode, normalizeIata } from "../validate.js";
 import { ogSharePathForOffer, hojeOgSharePath } from "./ogShare.js";
 import {
@@ -2474,6 +2475,25 @@ function precoSignificadoHtml(vm) {
 }
 
 /**
+ * Ofertas que /ofertas mostra como ativas no dia (mesma regra da vitrine):
+ * store publicado quando houver, senao o catalogo editorial; sem ida no
+ * passado e sem oferta encerrada. /hoje usa a contagem para nao dizer que
+ * "nao ha tarifa conferida no ar" quando a vitrine ainda tem ofertas.
+ */
+export function vitrineAtiva(offers = [], { hoje = "", editoriais = CONTENT_OFFERS } = {}) {
+  return vitrineDoDia(offers, { hoje, editoriais }).ativas;
+}
+
+function vitrineDoDia(offers, { hoje, editoriais }) {
+  const list = Array.isArray(offers) ? offers : [];
+  const dia = /^\d{4}-\d{2}-\d{2}$/.test(hoje) ? hoje : "";
+  const fonte = list.length ? list : editoriais;
+  const base = dia ? fonte.filter((offer) => viagemAindaVale(offer, dia)) : fonte;
+  const vms = base.map((offer) => (list.length ? normalizeLiveOffer(offer) : normalizeContentOffer(offer))).filter(Boolean);
+  return { vms, ativas: dia ? vms.filter((vm) => !ofertaEncerrada(vm, dia)) : vms };
+}
+
+/**
  * Pagina de OFERTAS (feed) — porta fiel da tela "ofertas" do prototipo.
  * `offers` no shape de producao (toOffer + enrichOfferWithImage); se vazio,
  * usa a curadoria editorial de aondeContent.
@@ -2482,12 +2502,8 @@ export function renderOffersPage(
   offers = [],
   { title = "Ofertas de viagem — Aonde", origem, q = "", tipo = "", naoEncontrada = "", hoje = "", editoriais = CONTENT_OFFERS } = {}
 ) {
-  const list = Array.isArray(offers) ? offers : [];
   const dia = /^\d{4}-\d{2}-\d{2}$/.test(hoje) ? hoje : "";
-  const fonte = list.length ? list : editoriais;
-  const base = dia ? fonte.filter((offer) => viagemAindaVale(offer, dia)) : fonte;
-  const vms = base.map((offer) => (list.length ? normalizeLiveOffer(offer) : normalizeContentOffer(offer))).filter(Boolean);
-  const vmsAtivas = dia ? vms.filter((vm) => !ofertaEncerrada(vm, dia)) : vms;
+  const { vms, ativas: vmsAtivas } = vitrineDoDia(offers, { hoje: dia, editoriais });
   const tipos = [...new Set(vmsAtivas.map((v) => v.tipo).filter(Boolean))].sort();
   const busca = limparBusca(q);
   const tipoAtivo = tipos.includes(tipo) ? tipo : "";
@@ -3778,7 +3794,80 @@ const HOJE_CONFIANCA_HTML =
   `</ul>` +
   `</section>`;
 
-export function renderTodayPage(pacote, { aviso = null, erro = false } = {}) {
+// Sem oferta datada no ar, /hoje mostra um destaque EVERGREEN: rota do
+// catalogo com guia de destino, sem preco nenhum. Os botoes passam por
+// /saida/voo e /saida/hotel com pagina=/hoje (metrica norte).
+// Com ofertas ativas em /ofertas, a copy nao pode dizer que nao ha tarifa
+// conferida no ar: so a escolha do dia (roteiro + oferta da rotacao) ficou vazia.
+function hojeVitrineLink(n) {
+  return `<a href="/ofertas">${n === 1 ? "1 oferta ativa" : `${n} ofertas ativas`} em /ofertas</a>`;
+}
+
+const hojeConfiancaEvergreenHtml = (ofertasAtivas = 0) =>
+  `<section class="wrap hoje-confianca" aria-label="Como ler esta página">` +
+  `<ul>` +
+  (ofertasAtivas > 0
+    ? `<li><strong>Sem preço neste destaque.</strong> O destaque é uma rota do nosso guia; o valor você vê no parceiro, na hora da busca. Achados com tarifa conferida continuam no ar: veja ${ofertasAtivas === 1 ? "a" : "as"} ${hojeVitrineLink(ofertasAtivas)}.</li>`
+    : `<li><strong>Sem preço nesta página.</strong> Hoje não há achado com tarifa conferida no ar. O destaque é uma rota do nosso guia; o valor você vê no parceiro, na hora da busca.</li>`) +
+  `<li><strong>A compra é no parceiro.</strong> O Aonde não vende passagem nem hospedagem e não recebe seu pagamento. Quem vende e emite é o Aviasales ou o Hotellook.</li>` +
+  `<li><strong>Como o Aonde ganha.</strong> Se você comprar por um link nosso, podemos receber uma comissão do parceiro, sem custo extra para você.</li>` +
+  `</ul>` +
+  `</section>`;
+
+function hojeDestaqueHtml(d) {
+  if (!d) return "";
+  // Datas da busca: a partir de hoje de verdade (ou do dia da previa, se for
+  // futuro), para o link nunca abrir com ida no passado.
+  const hojeReal = chaveDoDia(new Date());
+  const baseDatas = d.dia > hojeReal ? d.dia : hojeReal;
+  const voo = hrefBuscaParceiro(d.origem, d.destino, baseDatas, "/hoje");
+  const hotel = hrefSaidaHotel(d.cidadeHotel, "/hoje");
+  // A foto e a do roteiro ligado, que pode ser de outro lugar (FOR -> Jeri):
+  // o alt descreve o roteiro, nao afirma que e a cidade de destino.
+  const foto = d.guia && d.guia.foto && d.guia.foto.url
+    ? resilientImg(d.guia.foto.url, `Foto do roteiro ${d.guia.titulo || d.nome}`, d.nome, "media-img", 900, true, "alta")
+    : `<div class="media-placeholder">${placeholderSvgMarkup(d.nome)}</div>`;
+  const credito = d.guia && d.guia.foto && d.guia.foto.credito
+    ? `<span class="media-credit-overlay">${
+        d.guia.foto.href
+          ? `<a href="${escapeHtml(d.guia.foto.href)}" target="_blank" rel="noopener">${escapeHtml(d.guia.foto.credito)}</a>`
+          : escapeHtml(d.guia.foto.credito)
+      }</span>`
+    : "";
+  const destaques = (d.destaques || [])
+    .map(
+      (x) =>
+        `<li class="hoje-bullet"><span class="hoje-dia">${escapeHtml(x.rotulo)}</span>` +
+        `<div><p class="hoje-pontos">${escapeHtml(x.texto)}</p></div></li>`
+    )
+    .join("");
+  return (
+    `<article class="hoje-card hoje-destaque" aria-labelledby="hoje-destaque-t" data-destaque="${escapeHtml(d.destinoId)}">` +
+    `<div class="hoje-media">${foto}${credito}` +
+    `<span class="of-badge hoje-destaque-selo">Destaque do dia</span>` +
+    `</div>` +
+    `<div class="hoje-body">` +
+    `<p class="eyebrow hoje-destaque-rotulo">Destaque do dia — pesquisa ao vivo no parceiro</p>` +
+    `<p class="of-rota">${escapeHtml(d.origemCidade)} (${escapeHtml(d.origem)}) → ${escapeHtml(d.destinoCidade)} (${escapeHtml(d.destino)})</p>` +
+    `<h2 class="hoje-titulo" id="hoje-destaque-t">${escapeHtml(d.nome)}${d.pais ? `, ${escapeHtml(d.pais)}` : ""}</h2>` +
+    (d.resumo ? `<p class="hoje-resumo">${escapeHtml(d.resumo)}</p>` : "") +
+    (destaques ? `<ul class="hoje-bullets">${destaques}</ul>` : "") +
+    `<div class="hoje-ctas">` +
+    (voo
+      ? `<a class="btn btn-green hoje-cta-voo" href="${escapeHtml(voo)}" rel="nofollow" data-evento="saida" data-local="hoje" data-alvo="voo:${escapeHtml(d.origem)}-${escapeHtml(d.destino)}">Ver preço atual no Aviasales →</a>`
+      : "") +
+    `<a class="btn btn-ghost hoje-cta-hotel" href="${escapeHtml(hotel)}" rel="nofollow">Ver hospedagem em ${escapeHtml(d.cidadeHotel)} →</a>` +
+    (d.hrefDestino ? `<a class="btn btn-ghost" href="${escapeHtml(d.hrefDestino)}">Guia completo de ${escapeHtml(d.nome)}</a>` : "") +
+    (d.guia ? `<a class="btn btn-ghost" href="${escapeHtml(d.guia.href)}">Roteiro dia a dia${d.guia.titulo ? `: ${escapeHtml(d.guia.titulo)}` : ""}</a>` : "") +
+    `</div>` +
+    `<p class="hoje-cta-nota">Este destaque não é uma promoção: não publicamos preço sem conferência. ` +
+    `O botão abre a busca do Aviasales para esta rota, com datas sugeridas que você troca por lá. ` +
+    `<a href="/alertas">Crie um alerta grátis</a> e avisamos quando surgir uma tarifa abaixo da média.</p>` +
+    `</div></article>`
+  );
+}
+
+export function renderTodayPage(pacote, { aviso = null, erro = false, ofertasAtivas = 0 } = {}) {
   const itens = (pacote && Array.isArray(pacote.itens) ? pacote.itens : []).filter((i) => i && i.roteiro);
   const diaMostrado = (pacote && pacote.dia) || "";
   const dataLonga = (() => {
@@ -3890,11 +3979,14 @@ export function renderTodayPage(pacote, { aviso = null, erro = false } = {}) {
     })
     .join("");
 
-  const vazioEstado = erro || !cards;
-  const stripTitulo = vazioEstado
+  // Sem oferta datada (e sem erro): destaque evergreen em vez de pagina vazia.
+  const destaque = !erro && !cards ? destaqueEvergreenDoDia(diaMostrado || new Date()) : null;
+  const destaqueHtml = hojeDestaqueHtml(destaque);
+  const vazioEstado = erro || (!cards && !destaqueHtml);
+  const stripTitulo = vazioEstado || !cards
     ? "Quer saber quando aparecer um achado?"
     : "Gostou? Receba o próximo achado por e-mail.";
-  const stripSub = vazioEstado
+  const stripSub = vazioEstado || !cards
     ? "Deixe seu e-mail e escolha sua cidade: avisamos quando surgir uma tarifa abaixo da média para ela."
     : "Escolha sua cidade de saída e avisamos por e-mail quando surgir uma tarifa abaixo da média. Sem frequência fixa.";
 
@@ -3903,19 +3995,24 @@ export function renderTodayPage(pacote, { aviso = null, erro = false } = {}) {
     `<section class="wrap section hoje-head">` +
     `<p class="eyebrow eyebrow--green">A escolha do dia${dataLonga && !erro ? ` · ${escapeHtml(dataLonga)}` : ""}</p>` +
     `<h1 class="section-title-wide">Hoje a gente iria para cá</h1>` +
-    `<p class="section-sub">Todo dia mostramos um ou dois destinos da nossa seleção, com o roteiro em tópicos: o que ver em cada dia e onde comer. O preço é o que vimos na data indicada em cada card — confirme no site do parceiro antes de comprar.</p>` +
+    (destaqueHtml && !cards
+      ? ofertasAtivas > 0
+        ? `<p class="section-sub">A escolha do dia não tem um achado com roteiro pronto hoje, mas há ${hojeVitrineLink(ofertasAtivas)} com preço conferido. Aqui, destacamos uma rota do nosso guia: o que vale saber do destino e a busca do momento no parceiro, sem preço inventado.</p>`
+        : `<p class="section-sub">Hoje não há achado com tarifa conferida no ar. Em vez de deixar a página vazia, destacamos uma rota do nosso guia: o que vale saber do destino e a busca do momento no parceiro, sem preço inventado.</p>`
+      : `<p class="section-sub">Todo dia mostramos um ou dois destinos da nossa seleção, com o roteiro em tópicos: o que ver em cada dia e onde comer. O preço é o que vimos na data indicada em cada card — confirme no site do parceiro antes de comprar.</p>`) +
     hojeAvisoHtml(aviso) +
     `</section>` +
-    (vazioEstado ? "" : HOJE_CONFIANCA_HTML) +
-    `<section class="wrap section hoje-grid">${vazioEstado ? hojeVazioHtml({ erro }) : cards}</section>` +
+    (vazioEstado ? "" : cards ? HOJE_CONFIANCA_HTML : hojeConfiancaEvergreenHtml(ofertasAtivas)) +
+    `<section class="wrap section hoje-grid">${vazioEstado ? hojeVazioHtml({ erro }) : cards || destaqueHtml}</section>` +
     newsletterStripHtml({ titulo: stripTitulo, sub: stripSub, idSuffix: "hoje" }) +
     `</main>` +
     siteFooter();
 
   return htmlDocument({
     title: "A escolha do dia · Aonde",
-    description:
-      "Todo dia um ou dois destinos com roteiro pronto: o que ver em cada dia e onde comer. Preço com fonte e data; a compra é feita no site do parceiro.",
+    description: destaqueHtml && !cards
+      ? "Destaque do dia do Aonde: uma rota do nosso guia, com o que saber do destino e a busca do momento no parceiro. Sem preço inventado; a compra é feita no site do parceiro."
+      : "Todo dia um ou dois destinos com roteiro pronto: o que ver em cada dia e onde comer. Preço com fonte e data; a compra é feita no site do parceiro.",
     body,
     script: enhancementScript(),
     canonical: "/hoje",
