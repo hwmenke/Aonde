@@ -887,6 +887,8 @@ export function pageStyles() {
   .hoje-vazio h2{font-size:24px;line-height:1.2;margin:0 0 8px;}
   .hoje-vazio p{margin:0 0 12px;font-size:15px;line-height:1.55;color:var(--muted);max-width:640px;}
   .hoje-vazio .hoje-ctas{padding-top:4px;}
+  .hoje-destaque-selo{background:var(--surface);color:var(--green-2);border:1px solid var(--border);}
+  .hoje-destaque-rotulo{margin:0;}
   .status-passos{margin:10px 0 14px;padding-left:20px;font-size:15px;line-height:1.6;color:var(--muted);max-width:620px;}
   .status-detalhes{margin:8px 0 16px;max-width:420px;}
   .status-detalhes summary{cursor:pointer;font-weight:600;font-size:14px;padding:10px 0;}
