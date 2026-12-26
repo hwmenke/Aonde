@@ -200,5 +200,10 @@ export function renderExitFlightPage({
   else if (resumoPax) {
     notas.push("O link do parceiro abre com essa quantidade. Confira os passageiros no site dele antes de pagar.");
   }
-  return renderExitPage(syntheticOffer, { affiliateUrl: searchUrl, notaExtra: notas.join(" "), ctaLabel });
+  return renderExitPage(syntheticOffer, {
+    affiliateUrl: searchUrl,
+    notaExtra: notas.join(" "),
+    ctaLabel,
+    alvo: `voo:${o}-${d}`,
+  });
 }

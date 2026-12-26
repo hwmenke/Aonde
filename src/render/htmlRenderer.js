@@ -37,7 +37,7 @@ import {
   FLIGHT_SORTS,
   FLIGHTS,
 } from "./aondeContent.js";
-import { escapeHtml, formatBRL, semAcento, formatMoedaExibicao } from "./texto.js";
+import { escapeHtml, formatBRL, formatCentavos, semAcento, formatMoedaExibicao } from "./texto.js";
 import { getRouteSeries } from "../store/priceHistory.js";
 import { renderRouteSparkline } from "./sparkline.js";
 import { preparativosDoGuia, FONTES, lembreteDeRevisao } from "./preparativos.js";
@@ -50,7 +50,7 @@ import { getConfig } from "../config.js";
 import { rotuloAeroporto, cidadeDoIata, opcoesAeroporto } from "./aeroportos.js";
 import { filtrarGuias, hubPorSlug } from "./descoberta.js";
 import { datasSugeridas } from "../flights/consulta.js";
-import { viagemAindaVale } from "../offers/elegibilidade.js";
+import { viagemAindaVale, moedaDaOferta, linkAfiliado, hrefSaidaOferta } from "../offers/elegibilidade.js";
 import { chaveDoDia } from "../daily/dailyPick.js";
 import { isIataCode, normalizeIata } from "../validate.js";
 import { ogSharePathForOffer, hojeOgSharePath } from "./ogShare.js";
@@ -69,7 +69,7 @@ import {
   buildTouristTrip,
   buildOfferProduct,
 } from "./structuredData.js";
-import { ofertaEncerrada } from "../offerDeparture.js";
+import { ofertaEncerrada, idaExplicita, publicacaoDaOferta } from "../offerDeparture.js";
 
 // ---------------------------------------------------------------------------
 // Atendimento — WhatsApp so quando ha um numero REAL configurado
@@ -299,6 +299,8 @@ function mapsDirUrl(pontos) {
 // de importacao com sparkline.js). Reexportados para nao quebrar quem
 // ja importava daqui.
 export { escapeHtml, formatBRL };
+// Moldura do site para páginas que moram em módulo próprio (exploradorHtml.js).
+export { htmlDocument, siteFooter, resilientImg };
 
 // ---------------------------------------------------------------------------
 // Placeholder de imagem (SVG "image-slot") + <img> resiliente
@@ -507,16 +509,17 @@ function flexParaExibicao(flex) {
 
 function normalizeLiveOffer(offer) {
   if (!offer || typeof offer !== "object") return null;
-  const preco = formatBRL(offer.preco_centavos);
+  const moeda = moedaDaOferta(offer);
+  const preco = formatCentavos(offer.preco_centavos, moeda);
   const media =
     typeof offer.media_centavos === "number" &&
     typeof offer.preco_centavos === "number" &&
     offer.media_centavos > offer.preco_centavos
-      ? formatBRL(offer.media_centavos)
+      ? formatCentavos(offer.media_centavos, moeda)
       : "";
   const economia =
     typeof offer.economia_centavos === "number"
-      ? formatBRL(offer.economia_centavos)
+      ? formatCentavos(offer.economia_centavos, moeda)
       : "";
   const erro = !!offer.is_erro_tarifa;
   const badge = erro
@@ -525,13 +528,13 @@ function normalizeLiveOffer(offer) {
       ? `${offer.desconto_pct}% abaixo da média`
       : "";
   const attr = offerAttrCredit(offer.thumb_attribution);
-  const affiliateUrl = offer.affiliate_url || "";
+  const affiliateUrl = linkAfiliado(offer);
   // Oferta RESERVAVEL: o card do FEED aponta para /saida/{id}. A home e a
   // escolha do dia nao usam este href — elas abrem /ofertas/{id}, e o botao
   // do parceiro fica na pagina da oferta.
   const href = offer.id
     ? affiliateUrl
-      ? `/saida/${encodeURIComponent(offer.id)}`
+      ? hrefSaidaOferta(offer.id)
       : `/ofertas/${encodeURIComponent(offer.id)}`
     : "";
   return {
@@ -560,8 +563,10 @@ function normalizeLiveOffer(offer) {
     href,
     fontePreco: offer.fontePreco || offer.fonte_preco || "",
     fontePrecoEm: offer.fontePrecoEm || offer.fonte_preco_em || "",
-    ida: offer.ida || offer.dataIda || "",
+    ida: idaExplicita(offer) || "",
+    publicadoEm: publicacaoDaOferta(offer) || "",
     aviasalesBuy: offer.aviasalesBuy !== false,
+    ctaFine: formatMoedaExibicao(offer.ctaFine),
   };
 }
 
@@ -577,7 +582,7 @@ function normalizeContentOffer(o) {
   // escolha do dia nao usam este href — elas abrem /ofertas/{id}.
   const href = o.id
     ? affiliateUrl
-      ? `/saida/${encodeURIComponent(o.id)}`
+      ? hrefSaidaOferta(o.id)
       : `/ofertas/${encodeURIComponent(o.id)}`
     : "";
   return {
@@ -606,7 +611,8 @@ function normalizeContentOffer(o) {
     href,
     fontePreco: o.fontePreco || o.fonte_preco || "",
     fontePrecoEm: o.fontePrecoEm || o.fonte_preco_em || "",
-    ida: o.ida || o.dataIda || "",
+    ida: idaExplicita(o) || "",
+    publicadoEm: publicacaoDaOferta(o) || "",
     origemCidade: o.origemCidade || "",
     ogCredit: o.ogCredit || "",
     ogCreditHref: o.ogCreditHref || "",
@@ -1279,6 +1285,7 @@ function siteHeader() {
     `<a href="${escapeHtml(hotellookSearch())}" target="_blank" rel="noopener sponsored" title="Abre o site do parceiro Hotellook em nova aba">Hotéis <span class="nav-ext" aria-hidden="true">↗</span></a>` +
     `<a href="/guias">Guias de destino</a>` +
     `<a href="/mapa">Mapa</a>` +
+    `<a href="/explorar" title="Escolher o destino por mês e orçamento">Onde ir</a>` +
     `<a href="/salvos">Salvos</a>` +
     `</nav>` +
     `<div class="site-header-right">` +
@@ -1778,6 +1785,7 @@ function searchCardHtml({ valores = {}, erros = [], buscaAoVivo = false, hoje } 
     `<span><i></i>Parcelamento e Pix, quando o parceiro oferece, aparecem no site dele</span>` +
     (waHref("x") ? `<span><i></i>Atendimento humano por WhatsApp</span>` : "") +
     `</div>` +
+    `<p class="search-explorar">Ainda não sabe para onde ir? <a href="/explorar">Escolha pelo mês e pelo orçamento →</a></p>` +
     `</section>`
   );
 }
@@ -2544,7 +2552,7 @@ export function renderOfferPage(offer, { related = [], apiKey = "", noindex = fa
     vm.origem && vm.destino
       ? `/resultados?origem=${encodeURIComponent(vm.origem)}&destino=${encodeURIComponent(vm.destino)}`
       : "/resultados";
-  const ctaHref = vm.affiliateUrl ? `/saida/${encodeURIComponent(vm.id)}` : rotaQS;
+  const ctaHref = vm.affiliateUrl ? hrefSaidaOferta(vm.id) : rotaQS;
   // Honestidade: dizer "Ver oferta na SWISS" quando o link vai pro Aviasales
   // (agregador) e nao pra SWISS e enganoso. A cia pode ficar na linha do voo
   // ("SWISS, 12-24 out"), mas o CTA nomeia o destino real: Aviasales.
@@ -3147,7 +3155,7 @@ export function renderGuidesIndexPage({ regiao = "", estilo = "" } = {}) {
     `<section class="wrap map-head"><p class="eyebrow eyebrow--green">Revista Aonde</p>` +
     `<h1 class="map-title">Roteiros prontos, dia a dia</h1>` +
     `<p class="map-sub">${escapeHtml(GUIDE_LIST.length)} destinos com roteiro de 5 dias na ordem certa e um bom restaurante para cada dia. Escolha o seu.</p>` +
-    `<p class="map-sub map-sub--links">Já sabe para onde quer ir? Veja os <a href="/ofertas">achados de passagem</a> ou a <a href="/hoje">escolha do dia</a>.</p>` +
+    `<p class="map-sub map-sub--links">Em dúvida entre dois ou três? <a href="/explorar">Compare por mês e orçamento</a>. Já sabe para onde quer ir? Veja os <a href="/ofertas">achados de passagem</a> ou a <a href="/hoje">escolha do dia</a>.</p>` +
     `<div class="guia-filtros">` +
     `<p class="guia-filtros-k">Estilo</p><div class="chips">${estilos}</div>` +
     `<p class="guia-filtros-k">Região</p><div class="chips">${regioes}</div>` +
@@ -3824,8 +3832,10 @@ export function renderResultsPage(opts = {}) {
  * proprio dentro da pagina (usado pela saida de BUSCA de voo, onde a pessoa
  * ainda vai escolher entre varias opcoes no parceiro antes de pagar) — antes
  * isso era feito com replace("</main>") por quem chamava, o que era fragil.
+ * `alvo` identifica o clique no parceiro quando nao ha oferta com id (na busca,
+ * a rota: "voo:GIG-SSA"); sem ele, vale o id da oferta.
  */
-export function renderExitPage(offer, { affiliateUrl, notaExtra = "", ctaLabel = "" } = {}) {
+export function renderExitPage(offer, { affiliateUrl, notaExtra = "", ctaLabel = "", alvo = "" } = {}) {
   const vm =
     offer && typeof offer === "object" && ("preco_centavos" in offer || "is_erro_tarifa" in offer)
       ? normalizeLiveOffer(offer)
@@ -3849,7 +3859,7 @@ export function renderExitPage(offer, { affiliateUrl, notaExtra = "", ctaLabel =
     `<p class="eyebrow eyebrow--lime">Redirecionando</p>` +
     `<h1>Você está indo para ${escapeHtml(parceiro)}</h1>` +
     `<p class="exit-sub">${exitSub}</p>` +
-    `<a class="btn btn-green exit-cta" href="${escapeHtml(affiliateUrl)}" target="_blank" rel="noopener sponsored" data-evento="parceiro" data-local="saida" data-alvo="${escapeHtml(vm.id || "")}">${escapeHtml(ctaLabel || `Continuar para ${parceiro} →`)}</a>` +
+    `<a class="btn btn-green exit-cta" href="${escapeHtml(affiliateUrl)}" target="_blank" rel="noopener sponsored" data-evento="parceiro" data-local="saida" data-alvo="${escapeHtml(alvo || vm.id || "")}">${escapeHtml(ctaLabel || `Continuar para ${parceiro} →`)}</a>` +
     `<p class="exit-fine">Preço e disponibilidade podem mudar no site do parceiro — as vagas e as tarifas são controladas por eles, não pelo Aonde.</p>` +
     `</div>` +
     `<div class="exit-grid">` +
@@ -4804,7 +4814,7 @@ function enhancementScript() {
       var novaOrigem=select.value;
       var opt=select.options[select.selectedIndex];
       var cidade=(opt&&opt.getAttribute('data-city'))||'';
-      var saidaLinks=document.querySelectorAll('a[href^="/saida/'+offerId+'"]');
+      var saidaLinks=document.querySelectorAll('a[href^="/saida/'+offerId+'"],a[href^="/saida/oferta/'+offerId+'"]');
       saidaLinks.forEach(function(link){
         var url=new URL(link.href);
         url.searchParams.set('origem',novaOrigem);

@@ -21,6 +21,7 @@ export const AEROPORTOS = {
   BSB: "Brasília",
   POA: "Porto Alegre",
   CWB: "Curitiba",
+  BEL: "Belém",
   // Brasil — destinos
   SSA: "Salvador",
   REC: "Recife",

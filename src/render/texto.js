@@ -51,6 +51,20 @@ export function formatBRL(centavos) {
   }
 }
 
+/** Centavos na moeda da oferta: "R$ 300", "US$ 300", "€ 300". Nao converte valor. */
+export function formatCentavos(centavos, moeda = "BRL") {
+  if (moeda === "BRL") return formatBRL(centavos);
+  if (typeof centavos !== "number" || Number.isNaN(centavos)) return "";
+  const casas = centavos % 100 === 0 ? 0 : 2;
+  const opcoes = { minimumFractionDigits: casas, maximumFractionDigits: casas };
+  try {
+    const nf = new Intl.NumberFormat("pt-BR", { style: "currency", currency: moeda, ...opcoes });
+    return nf.format(centavos / 100).replace(/\u00a0/g, " ");
+  } catch {
+    return `${moeda} ${(centavos / 100).toFixed(casas).replace(".", ",")}`; // codigo fora da ISO 4217
+  }
+}
+
 /**
  * Marcador de dolar SO PARA EXIBICAO. Os dados guardam "USD $268" (codigo ISO
  * e simbolo juntos); na tela isso vira "US$ 268", a forma usada em pt-BR, com

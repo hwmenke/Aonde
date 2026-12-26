@@ -11,6 +11,9 @@
 //   GET  /api/offers/:id          -> oferta ou 404 JSON
 //   POST /api/offers/:id/click    -> registra clique (data/clicks.jsonl) e
 //                                    responde { redirect: affiliate_url }
+//   GET  /api/explorar?origem=&mes=&orcamento=&comparar=... -> destinos por
+//                                    mês, orçamento e origem (mesma consulta
+//                                    da página /explorar)
 //   GET  /saida/voo?origem=&destino= -> interstitial de saida para busca de
 //                                    voo por rota (nao e uma oferta do
 //                                    catalogo); registra clique com id
@@ -70,6 +73,8 @@ import {
   sharedEnhancementScript,
   STYLE_TAG_RE,
 } from "./render/htmlRenderer.js";
+import { renderExplorePage } from "./render/exploradorHtml.js";
+import { consultarExplorador } from "./render/explorador.js";
 import { renderExitFlightPage, montarBuscaAviasales } from "./render/exitFlight.js";
 import { OFFERS as CONTENT_OFFERS, GUIDES } from "./render/aondeContent.js";
 import { ofertaEncerrada, ofertasAtivas } from "./offerDeparture.js";
@@ -92,7 +97,7 @@ import {
   enviarConfirmacaoNovaRota,
 } from "./newsletter/optinMail.js";
 import { validarConsulta } from "./flights/consulta.js";
-import { viagemAindaVale, offersParaEscolha } from "./offers/elegibilidade.js";
+import { viagemAindaVale, offersParaEscolha, linkAfiliado } from "./offers/elegibilidade.js";
 import { catalogoDescoberta } from "./render/descoberta.js";
 import { hasAmadeusCredentials } from "./partners/amadeus.js";
 import { createInboundRateLimiter, clientIp } from "./inboundRateLimiter.js";
@@ -436,7 +441,8 @@ function handleClick(req, res, id) {
     sendJson(res, 404, { error: `Oferta não encontrada: ${id}` });
     return;
   }
-  if (!offer.affiliate_url) {
+  const affiliateUrl = linkAfiliado(offer);
+  if (!affiliateUrl) {
     sendJson(res, 409, {
       error: `Oferta "${id}" não possui affiliate_url — não há para onde redirecionar.`,
     });
@@ -444,7 +450,7 @@ function handleClick(req, res, id) {
   }
   // So http:/https: sao aceitos como destino (defesa contra esquemas como
   // "javascript:" num affiliate_url mal formado/adulterado).
-  if (!isSafeRedirectUrl(offer.affiliate_url)) {
+  if (!isSafeRedirectUrl(affiliateUrl)) {
     sendJson(res, 409, {
       error: `Oferta "${id}" possui affiliate_url com esquema não permitido (só http/https).`,
     });
@@ -453,7 +459,7 @@ function handleClick(req, res, id) {
   recordClick(id, req.headers["user-agent"]);
   // O front decide redirecionar (contrato do handoff do produto): devolvemos a
   // URL de destino com status 200, sem emitir um 302 aqui.
-  sendJson(res, 200, { redirect: offer.affiliate_url });
+  sendJson(res, 200, { redirect: affiliateUrl });
 }
 
 // Grava o trabalho ANTES da resposta HTTP. O envio em si continua sem await
@@ -830,6 +836,21 @@ function handleTodayHtml(res, diaParam) {
   sendHtml(res, 200, renderTodayPage(pacote, { aviso }));
 }
 
+function consultaExplorar(url) {
+  return consultarExplorador(url.searchParams, {
+    hoje: new Date(),
+    offers: offersParaEscolha(listOffers(), CONTENT_OFFERS),
+  });
+}
+
+function handleExplorarApi(res, url) {
+  const { filtros, total, resultados, comparacao, aviso, origens } = consultaExplorar(url);
+  // Pedido de admin já chega com "private, no-store", e o cabeçalho passado ao
+  // writeHead venceria o do setHeader.
+  const cache = res.hasHeader("Cache-Control") ? {} : { "Cache-Control": "public, max-age=300" };
+  sendJson(res, 200, { ok: true, filtros, total, resultados, comparacao, aviso, origens }, cache);
+}
+
 function siteBaseUrl() {
   // Fonte unica: config.siteUrl (o renderer usa a mesma para canonical/og:url).
   return getConfig().siteUrl;
@@ -956,6 +977,7 @@ function handleSitemap(res) {
     { loc: "/ofertas" },
     { loc: "/guias" },
     { loc: "/mapa" },
+    { loc: "/explorar" },
     { loc: "/ajuda" },
     { loc: "/cancelamentos" },
     { loc: "/privacidade" },
@@ -1134,6 +1156,21 @@ async function handleResultsHtml(req, res, url) {
   );
 }
 
+// Copia da oferta para quando /saida nao tem para onde mandar. Com os campos de
+// parceiro, o botao da pagina apontaria para a propria /saida, sem fim; sem
+// eles, leva a busca de voos da rota.
+function semLinkDeParceiro(offer) {
+  return {
+    ...offer,
+    affiliate_url: "",
+    affiliateUrl: "",
+    aviasalesUrl: "",
+    ctaLabel: "",
+    ctaFine:
+      "O link do parceiro para esta oferta está indisponível no momento. O botão abre a busca de voos desta rota no Aonde.",
+  };
+}
+
 // Interstitial de saida: registra o clique e resolve o link do parceiro. Um
 // unico ponto que conserta o tracking e entrega a tela de transicao pos-clique.
 // Quando a oferta tem aviasalesUrl (campo novo), constroi o link tp.media NA
@@ -1163,7 +1200,7 @@ function handleExitHtml(req, res, id, url) {
   const origemAlternativa = url.searchParams.get("origem") || "";
   
   // Constroi tp.media URL a partir de aviasalesUrl + marker do env.
-  let affiliateUrl = live ? live.affiliate_url : offer.affiliateUrl || offer.affiliate_url;
+  let affiliateUrl = linkAfiliado(offer);
   let aviasalesUrl = offer.aviasalesUrl;
   
   // Se origem foi alterada E a oferta tem aviasalesUrl, reconstroi a URL.
@@ -1182,9 +1219,8 @@ function handleExitHtml(req, res, id, url) {
     if (!marker) {
       // SEM MARKER: nao ha como rastrear a comissao. Em vez de mostrar um botao
       // que nao funciona ou enviar a pessoa para HTTP 409, devolvemos 200 com
-      // uma pagina honesta que explica a limitacao (o renderer trata quando
-      // affiliateUrl === null, mostrando o card da oferta sem link de reserva).
-      sendHtml(res, 200, renderOfferPage(offer, { noindex: true }), NOINDEX_HEADERS);
+      // uma pagina honesta que explica a limitacao, sem link de reserva.
+      sendHtml(res, 200, renderOfferPage(semLinkDeParceiro(offer), { noindex: true }), NOINDEX_HEADERS);
       return;
     }
     // sub_id para Travelpayouts: {utm_source}_{offer_id}_{origem}, e.g. "wa_gru-eze_rec"
@@ -1204,7 +1240,7 @@ function handleExitHtml(req, res, id, url) {
   // "javascript:" etc.): nao ha para onde mandar com seguranca; devolve o
   // detalhe da oferta.
   if (!affiliateUrl || !isSafeRedirectUrl(affiliateUrl)) {
-    sendHtml(res, 409, renderOfferPage(offer, { noindex: true }), NOINDEX_HEADERS);
+    sendHtml(res, 409, renderOfferPage(semLinkDeParceiro(offer), { noindex: true }), NOINDEX_HEADERS);
     return;
   }
   if (req.method !== "HEAD") {
@@ -1395,6 +1431,10 @@ export function createServer() {
         sendHtml(res, 200, renderMapPage({ apiKey: getConfig().googleMaps.apiKey }));
         return;
       }
+      if (publicRead && pathname === "/explorar") {
+        sendHtml(res, 200, renderExplorePage(consultaExplorar(url)));
+        return;
+      }
       if (publicRead && pathname === "/guias") {
         sendHtml(
           res,
@@ -1446,7 +1486,9 @@ export function createServer() {
         handleExitFlightHtml(req, res, url);
         return;
       }
-      const exitMatch = pathname.match(/^\/saida\/([^/]+)$/);
+      // /saida/oferta/:id e o caminho das ofertas cujo id colide com uma rota
+      // (ver hrefSaidaOferta em src/offers/elegibilidade.js).
+      const exitMatch = pathname.match(/^\/saida\/(?:oferta\/)?([^/]+)$/);
       if (publicRead && exitMatch) {
         handleExitHtml(req, res, decodeURIComponent(exitMatch[1]), url);
         return;
@@ -1464,6 +1506,15 @@ export function createServer() {
 
       if (method === "GET" && pathname === "/api/offers") {
         handleListOffers(req, res, url);
+        return;
+      }
+
+      if (pathname === "/api/explorar") {
+        if (!publicRead) {
+          sendJson(res, 405, { error: "Método não permitido; use GET ou HEAD." }, { Allow: "GET, HEAD" });
+          return;
+        }
+        handleExplorarApi(res, url);
         return;
       }
 
