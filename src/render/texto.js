@@ -77,3 +77,66 @@ export function semAcento(txt) {
     .toLowerCase()
     .trim();
 }
+
+// ---------------------------------------------------------------------------
+// PREPOSICAO + NOME DE LUGAR, com a contracao certa do pt-BR.
+//
+// Cidade quase nunca leva artigo ("ir a Salvador", "ficar em Cusco"), mas
+// alguns destinos levam: o Rio de Janeiro, a Chapada Diamantina, os Lencois
+// Maranhenses. Interpolar "ir a ${nome}" as cegas gerava "ir a Rio de
+// Janeiro" / "ficar em Chapada Diamantina" — portugues errado em texto que
+// vai para o Google (FAQPage) e para a pagina. Aqui o artigo vem de uma lista
+// curta e explicita (nada de adivinhar por genero da palavra) ou de um
+// `artigo` declarado pelo proprio conteudo.
+// ---------------------------------------------------------------------------
+
+const ARTIGOS_VALIDOS = new Set(["o", "a", "os", "as"]);
+
+// Casamento por nome inteiro (sem acento/caixa) ou por prefixo de nome
+// geografico que sempre leva artigo ("Chapada ...", "Serra ...").
+const ARTIGO_POR_NOME = new Map([
+  ["rio de janeiro", "o"],
+  ["lencois maranhenses", "os"],
+  ["pantanal", "o"],
+  ["jalapao", "o"],
+]);
+const ARTIGO_POR_PREFIXO = [
+  [/^chapadas?\s/, (m) => (m[0].trim() === "chapadas" ? "as" : "a")],
+  [/^serra\s/, () => "a"],
+  [/^ilha\s/, () => "a"],
+  [/^vale\s/, () => "o"],
+];
+
+/** Artigo definido que o nome de lugar pede ("o", "a", "os", "as") ou "". */
+export function artigoDoLugar(nome, artigo) {
+  if (typeof artigo === "string" && ARTIGOS_VALIDOS.has(artigo)) return artigo;
+  const chave = semAcento(nome).replace(/\s+/g, " ");
+  if (!chave) return "";
+  if (ARTIGO_POR_NOME.has(chave)) return ARTIGO_POR_NOME.get(chave);
+  for (const [re, art] of ARTIGO_POR_PREFIXO) {
+    const m = chave.match(re);
+    if (m) return art(m);
+  }
+  return "";
+}
+
+const CONTRACOES = {
+  a: { "": "a", o: "ao", a: "à", os: "aos", as: "às" },
+  de: { "": "de", o: "do", a: "da", os: "dos", as: "das" },
+  em: { "": "em", o: "no", a: "na", os: "nos", as: "nas" },
+  para: { "": "para", o: "para o", a: "para a", os: "para os", as: "para as" },
+};
+
+/**
+ * "a"/"de"/"em"/"para" + lugar, ja contraido: ("a", "Rio de Janeiro") =>
+ * "ao Rio de Janeiro"; ("em", "Chapada Diamantina") => "na Chapada
+ * Diamantina"; ("de", "Salvador") => "de Salvador". `artigo` opcional força
+ * o artigo ("" nao força nada).
+ */
+export function comPreposicao(prep, nome, artigo) {
+  const lugar = String(nome || "").trim();
+  const tabela = CONTRACOES[prep];
+  if (!tabela) throw new Error(`preposicao nao suportada: ${prep}`);
+  if (!lugar) return tabela[""];
+  return `${tabela[artigoDoLugar(lugar, artigo)]} ${lugar}`;
+}

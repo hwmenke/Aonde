@@ -832,6 +832,27 @@ export function pageStyles() {
   .det-share-btn{display:block;width:100%;background:var(--green);color:var(--on-green);padding:10px;border-radius:10px;font-size:14px;font-weight:600;text-align:center;}
   .det-share-btn:hover{background:var(--green-2);color:var(--on-green);}
   .det-share-note{margin:10px 0 0;font-size:12px;color:var(--muted);line-height:1.45;}
+  /* Faixa de compartilhamento (/voos/:rota, /destinos/:id, /guias/:slug).
+     So variaveis de tema: segue claro/escuro sozinha. */
+  .share-strip{display:flex;align-items:center;justify-content:space-between;gap:12px 20px;flex-wrap:wrap;margin-top:20px;margin-bottom:8px;padding-top:16px;padding-bottom:16px;border-top:1px solid var(--border);border-bottom:1px solid var(--border);}
+  .share-strip-t{margin:0;font-size:14px;font-weight:600;color:var(--text);}
+  .share-strip-btns{display:flex;align-items:center;gap:10px;flex-wrap:wrap;}
+  .share-btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:44px;padding:10px 16px;border-radius:999px;font-family:var(--sans);font-size:14px;font-weight:600;line-height:1.2;text-decoration:none;cursor:pointer;border:1px solid transparent;}
+  .share-btn[hidden]{display:none;}
+  .share-btn--wa{background:var(--green);color:var(--on-green);}
+  .share-btn--wa:hover,.share-btn--wa:focus-visible{background:var(--green-2);color:var(--on-green);}
+  .share-btn--copy{background:var(--surface);color:var(--text);border-color:var(--border-2);}
+  .share-btn--copy:hover,.share-btn--copy:focus-visible{border-color:var(--text);}
+  .share-btn:focus-visible{outline:2px solid var(--green);outline-offset:2px;}
+  .share-strip-msg{font-size:13px;color:var(--muted);}
+  /* Vazia sai do layout mas segue na arvore de acessibilidade: com display:none
+     o leitor de tela pode nao anunciar o role=status quando o texto chega. */
+  .share-strip-msg:empty{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;}
+  @media (max-width:560px){
+    .share-strip{flex-direction:column;align-items:stretch;}
+    .share-strip-btns{flex-direction:column;align-items:stretch;}
+    .share-btn{width:100%;}
+  }
   .opt-foot--disclaimer{color:var(--muted);}
 
   /* Faixa de captura (strip) */

@@ -18,6 +18,7 @@
 // Organization e BreadcrumbList continuavam apontando para producao — o dado
 // estruturado do staging anunciava as URLs do site de verdade.
 import { getConfig } from "../config.js";
+import { comPreposicao } from "./texto.js";
 
 export const SITE_URL = getConfig().siteUrl;
 
@@ -27,6 +28,28 @@ function absUrl(u) {
   if (!u || typeof u !== "string") return "";
   if (/^https?:\/\//.test(u)) return u;
   return `${SITE_URL}${u.startsWith("/") ? "" : "/"}${u}`;
+}
+
+// Serializacao SEGURA para embutir DENTRO de <script type="application/ld+json">
+// (ou qualquer <script>). JSON.stringify sozinho deixa passar "</script>",
+// "<!--" e os separadores U+2028/U+2029; um nome/titulo com "</script>" fecharia
+// o bloco e injetaria HTML. Escapamos "<", ">", "&", U+2028 e U+2029 como
+// \uXXXX — continua JSON valido (JSON.parse devolve o texto original) e nao ha
+// como sair do <script>.
+const UNSAFE_IN_SCRIPT = /[<>&\u2028\u2029]/g;
+export function serializeJsonLd(value) {
+  const json = JSON.stringify(value);
+  if (typeof json !== "string") return "null";
+  return json.replace(UNSAFE_IN_SCRIPT, (c) => "\\u" + c.charCodeAt(0).toString(16).padStart(4, "0"));
+}
+
+// Uma resposta de FAQ nunca carrega preco: o dado estruturado do Aonde nao
+// anuncia tarifa fora da pagina de oferta (com fonte datada). Qualquer texto
+// com "R$", "US$"/"USD" ou "$123" e descartado em vez de virar FAQ.
+const PARECE_PRECO_RE = /R\$|US\$|USD|\$\s*\d/i;
+function semPreco(txt) {
+  const t = typeof txt === "string" ? txt.trim() : "";
+  return t && !PARECE_PRECO_RE.test(t) ? t : "";
 }
 
 // ---------------------------------------------------------------------------
@@ -336,6 +359,18 @@ export function buildRotaFaq(rota) {
             "Nesta página, não. O botão abre a busca atual no Aviasales (parceiro). O preço que você vê lá é o do momento da consulta — o Aonde não inventa tarifa nesta página.",
         },
       },
+      ...(semPreco(rota.meses)
+        ? [
+            {
+              "@type": "Question",
+              name: `Quando o brasileiro costuma voar ${de} → ${para}?`,
+              acceptedAnswer: {
+                "@type": "Answer",
+                text: `${maiuscula(semPreco(rota.meses))}. É orientação editorial, não uma janela de tarifa medida.`,
+              },
+            },
+          ]
+        : []),
       {
         "@type": "Question",
         name: "O Aonde ganha comissão se eu comprar?",
@@ -371,70 +406,169 @@ export function buildRotaWebPage({ name, description, url, origem, destino }) {
 // Pagina de destino evergreen (/destinos/orlando) — sem Offer/Product.
 // ---------------------------------------------------------------------------
 
-/** FAQ honesto do destino: quando ir / visto / preco no parceiro. */
-export function buildDestinoFaq(destino) {
-  if (!destino || !destino.nome) return null;
-  const nome = destino.nome;
-  const entrada = destino.entrada && destino.entrada.texto ? String(destino.entrada.texto) : "";
+function maiuscula(txt) {
+  const t = String(txt || "");
+  return t ? t.charAt(0).toUpperCase() + t.slice(1) : t;
+}
+
+function faqPage(perguntas) {
+  const items = perguntas.filter((p) => p && p.q && p.a);
+  if (!items.length) return null;
   return {
     "@context": "https://schema.org",
     "@type": "FAQPage",
-    mainEntity: [
-      {
-        "@type": "Question",
-        name: `Quando ir a ${nome}?`,
-        acceptedAnswer: {
-          "@type": "Answer",
-          text:
-            destino.quandoIr ||
-            `A melhor época depende do que você quer fazer em ${nome}. Confira a seção "Quando ir" nesta página e as fontes oficiais do destino.`,
-        },
-      },
-      {
-        "@type": "Question",
-        name: `O Aonde mostra o preço da passagem para ${nome}?`,
-        acceptedAnswer: {
-          "@type": "Answer",
-          text:
-            "Nesta página, não. Os links abrem a rota no Aonde ou a busca atual no Aviasales (parceiro). O preço é o do momento da consulta — o Aonde não inventa tarifa aqui.",
-        },
-      },
-      ...(entrada
-        ? [
-            {
-              "@type": "Question",
-              name: `Brasileiro precisa de visto para ${nome}?`,
-              acceptedAnswer: { "@type": "Answer", text: entrada },
-            },
-          ]
-        : []),
-    ],
+    mainEntity: items.map((p) => ({
+      "@type": "Question",
+      name: p.q,
+      acceptedAnswer: { "@type": "Answer", text: p.a },
+    })),
   };
 }
 
-/** TouristDestination + WebPage, sem preco. */
-export function buildDestinoWebPage({ name, description, url, iatas }) {
+/** FAQ honesto do destino: quando ir / aeroportos / visto / preco no parceiro. */
+export function buildDestinoFaq(destino) {
+  if (!destino || !destino.nome) return null;
+  const nome = destino.nome;
+  const entrada = destino.entrada && destino.entrada.texto ? semPreco(String(destino.entrada.texto)) : "";
+  return faqPage([
+    {
+      q: `Quando ir ${comPreposicao("a", nome, destino.artigo)}?`,
+      a:
+        semPreco(destino.quandoIr) ||
+        `A melhor época depende do que você quer fazer ${comPreposicao("em", nome, destino.artigo)}. Confira a seção "Quando ir" nesta página e as fontes oficiais do destino.`,
+    },
+    { q: `Quais aeroportos atendem ${nome}?`, a: semPreco(destino.aeroportos) },
+    {
+      q: `O Aonde mostra o preço da passagem ${comPreposicao("para", nome, destino.artigo)}?`,
+      a: "Nesta página, não. Os links abrem a rota no Aonde ou a busca atual no Aviasales (parceiro). O preço é o do momento da consulta — o Aonde não inventa tarifa aqui.",
+    },
+    entrada ? { q: `Brasileiro precisa de visto ${comPreposicao("para", nome, destino.artigo)}?`, a: entrada } : null,
+    entrada
+      ? {
+          q: "As regras de visto desta página são uma garantia?",
+          a: "Não. São um resumo com data de conferência e link para a fonte oficial. A companhia e a imigração têm a palavra final.",
+        }
+      : null,
+  ]);
+}
+
+/**
+ * TouristDestination de topo (/destinos/:id). So nome, descricao, URL da
+ * pagina, pais e aeroportos (IATA) que a propria pagina lista — sem geo
+ * inventada, sem avaliacao, sem preco. `@id` estavel para o WebPage apontar.
+ */
+export function buildTouristDestination({ name, description, url, pais, iatas }) {
   if (!name || !url) return null;
+  const abs = absUrl(url);
   const codes = (Array.isArray(iatas) ? iatas : []).filter(Boolean).map((c) => String(c).toUpperCase());
-  const page = {
+  const dest = {
+    "@context": "https://schema.org",
+    "@type": "TouristDestination",
+    "@id": `${abs}#destino`,
+    name: String(name),
+    url: abs,
+  };
+  if (description) dest.description = String(description);
+  if (pais) dest.containedInPlace = { "@type": "Country", name: String(pais) };
+  if (codes.length) dest.containsPlace = codes.map((code) => ({ "@type": "Airport", iataCode: code }));
+  return dest;
+}
+
+/**
+ * WebPage do destino. O `about` so REFERENCIA o TouristDestination de topo
+ * (mesmo @id) — os dados do destino moram num bloco so, sem duas versoes
+ * diferentes do mesmo lugar na pagina.
+ */
+export function buildDestinoWebPage({ name, description, url, destinoNome }) {
+  if (!name || !url) return null;
+  const abs = absUrl(url);
+  return {
     "@context": "https://schema.org",
     "@type": "WebPage",
     name,
     description: description || undefined,
-    url: absUrl(url),
+    url: abs,
+    inLanguage: "pt-BR",
     isPartOf: { "@id": `${SITE_URL}/#website` },
-    about: {
-      "@type": "TouristDestination",
-      name,
-      ...(codes.length
-        ? {
-            containsPlace: codes.map((code) => ({
-              "@type": "Airport",
-              iataCode: code,
-            })),
-          }
-        : {}),
-    },
+    about: { "@type": "TouristDestination", "@id": `${abs}#destino`, name: String(destinoNome || name) },
   };
+}
+
+// ---------------------------------------------------------------------------
+// Paginas-indice (/voos, /destinos): CollectionPage com ItemList das entradas
+// REAIS do catalogo (posicao, nome e URL absoluta). Sem preco, sem avaliacao.
+// isPartOf aponta para o WebSite da home por @id — nao repetimos o bloco
+// WebSite inteiro em cada indice.
+// ---------------------------------------------------------------------------
+
+export function buildCollectionPage({ name, description, url, items }) {
+  if (!name || !url) return null;
+  const lista = (Array.isArray(items) ? items : []).filter((it) => it && it.name && it.url);
+  const page = {
+    "@context": "https://schema.org",
+    "@type": "CollectionPage",
+    name: String(name),
+    url: absUrl(url),
+    inLanguage: "pt-BR",
+    isPartOf: { "@id": `${SITE_URL}/#website` },
+  };
+  if (description) page.description = String(description);
+  if (lista.length) {
+    page.mainEntity = {
+      "@type": "ItemList",
+      numberOfItems: lista.length,
+      itemListElement: lista.map((it, i) => ({
+        "@type": "ListItem",
+        position: i + 1,
+        name: String(it.name),
+        url: absUrl(it.url),
+      })),
+    };
+  }
   return page;
+}
+
+// ---------------------------------------------------------------------------
+// Guia/roteiro (/guias/:slug): TouristDestination + FAQPage montados SO com o
+// que o guia publica (breadcrumb, resumo, linhas de "meta" como Duração e
+// Melhor época, e o conselho de hospedagem). O campo `preco` do guia nunca
+// entra aqui.
+// ---------------------------------------------------------------------------
+
+function metaDoGuia(g, re) {
+  const m = (Array.isArray(g && g.meta) ? g.meta : []).find((x) => x && re.test(String(x.k || "")));
+  return m ? semPreco(String(m.v || "")) : "";
+}
+
+export function buildGuiaDestination(g) {
+  if (!g || !g.id) return null;
+  const nome = g.breadcrumb || g.titulo;
+  if (!nome) return null;
+  const abs = absUrl(`/guias/${encodeURIComponent(g.id)}`);
+  const dest = {
+    "@context": "https://schema.org",
+    "@type": "TouristDestination",
+    "@id": `${abs}#destino`,
+    name: String(nome),
+    url: abs,
+  };
+  const desc = semPreco(g.resumo || "");
+  if (desc) dest.description = desc;
+  return dest;
+}
+
+export function buildGuiaFaq(g) {
+  if (!g || !g.id) return null;
+  const nome = g.breadcrumb || g.titulo;
+  if (!nome) return null;
+  const epoca = metaDoGuia(g, /melhor\s+[ée]poca/i);
+  const duracao = metaDoGuia(g, /dura[çc][ãa]o/i);
+  const base = metaDoGuia(g, /^base/i);
+  const hosp = g.hospedagem && g.hospedagem.texto ? semPreco(String(g.hospedagem.texto)) : "";
+  const ondeFicar = hosp || (base ? `O roteiro usa ${base} como base.` : "");
+  return faqPage([
+    epoca ? { q: `Qual a melhor época para ir ${comPreposicao("a", nome, g.artigo)}?`, a: `Segundo este roteiro: ${epoca}.` } : null,
+    duracao ? { q: `Quantos dias tem o roteiro ${comPreposicao("de", nome, g.artigo)}?`, a: `${duracao}, organizado dia a dia nesta página.` } : null,
+    ondeFicar ? { q: `Onde ficar ${comPreposicao("em", nome, g.artigo)}?`, a: ondeFicar } : null,
+  ]);
 }
