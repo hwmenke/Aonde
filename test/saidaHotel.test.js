@@ -4,7 +4,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm, mkdir, writeFile, chmod } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -18,7 +18,10 @@ import {
 } from "../src/render/exitHotel.js";
 import { renderGuidePage } from "../src/render/htmlRenderer.js";
 import { GUIDES } from "../src/render/aondeContent.js";
-import { parceiroDoUrl } from "../src/analytics/affiliateClicks.js";
+import { parceiroDoUrl, paginaDoPedido, paginaPublica } from "../src/analytics/affiliateClicks.js";
+import { upsert } from "../src/store/offersStore.js";
+import { isSafeRedirectUrl } from "../src/security/redirect.js";
+import { hrefSaidaOferta } from "../src/render/saidaOferta.js";
 
 async function withServer(t, { marker } = {}) {
   const originalDir = process.env.AONDE_DATA_DIR;
@@ -254,4 +257,188 @@ test("robos e prefetch nao contam clique de hotel (menu em toda pagina)", async 
   assert.equal((await linhasCliques(dir)).length, 1, "pessoa real conta");
   const robots = await (await fetch(`${base}/robots.txt`)).text();
   assert.match(robots, /Disallow: \/saida\//);
+});
+
+// ---------------------------------------------------------------------------
+// Regressoes da revisao do PR #92
+// ---------------------------------------------------------------------------
+
+function comEnv(t, nome, valor) {
+  const original = process.env[nome];
+  process.env[nome] = valor;
+  t.after(() => {
+    if (original === undefined) delete process.env[nome];
+    else process.env[nome] = original;
+  });
+}
+
+async function linhasEventos(dir) {
+  const arq = path.join(dir, "events.jsonl");
+  if (!existsSync(arq)) return [];
+  return (await readFile(arq, "utf8")).split("\n").filter(Boolean).map((l) => JSON.parse(l));
+}
+
+test("AONDE_AFFILIATE_HOSTS=default aceita search.hotellook.com (menu e CTA de cidade)", async (t) => {
+  comEnv(t, "AONDE_AFFILIATE_HOSTS", "default");
+  assert.equal(isSafeRedirectUrl("https://search.hotellook.com/?destination=Orlando"), true);
+  assert.equal(isSafeRedirectUrl("https://hotellook.com.evil.com/"), false);
+  const { base, dir } = await withServer(t);
+  for (const p of ["/saida/hotel", "/saida/hotel?destino=Orlando"]) {
+    const res = await fetch(`${base}${p}`);
+    assert.equal(res.status, 200, p);
+    assert.match(ctaParceiro(await res.text()).href, /^https:\/\/search\.hotellook\.com\//);
+  }
+  const linhas = await linhasCliques(dir);
+  assert.deepEqual(
+    linhas.map((l) => [l.partner, l.alvo]),
+    [
+      ["hotellook", "hotel"],
+      ["hotellook", "hotel:orlando"],
+    ]
+  );
+});
+
+test("oferta publicada com id 'hotel' sai pelo Aviasales, nao pelo Hotellook", async (t) => {
+  const { base, dir } = await withServer(t);
+  const aviasales = "https://tp.media/r?marker=teste&p=4114&u=https%3A%2F%2Fwww.aviasales.com%2Fsearch%2FGRU1209MCO19091";
+  upsert({
+    id: "hotel",
+    origem: "GRU",
+    destino: "MCO",
+    cidade: "Orlando",
+    preco_centavos: 250000,
+    affiliate_url: aviasales,
+    status: "publicada",
+  });
+  assert.equal(hrefSaidaOferta("hotel"), "/saida/oferta/hotel");
+  assert.equal(hrefSaidaOferta("voo"), "/saida/oferta/voo");
+  assert.equal(hrefSaidaOferta("gru-eze"), "/saida/gru-eze");
+
+  const pagina = await (await fetch(`${base}/ofertas/hotel`)).text();
+  const compra = pagina.match(/det-buy-cta" href="([^"]+)"/);
+  assert.ok(compra, "pagina da oferta tem CTA de compra");
+  assert.equal(compra[1], "/saida/oferta/hotel?pagina=%2Fofertas%2Fhotel");
+  assert.match(pagina, /class="det-barra"[\s\S]*href="\/saida\/oferta\/hotel\?pagina=%2Fofertas%2Fhotel"/, "barra fixa tambem");
+
+  const res = await fetch(`${base}${compra[1]}`);
+  assert.equal(res.status, 200);
+  const html = await res.text();
+  assert.ok(html.includes(aviasales.replace(/&/g, "&amp;")), "CTA vai ao Aviasales");
+  assert.doesNotMatch(html, /search\.hotellook\.com/);
+  let linhas = await linhasCliques(dir);
+  assert.deepEqual(linhas.map((l) => [l.partner, l.alvo, l.page]), [["aviasales", "hotel", "/ofertas/hotel"]]);
+
+  // As saidas de hospedagem continuam no Hotellook mesmo com a oferta "hotel"
+  // (inclusive o "Hotéis" do menu da propria /ofertas/hotel).
+  for (const p of ["/saida/hotel", "/saida/hotel?destino=Orlando&pagina=/voos/gru-mco", "/saida/hotel?pagina=%2Fofertas%2Fhotel"]) {
+    const res = await fetch(`${base}${p}`);
+    assert.equal(res.status, 200, p);
+    assert.match(ctaParceiro(await res.text()).href, /^https:\/\/search\.hotellook\.com\//, p);
+  }
+  linhas = await linhasCliques(dir);
+  assert.deepEqual(linhas.slice(1).map((l) => [l.partner, l.alvo, l.page]), [
+    ["hotellook", "hotel", ""],
+    ["hotellook", "hotel:orlando", "/voos/gru-mco"],
+    ["hotellook", "hotel", "/ofertas/hotel"],
+  ]);
+});
+
+test("disco sem escrita (EISDIR/EACCES) nao derruba /saida/hotel nem /saida/voo", async (t) => {
+  const { base, dir } = await withServer(t);
+  const avisos = [];
+  const warn = console.warn;
+  console.warn = (...a) => avisos.push(a.join(" "));
+  t.after(() => {
+    console.warn = warn;
+  });
+  // Diretorio no lugar do arquivo: falha de escrita mesmo rodando como root.
+  await mkdir(path.join(dir, "clicks.jsonl"));
+  await mkdir(path.join(dir, "affiliate_clicks.jsonl"));
+  for (const p of ["/saida/hotel?destino=Recife", "/saida/voo?origem=GRU&destino=REC"]) {
+    const res = await fetch(`${base}${p}`);
+    assert.equal(res.status, 200, p);
+    assert.match(await res.text(), /exit-cta/, `${p}: interstitial servida`);
+  }
+  assert.ok(avisos.some((a) => /clicks\.jsonl indisponivel/.test(a)), "aviso no stderr");
+});
+
+test("arquivos de clique somente leitura (0444) nao derrubam a saida", async (t) => {
+  if (typeof process.getuid === "function" && process.getuid() === 0) {
+    t.skip("root ignora permissao de arquivo");
+    return;
+  }
+  const { base, dir } = await withServer(t);
+  const warn = console.warn;
+  console.warn = () => {};
+  t.after(() => {
+    console.warn = warn;
+  });
+  for (const nome of ["clicks.jsonl", "affiliate_clicks.jsonl"]) {
+    await writeFile(path.join(dir, nome), "");
+    await chmod(path.join(dir, nome), 0o444);
+  }
+  for (const p of ["/saida/hotel", "/saida/voo?origem=GRU&destino=MCO"]) {
+    const res = await fetch(`${base}${p}`);
+    assert.equal(res.status, 200, p);
+  }
+});
+
+test("GoogleOther e Purpose: prefetch nao contam clique nem evento de saida", async (t) => {
+  const { base, dir } = await withServer(t);
+  const automaticos = [
+    { "User-Agent": "GoogleOther" },
+    { "User-Agent": "GoogleOther-Image/1.0" },
+    { "User-Agent": "Mozilla/5.0 Chrome/120", "Sec-Purpose": "preview", Purpose: "prefetch" },
+    { "User-Agent": "Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)" },
+    { "User-Agent": "Mozilla/5.0 Chrome/120", "Sec-Purpose": "prefetch" },
+  ];
+  for (const headers of automaticos) {
+    for (const p of ["/saida/hotel?destino=Recife", "/saida/voo?origem=GRU&destino=REC"]) {
+      const res = await fetch(`${base}${p}`, { headers });
+      assert.equal(res.status, 200, `${p} ${JSON.stringify(headers)}`);
+    }
+  }
+  assert.equal((await linhasCliques(dir)).length, 0, "nenhum clique de afiliado");
+  assert.equal(existsSync(path.join(dir, "clicks.jsonl")), false, "nenhum clique legado");
+  assert.equal((await linhasEventos(dir)).filter((e) => e.tipo === "saida").length, 0, "nenhum evento saida");
+
+  // Destino proprio: o dedup de 30 s de events.js e por processo.
+  await fetch(`${base}/saida/hotel?destino=Maceió`, { headers: { "User-Agent": "Mozilla/5.0 Firefox/120" } });
+  assert.equal((await linhasCliques(dir)).length, 1, "pessoa real conta");
+  assert.equal((await linhasEventos(dir)).filter((e) => e.tipo === "saida").length, 1, "evento da pessoa real");
+});
+
+test("Referer de path desconhecido (404) nao vaza em affiliate_clicks nem porPagina", async (t) => {
+  const { base, dir } = await withServer(t);
+  const notFound = await fetch(`${base}/clients/CPF-12345678909`);
+  assert.equal(notFound.status, 404);
+  await notFound.text();
+  const vazamentos = [
+    { headers: { Referer: `${base}/clients/CPF-12345678909` }, p: "/saida/hotel" },
+    { headers: {}, p: "/saida/hotel?pagina=/clients/CPF-12345678909" },
+    { headers: { Referer: `${base}/ofertas/cpf-12345678909` }, p: "/saida/hotel" },
+  ];
+  for (const { headers, p } of vazamentos) {
+    const res = await fetch(`${base}${p}`, { headers });
+    assert.equal(res.status, 200, p);
+  }
+  await fetch(`${base}/saida/hotel`, { headers: { Referer: `${base}/destinos/orlando` } });
+
+  const linhas = await linhasCliques(dir);
+  assert.deepEqual(linhas.map((l) => l.page), ["", "", "", "/destinos/orlando"]);
+  const bruto = await readFile(path.join(dir, "affiliate_clicks.jsonl"), "utf8");
+  assert.doesNotMatch(bruto, /clients|12345678909/i);
+  const met = await (await fetch(`${base}/api/metricas/cliques`)).json();
+  assert.doesNotMatch(JSON.stringify(met.porPagina), /clients|12345678909/i);
+  assert.equal(met.porPagina["/destinos/orlando"], 1);
+  assert.equal(met.porPagina["(sem página)"], 3);
+
+  assert.equal(paginaPublica("/"), true);
+  assert.equal(paginaPublica("/voos/gru-mco"), true);
+  assert.equal(paginaPublica("/clients/CPF-12345678909"), false);
+  assert.equal(paginaPublica("/admin"), false);
+  assert.equal(
+    paginaDoPedido({ headers: { referer: "https://aonde.example/guias/salvador/" } }, { searchParams: new URLSearchParams("pagina=/x/y") }),
+    "/guias/salvador"
+  );
 });

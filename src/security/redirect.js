@@ -21,6 +21,9 @@ const DEFAULT_AFFILIATE_HOST_SUFFIXES = [
   "hurb.com",
   "parceirospromo.com.br",
   "passagenspromo.com.br",
+  // Busca de hospedagem do /saida/hotel (Travelpayouts/Hotellook). Sem isto,
+  // AONDE_AFFILIATE_HOSTS=default fazia /saida/hotel responder 409.
+  "search.hotellook.com",
 ];
 
 function controlChars(str) {

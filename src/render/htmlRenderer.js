@@ -48,6 +48,7 @@ import { createHash } from "node:crypto";
 
 import { getConfig } from "../config.js";
 import { hrefSaidaHotel } from "./exitHotel.js";
+import { hrefSaidaOferta } from "./saidaOferta.js";
 import { rotuloAeroporto, cidadeDoIata, opcoesAeroporto } from "./aeroportos.js";
 import { filtrarGuias, hubPorSlug } from "./descoberta.js";
 import { datasSugeridas } from "../flights/consulta.js";
@@ -557,7 +558,7 @@ function normalizeLiveOffer(offer) {
   // do parceiro fica na pagina da oferta.
   const href = offer.id
     ? affiliateUrl
-      ? comPagina(`/saida/${encodeURIComponent(offer.id)}`, "/ofertas")
+      ? comPagina(hrefSaidaOferta(offer.id), "/ofertas")
       : `/ofertas/${encodeURIComponent(offer.id)}`
     : "";
   return {
@@ -611,7 +612,7 @@ function normalizeContentOffer(o) {
   // escolha do dia nao usam este href — elas abrem /ofertas/{id}.
   const href = o.id
     ? affiliateUrl
-      ? comPagina(`/saida/${encodeURIComponent(o.id)}`, "/ofertas")
+      ? comPagina(hrefSaidaOferta(o.id), "/ofertas")
       : `/ofertas/${encodeURIComponent(o.id)}`
     : "";
   return {
@@ -2644,7 +2645,7 @@ export function renderOfferPage(offer, { related = [], apiKey = "", noindex = fa
   const paginaOferta = vm.id ? `/ofertas/${encodeURIComponent(vm.id)}` : "/ofertas";
   const buscaParceiro = vm.affiliateUrl || encerrada ? "" : buscaNoParceiroHref(vm, dia, paginaOferta);
   const ctaHref = vm.affiliateUrl
-    ? comPagina(`/saida/${encodeURIComponent(vm.id)}`, paginaOferta)
+    ? comPagina(hrefSaidaOferta(vm.id), paginaOferta)
     : buscaParceiro || rotaQS;
   // Honestidade: dizer "Ver oferta na SWISS" quando o link vai pro Aviasales
   // (agregador) e nao pra SWISS e enganoso. A cia pode ficar na linha do voo
@@ -5378,7 +5379,7 @@ function enhancementScript() {
       var novaOrigem=select.value;
       var opt=select.options[select.selectedIndex];
       var cidade=(opt&&opt.getAttribute('data-city'))||'';
-      var saidaLinks=document.querySelectorAll('a[href^="/saida/'+offerId+'"]');
+      var saidaLinks=document.querySelectorAll('a[href="/saida/'+offerId+'"],a[href^="/saida/'+offerId+'?"],a[href="/saida/oferta/'+offerId+'"],a[href^="/saida/oferta/'+offerId+'?"]');
       saidaLinks.forEach(function(link){
         var url=new URL(link.href);
         url.searchParams.set('origem',novaOrigem);
