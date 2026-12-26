@@ -97,6 +97,15 @@ import {
   rotaPorSlug,
   rotuloCidade,
   tituloDaRota,
+  ROTAS_EVERGREEN,
+  REGIOES_ROTAS,
+  ORIGENS_ROTAS,
+  INTENCOES_ROTAS,
+  FAIXAS_TEMPO_VOO,
+  normalizarFiltrosRotas,
+  filtrosAtivos,
+  palheiroDaRota,
+  rotuloMelhoresMeses,
 } from "./rotasEvergreen.js";
 import {
   descricaoDoDestino,
@@ -3350,36 +3359,110 @@ export function renderRegiaoPage(slug) {
   });
 }
 
-export function renderRotasIndexPage({ intencao = "" } = {}) {
-  const filtradas = intencao ? listarRotas({ intencao }) : listarRotas();
-  const chips = [
-    ["", "Todas"],
-    ["nacional", "Nacional"],
-    ["america-sul", "América do Sul"],
-    ["internacional", "Internacional"],
-  ]
+function contagemRotasTexto(n, total) {
+  return `Mostrando ${n} de ${total} ${total === 1 ? "rota" : "rotas"}`;
+}
+
+/** Querystring de /voos a partir dos filtros (so os ativos). */
+function hrefVoosFiltros(f) {
+  const p = new URLSearchParams();
+  if (f.intencao) p.set("intencao", f.intencao);
+  if (f.origem) p.set("origem", f.origem);
+  if (f.regiao) p.set("regiao", f.regiao);
+  if (f.semVisto) p.set("sem_visto", "1");
+  if (f.q) p.set("q", f.q);
+  const qs = p.toString();
+  return qs ? `/voos?${qs}` : "/voos";
+}
+
+function cartaoRotaIndiceHtml(r, hoje) {
+  const href = hrefRota(r.origem, r.destino);
+  const busca = hrefBuscaParceiro(r.origem, r.destino, hoje, "/voos");
+  const de = rotuloCidade(r.origem);
+  const para = rotuloCidade(r.destino);
+  const meses = rotuloMelhoresMeses(r.meses);
+  const badges =
+    (r.regiaoNome ? `<li class="voos-badge">${escapeHtml(r.regiaoNome)}</li>` : "") +
+    (r.tempoVoo ? `<li class="voos-badge">${escapeHtml(FAIXAS_TEMPO_VOO[r.tempoVoo] || r.tempoVoo)}</li>` : "") +
+    (r.semVisto ? `<li class="voos-badge voos-badge--ok">Sem visto para brasileiros</li>` : "") +
+    (meses ? `<li class="voos-badge">Melhor época: ${escapeHtml(meses)}</li>` : "");
+  return (
+    `<li class="voos-item voos-card" data-voos-card` +
+    ` data-intencao="${escapeHtml(r.intencao)}" data-origem="${escapeHtml(r.origem)}"` +
+    ` data-regiao="${escapeHtml(r.regiao)}" data-sem-visto="${r.semVisto ? "1" : "0"}"` +
+    ` data-busca="${escapeHtml(palheiroDaRota(r))}">` +
+    `<a class="voos-item-link" href="${escapeHtml(href)}">` +
+    `<span class="voos-item-k">${escapeHtml(r.origem)} → ${escapeHtml(r.destino)}</span>` +
+    `<strong>${escapeHtml(de)} → ${escapeHtml(para)}</strong>` +
+    `<span>${escapeHtml(r.resumo)}</span>` +
+    `<span class="voos-item-cta">Ver a rota e pesquisar preço →</span>` +
+    `</a>` +
+    (badges ? `<ul class="voos-badges" aria-label="Sobre a rota">${badges}</ul>` : "") +
+    (busca
+      ? `<a class="btn btn-green voos-busca" href="${escapeHtml(busca)}" rel="nofollow">Pesquisar ${escapeHtml(r.origem)} → ${escapeHtml(r.destino)} no Aviasales →</a>`
+      : "") +
+    `</li>`
+  );
+}
+
+function filtroVoosHtml(f, { mostrando, total }) {
+  const opt = (valor, rotulo, atual) =>
+    `<option value="${escapeHtml(valor)}"${valor === atual ? " selected" : ""}>${escapeHtml(rotulo)}</option>`;
+  const origens =
+    opt("", "Todas as origens", f.origem) +
+    ORIGENS_ROTAS.map((o) => opt(o.iata, `${o.cidade} (${o.iata})`, f.origem)).join("");
+  const regioes =
+    opt("", "Todas as regiões", f.regiao) + REGIOES_ROTAS.map((r) => opt(r.slug, r.nome, f.regiao)).join("");
+  const completo = mostrando === total;
+  return (
+    `<form class="voos-filtro" method="GET" action="/voos" role="search" aria-label="Filtrar rotas" data-voos-filtro` +
+    ` data-total="${total}" data-completo="${completo ? "1" : "0"}">` +
+    (f.intencao ? `<input type="hidden" name="intencao" value="${escapeHtml(f.intencao)}">` : "") +
+    `<div class="voos-filtro-campos">` +
+    `<p class="voos-filtro-campo voos-filtro-q"><label for="voos-q">Buscar cidade, aeroporto ou país</label>` +
+    `<input id="voos-q" type="search" name="q" value="${escapeHtml(f.q)}" maxlength="60" autocomplete="off" placeholder="Ex.: Lisboa, Peru, SSA" data-voos-q></p>` +
+    `<p class="voos-filtro-campo"><label for="voos-origem">Saindo de</label>` +
+    `<select id="voos-origem" name="origem" data-voos-origem>${origens}</select></p>` +
+    `<p class="voos-filtro-campo"><label for="voos-regiao">Região</label>` +
+    `<select id="voos-regiao" name="regiao" data-voos-regiao>${regioes}</select></p>` +
+    `<p class="voos-filtro-campo voos-filtro-check"><input id="voos-sem-visto" type="checkbox" name="sem_visto" value="1"${f.semVisto ? " checked" : ""} data-voos-sem-visto>` +
+    ` <label for="voos-sem-visto">Sem visto para brasileiros</label></p>` +
+    `</div>` +
+    `<div class="voos-filtro-acoes">` +
+    `<button type="submit" class="btn btn-green voos-filtro-btn">Filtrar rotas</button>` +
+    `<a class="voos-filtro-limpar" href="/voos" data-voos-limpar>Limpar filtros</a>` +
+    `</div>` +
+    `<p class="voos-filtro-conta" role="status" aria-live="polite" data-voos-conta>${escapeHtml(contagemRotasTexto(mostrando, total))}</p>` +
+    `<p class="voos-filtro-nota">“Sem visto” vale para passaporte brasileiro em turismo (destinos nacionais não exigem visto); em rotas internacionais, confira a regra vigente na página do destino ou nos canais oficiais antes de viajar. Tempo de voo é aproximado e soma os trechos quando a rota costuma ter conexão.</p>` +
+    `</form>`
+  );
+}
+
+/**
+ * Indice /voos com filtro (origem, regiao, sem visto, busca livre). Sem JS o
+ * formulario faz GET e o servidor devolve so as rotas que casam; com JS o
+ * filtro esconde cartoes na hora quando a lista inteira esta na pagina.
+ * `intencao` (chips antigos) continua valendo.
+ */
+export function renderRotasIndexPage(params = {}) {
+  const f = normalizarFiltrosRotas(params);
+  const hoje = params.hoje || new Date();
+  const ativo = filtrosAtivos(f);
+  const total = ROTAS_EVERGREEN.length;
+  const filtradas = listarRotas(f);
+  const chips = [["", "Todas"], ...INTENCOES_ROTAS.map((x) => [x.slug, x.nome])]
     .map(([slug, nome]) => {
-      const href = slug ? `/voos?intencao=${encodeURIComponent(slug)}` : "/voos";
-      const ativo = slug === intencao || (!slug && !intencao);
-      return `<a class="chip${ativo ? " is-active" : ""}" href="${escapeHtml(href)}">${escapeHtml(nome)}</a>`;
+      const href = hrefVoosFiltros({ ...f, intencao: slug });
+      const ativa = slug === f.intencao;
+      return `<a class="chip${ativa ? " is-active" : ""}" href="${escapeHtml(href)}" data-voos-chip="${escapeHtml(slug)}"${ativa ? ' aria-current="page"' : ""}>${escapeHtml(nome)}</a>`;
     })
     .join("");
-  const cards = filtradas
-    .map((r) => {
-      const href = `/voos/${String(r.origem).toLowerCase()}-${String(r.destino).toLowerCase()}`;
-      const de = rotuloCidade(r.origem);
-      const para = rotuloCidade(r.destino);
-      return (
-        `<li class="voos-item">` +
-        `<a href="${escapeHtml(href)}">` +
-        `<span class="voos-item-k">${escapeHtml(r.origem)} → ${escapeHtml(r.destino)}</span>` +
-        `<strong>${escapeHtml(de)} → ${escapeHtml(para)}</strong>` +
-        `<span>${escapeHtml(r.resumo)}</span>` +
-        `<span class="voos-item-cta">Ver a rota e pesquisar preço →</span>` +
-        `</a></li>`
-      );
-    })
-    .join("");
+  const cards = filtradas.map((r) => cartaoRotaIndiceHtml(r, hoje)).join("");
+  const vazio =
+    `<div class="feed-vazio voos-vazio" role="status" data-voos-vazio${filtradas.length ? " hidden" : ""}>` +
+    `<p>Nenhuma rota encontrada com esses filtros.</p>` +
+    `<p><a class="btn btn-ghost" href="/voos" data-voos-limpar>Limpar filtros</a></p>` +
+    `</div>`;
   const body =
     `<main id="conteudo" tabindex="-1">` +
     `<section class="wrap map-head">` +
@@ -3388,9 +3471,10 @@ export function renderRotasIndexPage({ intencao = "" } = {}) {
     `<h1 class="map-title">Rotas para pesquisar passagem</h1>` +
     `<p class="map-sub">Cada página explica a rota e abre a busca atual no Aviasales. Não publicamos tarifa aqui — só o caminho até o parceiro, com o registro do clique. Também há <a href="/destinos">guias de destino</a> (quando ir, aeroportos e entrada).</p>` +
     `<div class="chips voos-chips">${chips}</div>` +
+    filtroVoosHtml(f, { mostrando: filtradas.length, total }) +
     `</section>` +
-    `<section class="wrap section"><ol class="voos-lista">${cards || `<p class="feed-vazio">Nenhuma rota neste filtro. <a href="/voos">Ver todas</a>.</p>`}</ol></section>` +
-    (!intencao
+    `<section class="wrap section" aria-label="Rotas">${vazio}<ol class="voos-lista" data-voos-lista>${cards}</ol></section>` +
+    (!ativo
       ? `<section class="wrap section">${gradeDestinosHtml(listarDestinos().slice(0, 6), {
           titulo: "Destinos para planejar",
           sub: "Quando ir, aeroportos e visto/entrada com fontes — sem preço inventado.",
@@ -3405,8 +3489,8 @@ export function renderRotasIndexPage({ intencao = "" } = {}) {
       "Pesquise passagens nas rotas que o brasileiro mais busca. O preço atual fica no parceiro — o Aonde não inventa tarifa nestas páginas.",
     body,
     script: enhancementScript(),
-    canonical: intencao ? undefined : "/voos",
-    noindex: Boolean(intencao),
+    canonical: ativo ? undefined : "/voos",
+    noindex: ativo,
     jsonld: [
       buildBreadcrumbList([
         { name: "Início", url: "/" },
@@ -5110,6 +5194,86 @@ function enhancementScript() {
         if(e.key==='Escape'&&buscaCampo.value){buscaCampo.value='';filtra();}
       });
       filtra();
+    }
+  }
+  // Filtro de /voos. Com a lista inteira na pagina, filtra na hora (esconde
+  // cartao com hidden, sem reescrever a lista) e espelha o estado na URL. Se o
+  // servidor ja recortou a lista (chegou com ?regiao=...), so da para ampliar
+  // recarregando: troca de select/checkbox envia o formulario.
+  var vf=document.querySelector('[data-voos-filtro]');
+  if(vf){
+    var vCards=[].slice.call(document.querySelectorAll('[data-voos-card]'));
+    var vTotal=parseInt(vf.getAttribute('data-total'),10)||vCards.length;
+    var vq=vf.querySelector('[data-voos-q]');
+    var vo=vf.querySelector('[data-voos-origem]');
+    var vr=vf.querySelector('[data-voos-regiao]');
+    var vs=vf.querySelector('[data-voos-sem-visto]');
+    var vInt=vf.querySelector('input[name="intencao"]');
+    var vConta=vf.querySelector('[data-voos-conta]');
+    var vVazio=document.querySelector('[data-voos-vazio]');
+    var vSemAc=function(t){return String(t||'').normalize('NFD').replace(/[\\u0300-\\u036f]/g,'').toLowerCase().trim();};
+    var vEstado=function(){
+      return {q:vq?vq.value.replace(/[\\u0000-\\u001f\\u007f]/g,' ').replace(/\\s+/g,' ').trim().slice(0,60):'',origem:vo?vo.value:'',regiao:vr?vr.value:'',sv:!!(vs&&vs.checked),intencao:vInt?vInt.value:''};
+    };
+    var vUrl=function(e){
+      var p=new URLSearchParams();
+      if(e.intencao)p.set('intencao',e.intencao);
+      if(e.origem)p.set('origem',e.origem);
+      if(e.regiao)p.set('regiao',e.regiao);
+      if(e.sv)p.set('sem_visto','1');
+      if(e.q)p.set('q',e.q);
+      var qs=p.toString();
+      return '/voos'+(qs?'?'+qs:'');
+    };
+    var vFiltra=function(){
+      var e=vEstado();
+      var termos=vSemAc(e.q).split(/[^a-z0-9]+/).filter(Boolean);
+      var n=0;
+      vCards.forEach(function(c){
+        var palavras=(c.getAttribute('data-busca')||'').split(/[^a-z0-9]+/).filter(Boolean);
+        var ok=(!e.intencao||c.getAttribute('data-intencao')===e.intencao)&&
+          (!e.origem||c.getAttribute('data-origem')===e.origem)&&
+          (!e.regiao||c.getAttribute('data-regiao')===e.regiao)&&
+          (!e.sv||c.getAttribute('data-sem-visto')==='1')&&
+          termos.every(function(t){return palavras.some(function(w){return w.indexOf(t)===0;});});
+        if(ok){c.removeAttribute('hidden');n++;}else{c.setAttribute('hidden','');}
+      });
+      if(vConta)vConta.textContent='Mostrando '+n+' de '+vTotal+' rotas';
+      if(vVazio){if(n)vVazio.setAttribute('hidden','');else vVazio.removeAttribute('hidden');}
+      // Chips de intencao levam junto o filtro aplicado aqui no cliente.
+      document.querySelectorAll('[data-voos-chip]').forEach(function(a){
+        var x={};for(var k in e)x[k]=e[k];
+        x.intencao=a.getAttribute('data-voos-chip')||'';
+        a.setAttribute('href',vUrl(x));
+      });
+      try{history.replaceState({},'',vUrl(e));}catch(err){}
+    };
+    if(vf.getAttribute('data-completo')==='1'&&vCards.length===vTotal){
+      vf.addEventListener('input',vFiltra);
+      vf.addEventListener('change',vFiltra);
+      vf.addEventListener('submit',function(ev){ev.preventDefault();vFiltra();});
+      if(vq)vq.addEventListener('keydown',function(ev){if(ev.key==='Escape'&&vq.value){vq.value='';vFiltra();}});
+      // Com chip de intencao ativo, "Limpar" recarrega /voos (o chip muda junto).
+      if(!vInt){
+        document.querySelectorAll('[data-voos-limpar]').forEach(function(a){
+          a.addEventListener('click',function(ev){
+            ev.preventDefault();
+            if(vq)vq.value='';
+            if(vo)vo.value='';
+            if(vr)vr.value='';
+            if(vs)vs.checked=false;
+            vFiltra();
+            if(vq)vq.focus();
+          });
+        });
+      }
+    }else{
+      var vQInicial=vq?vq.value.replace(/[\\u0000-\\u001f\\u007f]/g,' ').replace(/\\s+/g,' ').trim():'';
+      if(!vQInicial&&vq){
+        vf.addEventListener('input',function(ev){if(ev&&ev.target&&ev.target!==vq)return;vFiltra();});
+        vq.addEventListener('keydown',function(ev){if(ev.key==='Escape'&&vq.value){vq.value='';vFiltra();}});
+      }
+      [vo,vr,vs].forEach(function(el){if(el)el.addEventListener('change',function(){vf.submit();});});
     }
   }
   // Pode haver mais de um form de captura por pagina (hero + faixa + widget de rota).

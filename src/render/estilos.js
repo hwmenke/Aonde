@@ -1123,6 +1123,34 @@ export function pageStyles() {
   .salvos-tabela{width:100%;border-collapse:collapse;font-size:14px;table-layout:fixed;}
   .salvos-tabela th,.salvos-tabela td{border-bottom:1px solid var(--border);text-align:left;padding:8px;vertical-align:top;word-break:break-word;}
   .guia-url{font-size:13px;color:var(--muted);}
+  /* /voos: filtro de rotas + cartao com dois links (rota e busca no parceiro) */
+  .voos-filtro{margin-top:22px;padding:18px;border:1px solid var(--border);border-radius:var(--r-lg);background:var(--surface);display:grid;gap:14px;}
+  .voos-filtro-campos{display:grid;gap:12px;grid-template-columns:2fr 1fr 1fr;align-items:end;}
+  .voos-filtro-campo{margin:0;display:grid;gap:6px;}
+  .voos-filtro-campo label{font-size:13px;font-weight:700;color:var(--text);}
+  .voos-filtro-campo input[type=search],.voos-filtro-campo select{min-height:44px;width:100%;padding:8px 12px;border:1px solid var(--border-2);border-radius:10px;background:var(--surface);color:var(--text);font:inherit;}
+  .voos-filtro-check{grid-column:1/-1;display:flex;align-items:center;gap:8px;min-height:44px;}
+  .voos-filtro-check input{width:20px;height:20px;accent-color:var(--green);}
+  .voos-filtro-acoes{display:flex;flex-wrap:wrap;align-items:center;gap:16px;}
+  .voos-filtro-btn{min-height:44px;}
+  .voos-filtro-limpar{font-weight:700;text-decoration:underline;min-height:44px;display:inline-flex;align-items:center;}
+  .voos-filtro-conta{margin:0;font-weight:700;color:var(--text);}
+  .voos-filtro-nota{margin:0;font-size:13px;line-height:1.5;color:var(--muted);}
+  .voos-card{display:grid;gap:12px;padding:0 0 18px;border:1px solid var(--border);border-radius:var(--r-lg);background:var(--surface);}
+  .voos-card[hidden],.voos-vazio[hidden]{display:none;}
+  .voos-item.voos-card a.voos-item-link{border:0;border-radius:var(--r-lg) var(--r-lg) 0 0;background:transparent;padding-bottom:0;}
+  .voos-item.voos-card a.voos-item-link:hover{transform:none;}
+  .voos-card .voos-item-cta{text-decoration:underline;}
+  .voos-badges{list-style:none;margin:0;padding:0 20px;display:flex;flex-wrap:wrap;gap:6px;}
+  .voos-badge{font-size:12px;font-weight:600;padding:4px 10px;border-radius:var(--pill);border:1px solid var(--border-2);color:var(--text);}
+  .voos-badge--ok{border-color:var(--green);}
+  .voos-item.voos-card a.voos-busca{display:inline-flex;align-items:center;justify-content:center;justify-self:start;margin:0 20px;min-height:44px;padding:10px 18px;border:0;border-radius:var(--pill);background:var(--green);color:var(--on-green);font-weight:700;text-align:center;}
+  .voos-item.voos-card a.voos-busca:hover{color:var(--on-green);transform:none;filter:brightness(1.05);}
+  .voos-vazio{display:grid;gap:8px;margin-bottom:14px;}
+  @media (max-width:760px){
+    .voos-filtro-campos{grid-template-columns:1fr;}
+    .voos-item.voos-card a.voos-busca{justify-self:stretch;}
+  }
   @media print {
     .site-header,.site-footer,.seasons3d,.skip-link,.guia-sticky-cta,.no-print,.salvar-status,.res-side,.s3-motes,.s3-veil{display:none !important;}
     .dia,.prep-item,.lodging,.fontes-painel,.res-voo,.salvo-item{break-inside:avoid;}

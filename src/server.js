@@ -1622,7 +1622,13 @@ export function createServer() {
         return;
       }
       if (publicRead && pathname === "/voos") {
-        sendHtml(res, 200, renderRotasIndexPage({ intencao: url.searchParams.get("intencao") || "" }));
+        // renderRotasIndexPage valida cada parametro (valor desconhecido e
+        // ignorado); aqui so repassa as chaves conhecidas como string.
+        const filtros = {};
+        for (const k of ["intencao", "origem", "regiao", "sem_visto", "q"]) {
+          filtros[k] = url.searchParams.get(k) || "";
+        }
+        sendHtml(res, 200, renderRotasIndexPage(filtros));
         return;
       }
       const vooRotaMatch = pathname.match(/^\/voos\/([a-z]{3}-[a-z]{3})$/);
