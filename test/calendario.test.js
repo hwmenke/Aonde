@@ -917,6 +917,19 @@ test("achado 13: trocar a duração muda o alvo, na célula e no cartão", () =>
   assert.ok(maior <= 80, `${maior} caracteres`);
 });
 
+/**
+ * Só os cliques no parceiro e, se o servidor registrar "saida" ao abrir /saida/voo, exatamente
+ * `saidas`, na ordem. Sem esse registro, nenhuma; parte delas ou qualquer outra é erro.
+ */
+function conferirEventosDeSaida(eventos, parceiros, saidas) {
+  const chaves = (tipo) => eventos.filter((e) => e.tipo === tipo).map((e) => `${e.local}|${e.alvo}`);
+  const esperadas = (alvos) => alvos.map((alvo) => `saida|${alvo}`);
+  assert.deepEqual(eventos.filter((e) => !["parceiro", "saida"].includes(e.tipo)), [], "só parceiro e saida");
+  assert.deepEqual(chaves("parceiro"), esperadas(parceiros));
+  const noServidor = chaves("saida");
+  if (noServidor.length) assert.deepEqual(noServidor, esperadas(saidas));
+}
+
 test("achado 14: o clique no parceiro leva rota e datas, e viagens diferentes não se juntam", async (t) => {
   resetarEventosMemoria();
   const { base, dir } = await servidor(t);
@@ -930,6 +943,8 @@ test("achado 14: o clique no parceiro leva rota e datas, e viagens diferentes n�
     await alvoDe("origem=GRU&destino=REC&ida=2027-05-14&volta=2027-05-16"),
     await alvoDe("origem=gru&destino=rec"),
   ];
+  // O alvo da "saida" é só a rota: os quatro pedidos a GRU-REC, em menos de 30 s, viram um evento.
+  const SAIDAS = ["voo:GRU-GIG", "voo:GRU-REC"];
   assert.deepEqual(alvos, ["voo:GRU-GIG:2027-05-11:2027-05-18", "voo:GRU-REC:2027-05-11:2027-05-18", "voo:GRU-REC:2027-05-14:2027-05-16", "voo:GRU-REC"]);
   assert.equal(await alvoDe(`origem=GRU&destino=REC&ida=${encodeURIComponent(ATAQUE)}&volta=2027-05-18`), "voo:GRU-REC");
   for (const alvo of alvos) {
@@ -939,10 +954,21 @@ test("achado 14: o clique no parceiro leva rota e datas, e viagens diferentes n�
     assert.equal(res.status, 204);
   }
   const eventos = (await readFile(path.join(dir, "events.jsonl"), "utf8")).trim().split("\n").map((l) => JSON.parse(l));
-  const gravados = eventos.filter((e) => e.tipo === "parceiro");
-  assert.deepEqual(gravados.map((e) => e.alvo), alvos);
-  // Abrir /saida/voo pode registrar, no servidor, o evento "saida"; nada além disso.
-  for (const e of eventos) assert.ok(["parceiro", "saida"].includes(e.tipo) && e.local === "saida", JSON.stringify(e));
+  conferirEventosDeSaida(eventos, alvos, SAIDAS);
+
+  // A conferência recusa o que não veio destes pedidos, com ou sem "saida" no servidor.
+  const evento = (tipo, alvo, local = "saida") => ({ tipo, local, alvo });
+  const parceiros = alvos.map((alvo) => evento("parceiro", alvo));
+  const [gig, rec] = SAIDAS.map((alvo) => evento("saida", alvo));
+  const bogota = evento("saida", "voo:BOG-LIS");
+  for (const certo of [[], [gig, rec]]) conferirEventosDeSaida([...parceiros, ...certo], alvos, SAIDAS);
+  for (const errado of [
+    [bogota], [gig, rec, bogota], [gig, bogota], // alvo de outra rota
+    [gig, rec, rec], [rec, rec], [gig], // repetido ou faltando
+    [gig, evento("saida", "voo:GRU-REC", "calendario")], [gig, rec, evento("busca", "voo:GRU-REC")], // outro local ou tipo
+  ]) {
+    assert.throws(() => conferirEventosDeSaida([...parceiros, ...errado], alvos, SAIDAS), assert.AssertionError, JSON.stringify(errado));
+  }
 });
 
 test("achado 27: a mais barata em destaque respeita o orçamento", () => {
