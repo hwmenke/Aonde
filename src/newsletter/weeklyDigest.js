@@ -75,6 +75,8 @@ function labelSemana(agora = new Date()) {
  *
  * As ofertas sao relidas e reavaliadas com o relogio (`now`) antes de CADA
  * envio: o que vence ou sai do ar no meio da rodada nao vai para os proximos.
+ * O mesmo vale para a inscricao: quem se descadastra no meio da rodada, antes da
+ * sua vez, nao recebe.
  * `agora` congela o instante da rodada inteira.
  *
  * @returns {Promise<{ok:boolean, candidatos:number, enviados:number, pulados:number, falhas:number, modo:string, motivo?:string}>}
@@ -108,9 +110,14 @@ export async function enviarDigestSemanal({
     };
   }
 
-  const subs = (assinantes != null ? assinantes : listSubscribers()).filter(
-    (s) => s && s.email && s.double_optin_confirmed && !s.unsubscribed_at
-  );
+  const ativo = (s) => s && s.email && s.double_optin_confirmed && !s.unsubscribed_at;
+  const noStore = listSubscribers();
+  const subs = (assinantes != null ? assinantes : noStore).filter(ativo);
+  // O descadastro apaga o e-mail e deixa o hash. Lista injetada pode trazer quem
+  // nunca esteve no store; esses nao tem inscricao para reconferir.
+  const conhecidos = new Set(noStore.filter(Boolean).map((s) => s.email_hash || hashEmail(s.email)));
+  const saiuDoStore = (hash) =>
+    conhecidos.has(hash) && !listSubscribers().some((s) => ativo(s) && hashEmail(s.email) === hash);
 
   const base = getConfig().siteUrl;
   const semana = labelSemana(inicio);
@@ -119,6 +126,10 @@ export async function enviarDigestSemanal({
   let falhas = 0;
 
   for (const sub of subs) {
+    if (saiuDoStore(hashEmail(sub.email))) {
+      pulados++;
+      continue;
+    }
     const instante = now();
     const escolhidas = selecionarOfertasDigest(montarPool(instante), {
       origemPreferida: sub.origem_preferida,

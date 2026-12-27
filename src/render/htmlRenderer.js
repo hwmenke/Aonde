@@ -75,7 +75,14 @@ import {
   buildDestinoFaq,
   buildDestinoWebPage,
 } from "./structuredData.js";
-import { datasDeControle, idaPassou, ofertaEncerrada, periodoDaOferta, referenciaDeDatas } from "../offerDeparture.js";
+import {
+  datasDeControle,
+  diaDaIdaExplicita,
+  idaPassou,
+  ofertaEncerrada,
+  periodoDaOferta,
+  referenciaDeDatas,
+} from "../offerDeparture.js";
 import { moedaDaOferta } from "../offers/elegibilidade.js";
 import {
   barraDaOfertaHtml,
@@ -595,10 +602,10 @@ function normalizeLiveOffer(offer) {
       (typeof offer.visto_em === "string" ? offer.visto_em.slice(0, 10) : "") ||
       (typeof offer.updated_at === "string" ? offer.updated_at.slice(0, 10) : "") ||
       "",
-    ida: offer.ida || offer.dataIda || "",
+    ...datasDeControle(offer),
+    ida: offer.ida || diaDaIdaExplicita(offer) || "", // depois de datasDeControle, que traz a ida crua
     volta: offer.volta || offer.dataVolta || "",
     publicadoEm: offer.publicadoEm || offer.created_at || "",
-    ...datasDeControle(offer),
     aviasalesBuy: offer.aviasalesBuy !== false,
   };
 }
@@ -644,10 +651,10 @@ function normalizeContentOffer(o) {
     href,
     fontePreco: o.fontePreco || o.fonte_preco || "",
     fontePrecoEm: o.fontePrecoEm || o.fonte_preco_em || "",
-    ida: o.ida || o.dataIda || "",
+    ...datasDeControle(o),
+    ida: o.ida || diaDaIdaExplicita(o) || "", // depois de datasDeControle, que traz a ida crua
     volta: o.volta || o.dataVolta || "",
     publicadoEm: o.publicadoEm || "",
-    ...datasDeControle(o),
     origemCidade: o.origemCidade || "",
     paradas: o.paradas || "",
     ogCredit: o.ogCredit || "",

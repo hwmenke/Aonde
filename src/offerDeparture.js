@@ -16,7 +16,9 @@
 // usa so ela (ou `ofertasAtivas`).
 //
 // `hoje` e injetavel (Date, instante ou "AAAA-MM-DD") para testes
-// deterministicos. Ida ilegivel nao encerra a oferta; validade ilegivel encerra.
+// deterministicos. Intervalo editorial ilegivel nao encerra a oferta; campo de
+// partida (`CAMPOS_IDA`) preenchido com data, hora ou fuso invalido encerra, e
+// validade de tarifa ilegivel tambem.
 
 const FUSO_PRODUTO = process.env.AONDE_TIMEZONE || "America/Sao_Paulo";
 
@@ -36,11 +38,18 @@ const MESES = {
 };
 
 const ISO_DIA = /^(\d{4})-(\d{2})-(\d{2})$/;
-// Dia ISO, sozinho ou seguido de horario ("2026-12-20T23:30:00-03:00").
-const ISO_DIA_OU_INSTANTE = /^(\d{4})-(\d{2})-(\d{2})(?:[Tt ]\d{2}:?\d{2}.*)?$/;
-// Ida com horario ("2026-12-26T10:00:00-03:00"); o fuso e opcional.
+// Ida com horario ("2026-12-26T10:00:00-03:00"); o fuso e opcional. Os limites
+// de hora (00-23), minuto, segundo e fuso ficam na propria expressao.
 const ISO_COM_HORA =
-  /^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2})(?::(\d{2})(?:\.\d+)?)?\s*(?:(Z)|([+-]\d{2})(?::?(\d{2}))?)?$/i;
+  /^(\d{4}-\d{2}-\d{2})[T ]((?:[01]\d|2[0-3]):[0-5]\d)(?::([0-5]\d)(?:\.(\d+))?)?\s*(?:(Z)|([+-](?:[01]\d|2[0-3]))(?::?([0-5]\d))?)?$/i;
+
+/**
+ * Campos que declaram a partida, do canonico (o que o monitor grava, ver
+ * src/offerAdapter.js) para os apelidos antigos. A ordem e a precedencia.
+ */
+export const CAMPOS_IDA = ["ida", "ida_em", "departure_at", "dataIda"];
+// Para o horario, `ida_em` vem antes: `ida` do monitor traz so o dia.
+const CAMPOS_HORARIO = ["ida_em", "departure_at", "ida", "dataIda"];
 const PARTE_DIA_MES = /^(\d{1,2})(?:\s+([a-zçá-ú]{3,})\.?)?$/i;
 
 function semAcento(s) {
@@ -158,11 +167,11 @@ function textoDatas(offer) {
 }
 
 /**
- * Dia AAAA-MM-DD de uma data ISO com ou sem horario, ou null. Vale o dia
- * ESCRITO, sem converter fuso: a ida e a data local do embarque.
+ * Dia AAAA-MM-DD que existe no calendario, ou null. So o dia: valor com horario
+ * passa por `partesComHora`, que confere tambem a hora e o fuso.
  */
 function isoValido(valor) {
-  const m = ISO_DIA_OU_INSTANTE.exec(typeof valor === "string" ? valor.trim() : "");
+  const m = ISO_DIA.exec(typeof valor === "string" ? valor.trim() : "");
   return m ? isoDate(Number(m[1]), Number(m[2]), Number(m[3])) : null;
 }
 
@@ -181,25 +190,42 @@ function partesComHora(valor) {
   const m = ISO_COM_HORA.exec(typeof valor === "string" ? valor.trim() : "");
   if (!m) return null;
   const dia = isoValido(m[1]);
-  const local = `${m[1]}T${m[2]}:${m[3] || "00"}`;
-  if (!dia || Number.isNaN(Date.parse(`${local}Z`))) return null;
-  return { dia, local, fuso: m[4] ? "Z" : m[5] ? `${m[5]}:${m[6] || "00"}` : "" };
+  if (!dia) return null;
+  const ms = (m[4] || "").slice(0, 3).padEnd(3, "0"); // ".9" = 900 ms
+  const local = `${dia}T${m[2]}:${m[3] || "00"}.${ms}`;
+  return { dia, local, fuso: m[5] ? "Z" : m[6] ? `${m[6]}:${m[7] || "00"}` : "" };
 }
 
-/** Valor com horario legivel (nao so a data)? */
-export function temHorario(valor) {
-  return partesComHora(valor) !== null;
-}
-
+/**
+ * Dia de uma data ISO com ou sem horario, ou null. Vale o dia ESCRITO, sem
+ * converter fuso: a ida e a data local do embarque.
+ */
 function diaDe(valor) {
   const comHora = partesComHora(valor);
   return comHora ? comHora.dia : isoValido(valor);
 }
 
-/** Dia da ida declarado nos campos da oferta (`ida`, `dataIda`, `ida_em`), ou null. */
+/** Dia da ida declarado nos campos da oferta (ver `CAMPOS_IDA`), ou null. */
 export function diaDaIdaExplicita(offer) {
   if (!offer || typeof offer !== "object") return null;
-  return diaDe(offer.ida) || diaDe(offer.dataIda) || diaDe(offer.ida_em);
+  for (const campo of CAMPOS_IDA) {
+    const dia = diaDe(offer[campo]);
+    if (dia) return dia;
+  }
+  return null;
+}
+
+/**
+ * Algum campo de partida esta preenchido e nao da para ler? Sem saber quando o
+ * voo sai, a oferta conta como encerrada em vez de ficar no ar para sempre.
+ */
+export function idaIlegivel(offer) {
+  if (!offer || typeof offer !== "object") return false;
+  return CAMPOS_IDA.some((campo) => {
+    const valor = offer[campo];
+    if (valor === undefined || valor === null || String(valor).trim() === "") return false;
+    return diaDe(valor) === null;
+  });
 }
 
 /**
@@ -210,14 +236,14 @@ export function diaDaIdaExplicita(offer) {
 function horarioDaIda(offer) {
   const dia = diaDaIdaExplicita(offer);
   if (!dia) return null;
-  for (const valor of [offer.ida, offer.dataIda, offer.ida_em]) {
-    const partes = partesComHora(valor);
+  for (const campo of CAMPOS_HORARIO) {
+    const partes = partesComHora(offer[campo]);
     if (partes && partes.dia === dia) return partes;
   }
   return null;
 }
 
-/** Data e hora de parede no fuso do produto, "AAAA-MM-DDTHH:MM:SS". */
+/** Data e hora de parede no fuso do produto, "AAAA-MM-DDTHH:MM:SS.mmm". */
 function horaLocalProduto(date) {
   const hora = new Intl.DateTimeFormat("en-GB", {
     timeZone: FUSO_PRODUTO,
@@ -226,7 +252,8 @@ function horaLocalProduto(date) {
     second: "2-digit",
     hourCycle: "h23",
   }).format(date);
-  return `${diaProduto(date)}T${hora}`;
+  const ms = String(date.getUTCMilliseconds()).padStart(3, "0");
+  return `${diaProduto(date)}T${hora}.${ms}`;
 }
 
 /**
@@ -275,9 +302,11 @@ export function periodoDaOferta(offer, hoje = new Date()) {
 
 /**
  * True quando a ida ja passou: pelo horario, se a oferta tem um e `hoje` e um
- * instante; senao, por dia (estritamente antes de hoje).
+ * instante; senao, por dia (estritamente antes de hoje). Partida declarada e
+ * ilegivel tambem encerra.
  */
 export function idaPassou(offer, hoje = new Date()) {
+  if (idaIlegivel(offer)) return true;
   const partiu = jaPartiuNoHorario(offer, hoje);
   if (partiu !== null) return partiu;
   const ida = idaDaOferta(offer, hoje);
@@ -306,16 +335,14 @@ const CAMPOS_VALIDADE = [
   "validUntil",
 ];
 
-// `ida` do view-model pode ser so o dia; o horario da partida vem nestes.
-const CAMPOS_PARTIDA = ["dataIda", "ida_em"];
-
 /**
  * Datas que decidem se a oferta segue no ar, para os adaptadores levarem
- * intactas ao view-model. Nao sao exibidas.
+ * intactas ao view-model. Vao todos os campos de partida: faltando um, a
+ * precedencia muda e o view-model discorda do servidor.
  */
 export function datasDeControle(offer) {
   return Object.fromEntries(
-    ["created_at", "updated_at", ...CAMPOS_PARTIDA, ...CAMPOS_VALIDADE].map((campo) => [campo, offer[campo]])
+    ["created_at", "updated_at", ...CAMPOS_IDA, ...CAMPOS_VALIDADE].map((campo) => [campo, offer[campo]])
   );
 }
 
@@ -332,15 +359,15 @@ export function referenciaDeDatas({ hoje, agora } = {}) {
   return { dia, referencia: diaDoInstante && diaDoInstante === dia ? agora : dia };
 }
 
-const HORARIO_VALIDADE = /^(\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?)\s*(?:(z)|([+-]\d{2})(?::?(\d{2}))?)?$/i;
+const HORARIO_VALIDADE = /^[T ](\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?)\s*(?:(z)|([+-]\d{2})(?::?(\d{2}))?)?$/i;
 
 /**
  * Instante (ms) de "AAAA-MM-DD HH:MM[:SS]", ou NaN. Horario sem fuso e de
  * Brasilia (-03:00), seja qual for o fuso do servidor.
  */
 function instanteDaValidade(texto) {
-  const dia = isoValido(texto);
-  const m = dia && HORARIO_VALIDADE.exec(texto.slice(11));
+  const dia = isoValido(texto.slice(0, 10));
+  const m = dia && HORARIO_VALIDADE.exec(texto.slice(10));
   if (!m) return NaN;
   const [, hora, utc, fusoHora, fusoMin] = m;
   const fuso = utc ? "Z" : fusoHora ? `${fusoHora}:${fusoMin || "00"}` : "-03:00";
