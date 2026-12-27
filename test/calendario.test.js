@@ -821,7 +821,8 @@ test("achado 9: oferta do calendário não aparece encerrada na própria página
     assert.equal(res.headers.get("x-robots-tag"), null, id);
     const html = await res.text();
     assert.doesNotMatch(html, /Esta oferta já encerrou/, id);
-    assert.match(html, new RegExp(`href="/saida/${id}"`), "com o botão de reserva");
+    // O botão pode levar a página de origem (?pagina=, atribuição do clique), e só ela.
+    assert.match(html, new RegExp(`href="/saida/${id}(?:\\?pagina=%2Fofertas%2F${id})?"`), "com o botão de reserva");
   }
 });
 
@@ -937,8 +938,11 @@ test("achado 14: o clique no parceiro leva rota e datas, e viagens diferentes n�
     });
     assert.equal(res.status, 204);
   }
-  const gravados = (await readFile(path.join(dir, "events.jsonl"), "utf8")).trim().split("\n").map((l) => JSON.parse(l).alvo);
-  assert.deepEqual(gravados, alvos);
+  const eventos = (await readFile(path.join(dir, "events.jsonl"), "utf8")).trim().split("\n").map((l) => JSON.parse(l));
+  const gravados = eventos.filter((e) => e.tipo === "parceiro");
+  assert.deepEqual(gravados.map((e) => e.alvo), alvos);
+  // Abrir /saida/voo pode registrar, no servidor, o evento "saida"; nada além disso.
+  for (const e of eventos) assert.ok(["parceiro", "saida"].includes(e.tipo) && e.local === "saida", JSON.stringify(e));
 });
 
 test("achado 27: a mais barata em destaque respeita o orçamento", () => {
