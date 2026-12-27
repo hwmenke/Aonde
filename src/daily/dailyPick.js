@@ -22,7 +22,7 @@ import { cidadeDoIata } from "../render/aeroportos.js";
 import { viagemAindaVale } from "../offers/elegibilidade.js";
 import { ofertaEncerrada } from "../offerDeparture.js";
 import { hrefSaidaOferta } from "../render/saidaOferta.js";
-import { formatBRL, formatMoedaExibicao } from "../render/texto.js";
+import { formatMoeda, formatMoedaExibicao } from "../render/texto.js";
 
 /**
  * Data como "AAAA-MM-DD" no fuso local.
@@ -228,9 +228,11 @@ const textoOuVazio = (v) => (typeof v === "string" ? formatMoedaExibicao(v).trim
  */
 function camposDeExibicao(offer) {
   const temPreco = centavosValidos(offer.preco_centavos);
+  // Preco e media do store estao na mesma moeda, a do deal; sem ela, e real.
+  const moeda = offer.moeda || offer.currency;
   const media = centavosValidos(offer.media_centavos)
     ? temPreco && offer.media_centavos > offer.preco_centavos
-      ? formatBRL(offer.media_centavos)
+      ? formatMoeda(offer.media_centavos, moeda)
       : ""
     : textoOuVazio(offer.media);
   const badge =
@@ -242,7 +244,7 @@ function camposDeExibicao(offer) {
         : "");
   const vistoEm = typeof offer.visto_em === "string" ? offer.visto_em.slice(0, 10) : "";
   return {
-    preco: temPreco ? formatBRL(offer.preco_centavos) : textoOuVazio(offer.preco),
+    preco: temPreco ? formatMoeda(offer.preco_centavos, moeda) : textoOuVazio(offer.preco),
     media,
     badge,
     datas: offer.datas || offer.datas_sugeridas || "",

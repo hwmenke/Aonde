@@ -232,6 +232,8 @@ export function toOffer(deal, options = {}) {
     media_centavos: options.mediaCentavos ?? null,
     desconto_pct,
     economia_centavos,
+    // Moeda dos campos *_centavos; sem ela a tela assume real.
+    moeda: deal.currency || null,
     is_erro_tarifa: options.isErroTarifa ?? false,
     datas_sugeridas: formatDateRangePtBr(deal.departDate, deal.returnDate),
     ida: typeof deal.departDate === "string" ? deal.departDate.slice(0, 10) : null,

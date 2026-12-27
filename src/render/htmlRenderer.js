@@ -3991,7 +3991,7 @@ export function renderTodayPage(pacote, { aviso = null, erro = false, ofertasAti
           ? `<p class="hoje-mes">Mês mais barato nos valores de referência da nossa curadoria: <strong>${escapeHtml(mesExtenso)}</strong>. São valores coletados à mão, não uma previsão.</p>`
           : "") +
         `<div class="hoje-ctas">` +
-        `<a class="btn btn-green" href="${escapeHtml(offerHref)}">${escapeHtml(ctaText)}</a>` +
+        `<a${isBookable ? ` data-oferta-cta="1"` : ""} class="btn btn-green" href="${escapeHtml(offerHref)}">${escapeHtml(ctaText)}</a>` +
         (r.href ? `<a class="btn btn-ghost" href="${escapeHtml(r.href)}">Roteiro completo, dia a dia</a>` : "") +
         waShareBtn +
         `</div>` +
@@ -5493,7 +5493,7 @@ function enhancementScript() {
   document.querySelectorAll('[data-origin-selector]').forEach(function(select){
     var origemOriginal=select.value;
     var root=select.closest('.hoje-card')||select.closest('main')||document;
-    select.addEventListener('change',function(){
+    function aplicaOrigem(){
       var novaOrigem=select.value;
       var opt=select.options[select.selectedIndex];
       var cidade=(opt&&opt.getAttribute('data-city'))||'';
@@ -5530,7 +5530,17 @@ function enhancementScript() {
           img.src=keep;
         }
       });
-    });
+    }
+    select.addEventListener('change',aplicaOrigem);
+    // Quem trocou a origem em /hoje chega em /ofertas/{id}?origem=REC: a pagina
+    // da oferta abre ja nessa origem. So vale origem que existe no seletor.
+    try{
+      var pedida=new URL(window.location.href).searchParams.get('origem');
+      if(pedida&&pedida!==origemOriginal&&[].some.call(select.options,function(o){return o.value===pedida;})){
+        select.value=pedida;
+        aplicaOrigem();
+      }
+    }catch(e){}
   });
 })();
 ${scriptSalvos()}

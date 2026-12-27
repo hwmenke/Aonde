@@ -150,7 +150,7 @@ test("A02: registros antigos sao revalidados na agregacao", async (t) => {
 // ---- A06 -----------------------------------------------------------------
 
 /** Roda o trecho real do seletor de origem sobre os <a> da pagina renderizada. */
-function paginaComSeletor(html) {
+function paginaComSeletor(html, endereco = "https://aonde.com.br/") {
   const js = sharedEnhancementScript();
   const ini = js.indexOf("document.querySelectorAll('[data-origin-selector]')");
   assert.ok(ini > -1);
@@ -172,9 +172,10 @@ function paginaComSeletor(html) {
   };
   let mudou;
   const id = html.match(/data-origin-selector data-offer-id="([^"]+)"/)[1];
+  const opcoes = html.match(/<select[^>]*data-origin-selector[^>]*>([\s\S]*?)<\/select>/)[1];
   const select = {
-    value: "GRU",
-    options: [],
+    value: opcoes.match(/value="([A-Z]{3})"[^>]* selected/)[1],
+    options: [...opcoes.matchAll(/<option value="([A-Z]{3})"/g)].map((m) => ({ value: m[1], getAttribute: () => "" })),
     selectedIndex: -1,
     getAttribute: () => id,
     closest: (s) => (s === "main" ? { querySelectorAll: consulta } : null),
@@ -183,8 +184,8 @@ function paginaComSeletor(html) {
   const document = {
     querySelectorAll: (s) => (s === "[data-origin-selector]" ? [select] : consulta(s)),
   };
-  vm.runInNewContext(trecho, { document, URL });
-  return { links, escolher(iata) { select.value = iata; mudou(); } };
+  vm.runInNewContext(trecho, { document, URL, window: { location: { href: endereco } } });
+  return { links, select, escolher(iata) { select.value = iata; mudou(); } };
 }
 
 test("A06: trocar a origem varias vezes atualiza so os botoes da oferta", () => {
@@ -204,6 +205,45 @@ test("A06: trocar a origem varias vezes atualiza so os botoes da oferta", () => 
     }
     assert.deepEqual(outros.map((l) => l.attr), antes, "nenhum outro link muda");
   }
+});
+
+test("A06: em /hoje a origem escolhida vai no botao e a pagina da oferta abre nela", async (t) => {
+  const { base } = await comServidor(t);
+  const hoje = await (await fetch(`${base}/hoje?dia=2026-08-21`)).text();
+  assert.match(hoje, /<a data-oferta-cta="1" class="btn btn-green" href="\/ofertas\/gru-eze">Ver esta oferta/);
+  const pagina = paginaComSeletor(hoje);
+  const ctas = pagina.links.filter((l) => l.cta);
+  assert.equal(ctas.length, 1);
+  const outros = pagina.links.filter((l) => !l.cta);
+  const antes = outros.map((l) => l.attr);
+  for (const iata of ["GIG", "GRU", "REC"]) {
+    pagina.escolher(iata);
+    assert.equal(ctas[0].attr, `/ofertas/gru-eze?origem=${iata}`);
+  }
+  assert.deepEqual(outros.map((l) => l.attr), antes, "nenhum outro link muda");
+
+  // Segue o clique: o botao do parceiro na pagina da oferta sai com REC.
+  const html = renderOfferPage(OFFERS.find((o) => o.id === "gru-eze"), { hoje: "2026-08-21" });
+  const oferta = paginaComSeletor(html, ctas[0].href);
+  assert.equal(oferta.select.value, "REC");
+  const compra = oferta.links.filter((l) => l.cta);
+  assert.ok(compra.length > 0);
+  for (const l of compra) assert.equal(l.attr, "/saida/gru-eze?pagina=%2Fofertas%2Fgru-eze&origem=REC");
+
+  // Origem fora do seletor (ou ausente) nao muda nada.
+  for (const qs of ["", "?origem=GRU", "?origem=XXX", "?origem=rec%22"]) {
+    const intacta = paginaComSeletor(html, `https://aonde.com.br/ofertas/gru-eze${qs}`);
+    assert.equal(intacta.select.value, "GRU", qs);
+    for (const l of intacta.links.filter((x) => x.cta)) assert.doesNotMatch(l.attr, /origem=/, qs);
+  }
+});
+
+test("A06: em /hoje, oferta sem link de parceiro nao marca o botao", () => {
+  const pacote = pacoteDoDia("2027-06-01", { offers: [AO_VIVO] });
+  assert.equal(pacote.itens.length, 1);
+  assert.match(visivel(renderTodayPage(pacote)), /data-oferta-cta="1"/);
+  pacote.itens[0].oferta.__source = { ...AO_VIVO, affiliate_url: null };
+  assert.doesNotMatch(visivel(renderTodayPage(pacote)), /data-oferta-cta/);
 });
 
 test("A06: a metrica grava a origem realmente usada na busca do parceiro", async (t) => {

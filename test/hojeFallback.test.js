@@ -16,6 +16,8 @@ import { destaqueEvergreenDoDia, catalogoDoDestaque } from "../src/daily/destaqu
 import { renderTodayPage } from "../src/render/htmlRenderer.js";
 import { destinoPorId } from "../src/render/destinosEvergreen.js";
 import { fixaRelogio } from "../scripts/test-support/relogio.js";
+import { formatMoeda } from "../src/render/texto.js";
+import { toOffer } from "../src/offerAdapter.js";
 import { upsert } from "../src/store/offersStore.js";
 import { eventoPermitido, estatisticasEventos, resetarEventosMemoria } from "../src/analytics/events.js";
 import { datasSugeridas, somarDiasIso } from "../src/flights/consulta.js";
@@ -430,4 +432,44 @@ test("GET /hoje sem nenhuma oferta ativa em /ofertas mantem o aviso honesto", as
   assert.doesNotMatch(ofertas, /\b[1-9]\d* ofertas? ativas?/);
   const hoje = await (await fetch(`${base}/hoje`)).text();
   assert.match(hoje, /Hoje não há achado com tarifa conferida no ar/);
+});
+
+// ---------------------------------------------------------------------------
+// A17: preco ao vivo sai na moeda da oferta, nunca rotulado como real.
+
+const DEAL = {
+  origin: "GRU", destination: "EZE", departDate: "2027-08-10", returnDate: "2027-08-17",
+  price: 268, airline: "G3", link: "https://tp.media/r?p=1",
+};
+
+test("A17: preco e media ao vivo em USD, EUR e BRL usam a moeda do deal", () => {
+  const casos = [
+    ["USD", "US$ 268", "US$ 1.400,50"],
+    ["EUR", "€ 268", "€ 1.400,50"],
+    ["BRL", "R$ 268", "R$ 1.400,50"],
+    [undefined, "R$ 268", "R$ 1.400,50"],
+  ];
+  for (const [currency, preco, media] of casos) {
+    const offer = {
+      ...toOffer({ ...DEAL, currency }, { mediaCentavos: 140050, status: "publicada" }),
+      cidade: "Buenos Aires",
+    };
+    const pacote = pacoteDoDia(SEM_OFERTA, { offers: [offer] });
+    assert.equal(pacote.itens.length, 1);
+    assert.equal(pacote.itens[0].oferta.preco, preco);
+    assert.equal(pacote.itens[0].oferta.media, media);
+    const html = renderTodayPage(pacote);
+    assert.ok(html.includes(`<span class="of-preco">${preco}</span>`), preco);
+    assert.ok(html.includes(encodeURIComponent(preco)), "mensagem do WhatsApp na mesma moeda");
+    if (preco.startsWith("R$")) continue;
+    assert.doesNotMatch(semEstilo(html), /R\$|R%24/, `${currency}: nada rotulado como real`);
+  }
+});
+
+test("A17: formatMoeda aceita caixa baixa, cai em real sem moeda e nao quebra com codigo invalido", () => {
+  assert.equal(formatMoeda(26850, " usd "), "US$ 268,50");
+  assert.equal(formatMoeda(184700, ""), "R$ 1.847");
+  assert.equal(formatMoeda(184700, null), "R$ 1.847");
+  assert.equal(formatMoeda(184700, "EURO"), "EURO 1.847");
+  assert.equal(formatMoeda(undefined, "USD"), "");
 });
