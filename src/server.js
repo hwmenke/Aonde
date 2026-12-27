@@ -7,10 +7,13 @@
 //
 // Endpoints:
 //   GET  /api/health              -> validateConfig() + contagem de rotas/ofertas
-//   GET  /api/offers?status=...   -> lista do offersStore (default: todas)
-//   GET  /api/offers/:id          -> oferta ou 404 JSON
+//   GET  /api/offers?status=...   -> ofertas publicadas e no ar; com
+//                                    x-admin-token, todas ou so as do status
+//   GET  /api/offers/:id          -> oferta ou 404 JSON (encerrada tambem e
+//                                    404, menos para o admin)
 //   POST /api/offers/:id/click    -> registra clique (data/clicks.jsonl) e
-//                                    responde { redirect: affiliate_url }
+//                                    responde { redirect: affiliate_url };
+//                                    encerrada: 410 { ok: false }, sem registro
 //   GET  /saida/voo?origem=&destino= -> interstitial de saida para busca de
 //                                    voo por rota (nao e uma oferta do
 //                                    catalogo); registra clique com id
@@ -126,7 +129,8 @@ import {
   rotaDoClique,
   totalSemanaAtual,
 } from "./analytics/affiliateClicks.js";
-import { feedCurado, filtrarOfertasReais } from "./offers/emptyFeed.js";
+import { filtrarOfertasReais } from "./offers/emptyFeed.js";
+import { avaliarSaudeOfertas, saudeOfertasAtual } from "./analytics/offerFreshness.js";
 import { providerStatus } from "./flights/fareProviders.js";
 import { isSafeRedirectUrl, isSafeInternalPath } from "./security/redirect.js";
 
@@ -468,12 +472,25 @@ function handleHealth(res) {
     });
     return;
   }
-  let feed = { empty: true, activeCount: 0, expiredCount: 0, reason: "sem-publicadas" };
+  // Mesma regra de /ofertas (offerFreshness → ofertasDoFeed): store inteiro
+  // (rascunho bloqueia o editorial de mesmo id) e, havendo publicadas reais,
+  // so elas. feed.* e status saem da MESMA conta, entao nunca discordam.
+  let saude = null;
+  const agora = new Date();
   try {
-    feed = feedCurado(listOffers({ status: "publicada" }), CONTENT_OFFERS, chaveDoDia(new Date()));
+    saude = avaliarSaudeOfertas({ storeOffers: listOffers(), editoriais: CONTENT_OFFERS, hoje: chaveDoDia(agora), agora });
   } catch (err) {
-    console.error("[aonde-affiliates] health: falha ao avaliar feed curado:", err && err.message);
+    console.error("[aonde-affiliates] health: falha ao avaliar saude das ofertas:", err && err.message);
   }
+  const feed = saude
+    ? {
+        empty: saude.ativas === 0,
+        activeCount: saude.ativas,
+        expiredCount: saude.expiradas,
+        reason: saude.ativas > 0 ? null : saude.expiradas > 0 ? "janela-encerrada" : "sem-publicadas",
+      }
+    : { empty: true, activeCount: 0, expiredCount: 0, reason: "sem-publicadas" };
+  if (!saude) saude = { status: "empty", diasAteEsvaziar: 0 };
   const providers = providerStatus();
   sendJson(res, 200, {
     ok: true,
@@ -494,6 +511,8 @@ function handleHealth(res) {
       activeCount: feed.activeCount,
       expiredCount: feed.expiredCount,
       reason: feed.reason,
+      status: saude.status,
+      diasAteEsvaziar: saude.diasAteEsvaziar,
     },
     memoria: {
       cache: httpCacheStats(),
@@ -504,7 +523,8 @@ function handleHealth(res) {
 }
 
 function handleListOffers(req, res, url) {
-  // Publico: SO ofertas publicadas (rascunhos nao revisados nunca vazam).
+  // Publico: SO ofertas publicadas (rascunhos nao revisados nunca vazam) e no
+  // ar (ida nao passou, tarifa nao venceu).
   // Curadoria interna (admin token) pode listar todas / filtrar por status.
   if (isAdminRequest(req)) {
     const status = url.searchParams.get("status") || undefined;
@@ -512,14 +532,16 @@ function handleListOffers(req, res, url) {
     sendJson(res, 200, { ok: true, count: offers.length, offers });
     return;
   }
-  const offers = listOffers({ status: "publicada" });
+  const offers = ofertasAtivas(listOffers({ status: "publicada" }), new Date());
   sendJson(res, 200, { ok: true, count: offers.length, offers });
 }
 
 function handleGetOffer(req, res, id) {
   const offer = getOffer(id);
-  // 404 para inexistente E para rascunho (nao revela a existencia de rascunhos).
-  if (!offer || (offer.status !== "publicada" && !isAdminRequest(req))) {
+  // 404 para inexistente, rascunho (nao revela a existencia) e encerrada. O
+  // admin ve todas.
+  const noAr = offer && offer.status === "publicada" && !ofertaEncerrada(offer, new Date());
+  if (!offer || (!noAr && !isAdminRequest(req))) {
     sendJson(res, 404, { error: `Oferta não encontrada: ${id}` });
     return;
   }
@@ -532,6 +554,12 @@ function handleClick(req, res, id) {
   // da oferta, sem affiliate_url e sem linha em clicks.jsonl.
   if (!offer || (offer.status !== "publicada" && !isAdminRequest(req))) {
     sendJson(res, 404, { error: `Oferta não encontrada: ${id}` });
+    return;
+  }
+  // Encerrada (ida passada ou tarifa vencida): sem link do parceiro e sem linha
+  // em clicks.jsonl, tambem para o admin.
+  if (ofertaEncerrada(offer, new Date())) {
+    sendJson(res, 410, { ok: false, error: `Oferta encerrada: ${id}` });
     return;
   }
   if (!offer.affiliate_url) {
@@ -876,6 +904,7 @@ function temEscolhaDoDia() {
 }
 
 function handleHome(res, url) {
+  const agora = new Date();
   const busca = {};
   if (url) {
     for (const chave of ["origem", "destino", "ida", "volta", "adultos", "criancas", "bebes"]) {
@@ -891,7 +920,8 @@ function handleHome(res, url) {
       editoriais: editoriaisPublicas(),
       busca,
       buscaAoVivo: hasAmadeusCredentials(),
-      hoje: chaveDoDia(new Date()),
+      hoje: chaveDoDia(agora),
+      agora,
       temEscolhaDoDia: temEscolhaDoDia(),
     })
   );
@@ -901,10 +931,11 @@ function handleOffersHtml(res, url) {
   const origem = url.searchParams.get("origem") || undefined;
   const q = url.searchParams.get("q") || "";
   const tipo = url.searchParams.get("tipo") || "";
-  const hoje = chaveDoDia(new Date());
+  const agora = new Date();
+  const hoje = chaveDoDia(agora);
   // Rede de seguranca: nunca envia ao renderer ofertas sem rota/preco reais.
   const live = filtrarOfertasReais(publishedLiveOffers());
-  sendHtml(res, 200, renderOffersPage(live, { origem, q, tipo, hoje, editoriais: editoriaisPublicas() }));
+  sendHtml(res, 200, renderOffersPage(live, { origem, q, tipo, hoje, agora, editoriais: editoriaisPublicas() }));
 }
 
 // Ofertas semelhantes: mesmo `tipo`, exceto a propria, no maximo 3.
@@ -926,47 +957,49 @@ function ofertaPublica(req, id) {
 
 function handleOfferHtml(req, res, id) {
   const apiKey = getConfig().googleMaps.apiKey;
-  const hoje = chaveDoDia(new Date());
+  const agora = new Date();
+  const hoje = chaveDoDia(agora);
   const { live, bloqueada } = ofertaPublica(req, id);
   if (bloqueada) {
-    sendHtml(res, 404, renderOffersPage(publishedLiveOffers(), { naoEncontrada: id, hoje, editoriais: editoriaisPublicas() }));
+    sendHtml(res, 404, renderOffersPage(publishedLiveOffers(), { naoEncontrada: id, hoje, agora, editoriais: editoriaisPublicas() }));
     return;
   }
   if (live) {
-    const encerrada = ofertaEncerrada(live, hoje);
-    const related = relatedOffers(ofertasAtivas(offersParaEscolha(listOffers(), CONTENT_OFFERS)), live);
+    const encerrada = ofertaEncerrada(live, agora);
+    const related = relatedOffers(ofertasAtivas(offersParaEscolha(listOffers(), CONTENT_OFFERS), agora), live);
     sendHtml(
       res,
       200,
-      renderOfferPage(live, { related, apiKey, noindex: encerrada, hoje }),
+      renderOfferPage(live, { related, apiKey, noindex: encerrada, hoje, agora }),
       encerrada ? NOINDEX_HEADERS : undefined
     );
     return;
   }
   const editorial = CONTENT_OFFERS.find((o) => o.id === id);
   if (editorial) {
-    const encerrada = ofertaEncerrada(editorial, hoje);
-    const related = relatedOffers(ofertasAtivas(offersParaEscolha(listOffers(), CONTENT_OFFERS)), editorial);
+    const encerrada = ofertaEncerrada(editorial, agora);
+    const related = relatedOffers(ofertasAtivas(offersParaEscolha(listOffers(), CONTENT_OFFERS), agora), editorial);
     sendHtml(
       res,
       200,
-      renderOfferPage(editorial, { related, apiKey, noindex: encerrada, hoje }),
+      renderOfferPage(editorial, { related, apiKey, noindex: encerrada, hoje, agora }),
       encerrada ? NOINDEX_HEADERS : undefined
     );
     return;
   }
   // Nao encontrada: devolve o feed de ofertas com 404 (pagina util, nao um JSON seco).
-  sendHtml(res, 404, renderOffersPage(publishedLiveOffers(), { naoEncontrada: id, hoje, editoriais: editoriaisPublicas() }));
+  sendHtml(res, 404, renderOffersPage(publishedLiveOffers(), { naoEncontrada: id, hoje, agora, editoriais: editoriaisPublicas() }));
 }
 
 function handleGuideHtml(res, id) {
+  const agora = new Date();
   if (GUIDES[id]) {
     sendHtml(
       res,
       200,
       renderGuidePage(id, {
         apiKey: getConfig().googleMaps.apiKey,
-        hoje: new Date(),
+        hoje: agora,
         offers: offersParaEscolha(listOffers(), CONTENT_OFFERS),
       })
     );
@@ -975,7 +1008,7 @@ function handleGuideHtml(res, id) {
   sendHtml(
     res,
     404,
-    renderHomePage({ offers: publishedLiveOffers(), editoriais: editoriaisPublicas(), hoje: chaveDoDia(new Date()) })
+    renderHomePage({ offers: publishedLiveOffers(), editoriais: editoriaisPublicas(), hoje: chaveDoDia(agora), agora })
   );
 }
 
@@ -1125,7 +1158,8 @@ function dataPublicacao(valor) {
 
 function handleSitemap(res) {
   const base = siteBaseUrl();
-  const hoje = chaveDoDia(new Date());
+  const agora = new Date();
+  const hoje = chaveDoDia(agora);
   const entradas = [
     { loc: "/" },
     { loc: "/hoje", lastmod: hoje },
@@ -1158,7 +1192,7 @@ function handleSitemap(res) {
   }
   const vistos = new Set();
   for (const o of ofertas) {
-    if (!o || !o.id || vistos.has(o.id) || !viagemAindaVale(o, hoje) || ofertaEncerrada(o, hoje)) continue;
+    if (!o || !o.id || vistos.has(o.id) || !viagemAindaVale(o, hoje) || ofertaEncerrada(o, agora)) continue;
     vistos.add(o.id);
     const lastmod = dataPublicacao(o.publicadoEm) || dataPublicacao(o.updated_at) || dataPublicacao(o.fontePrecoEm);
     entradas.push({ loc: `/ofertas/${encodeURIComponent(o.id)}`, lastmod });
@@ -1336,18 +1370,26 @@ const CANAIS_UTM = new Set([
 // reconstroi o aviasalesUrl com a nova origem, permitindo que pessoas de outros
 // estados reservem a mesma rota (BUE 12-19 set).
 function handleExitHtml(req, res, id, url) {
-  const hoje = chaveDoDia(new Date());
+  const agora = new Date();
+  const hoje = chaveDoDia(agora);
   const { live, bloqueada } = ofertaPublica(req, id);
   if (bloqueada) {
-    sendHtml(res, 404, renderOffersPage(publishedLiveOffers(), { naoEncontrada: id, hoje, editoriais: editoriaisPublicas() }));
+    sendHtml(res, 404, renderOffersPage(publishedLiveOffers(), { naoEncontrada: id, hoje, agora, editoriais: editoriaisPublicas() }));
     return;
   }
   const offer = live || CONTENT_OFFERS.find((o) => o.id === id);
   if (!offer) {
-    sendHtml(res, 404, renderOffersPage(publishedLiveOffers(), { editoriais: editoriaisPublicas() }));
+    sendHtml(res, 404, renderOffersPage(publishedLiveOffers(), { hoje, agora, editoriais: editoriaisPublicas() }));
     return;
   }
   
+  // Encerrada (voo ja partiu ou tarifa vencida): a pagina da oferta encerrada,
+  // sem mandar ao parceiro nem contar a saida. Mesma regra do 410 em handleClick.
+  if (ofertaEncerrada(offer, agora)) {
+    sendHtml(res, 200, renderOfferPage(offer, { noindex: true, hoje, agora }), NOINDEX_HEADERS);
+    return;
+  }
+
   const utmPedido = (url.searchParams.get("utm_source") || "").toLowerCase();
   const utmSource = CANAIS_UTM.has(utmPedido) ? utmPedido : "";
   
@@ -1571,6 +1613,21 @@ export function createServer() {
       if (method === "GET" && pathname === "/api/metricas/cliques") {
         // Agregados semanais (parceiro / rota / pagina). Sem PII.
         sendJson(res, 200, { ok: true, ...resumoSemanal() });
+        return;
+      }
+      if (method === "GET" && pathname === "/api/metricas/saude-ofertas") {
+        // Frescor do feed (contagens + datas de ida). Sem PII.
+        // no-store: o status muda na virada do dia BRT; cache de proxy mentiria.
+        let saude;
+        try {
+          const agora = new Date();
+          saude = saudeOfertasAtual({ hoje: chaveDoDia(agora), agora });
+        } catch (err) {
+          console.error("[aonde-affiliates] saude-ofertas: falha ao avaliar:", err && err.message);
+          sendJson(res, 503, { ok: false, error: "Saúde das ofertas indisponível." }, { "Cache-Control": "no-store" });
+          return;
+        }
+        sendJson(res, 200, saude, { "Cache-Control": "no-store" });
         return;
       }
       if (method === "GET" && pathname === "/api/health") {

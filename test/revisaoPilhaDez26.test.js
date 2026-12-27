@@ -16,6 +16,10 @@ import { renderOfferPage, sharedEnhancementScript } from "../src/render/htmlRend
 import { OFFERS } from "../src/render/aondeContent.js";
 import { catalogoDescoberta } from "../src/render/descoberta.js";
 import { upsert } from "../src/store/offersStore.js";
+import { fixaRelogio } from "../scripts/test-support/relogio.js";
+
+// Antes da ida de todas as ofertas editoriais: /saida/:id nao abre voo que ja partiu.
+const ANTES_DAS_IDAS = "2026-08-30";
 
 const AVIASALES = "https://www.aviasales.com/search/GRU1209MCO19091";
 
@@ -205,6 +209,7 @@ test("A06: trocar a origem varias vezes atualiza so os botoes da oferta", () => 
 });
 
 test("A06: a metrica grava a origem realmente usada na busca do parceiro", async (t) => {
+  fixaRelogio(t, ANTES_DAS_IDAS);
   const { base, dir } = await comServidor(t, { marker: "777" });
   upsert({ id: "fixa", origem: "GRU", destino: "MCO", preco_centavos: 1, affiliate_url: "https://tp.media/r?p=1", status: "publicada" });
   for (const p of ["/saida/gru-eze?origem=rec", "/saida/gru-eze", "/saida/gru-eze?origem=INVALIDO", "/saida/fixa?origem=REC"]) {
@@ -247,6 +252,7 @@ test("A09: eventos de hotel tem alvo proprio por cidade e nao colidem com a ofer
 // ---- A12 -----------------------------------------------------------------
 
 test("A12: so canal conhecido e origem valida entram no marker", async (t) => {
+  fixaRelogio(t, ANTES_DAS_IDAS);
   const { base } = await comServidor(t, { marker: "777" });
   const casos = [
     ["utm_source=wa&origem=REC", "777.wa_gru-eze_rec"],
@@ -278,6 +284,7 @@ test("A15: oferta editorial com affiliateUrl (camelCase) conta no parceiro certo
 // ---- A18 -----------------------------------------------------------------
 
 test("A18: sem link de parceiro, /saida mostra aviso em vez de botao para si mesma", async (t) => {
+  fixaRelogio(t, ANTES_DAS_IDAS);
   const { base, dir } = await comServidor(t);
   upsert({ id: "insegura", origem: "GRU", destino: "MCO", cidade: "Orlando", preco_centavos: 1, affiliate_url: "javascript:alert(1)", status: "publicada" });
   for (const [id, status] of [["gru-eze", 200], ["gru-fln", 200], ["insegura", 409], ["gru-lis", 409]]) {

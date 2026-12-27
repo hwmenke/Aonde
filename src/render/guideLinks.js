@@ -16,7 +16,7 @@ import { cidadeDoIata } from "./aeroportos.js";
 import { escapeHtml, semAcento } from "./texto.js";
 import { escolhaDoDia, guiaDaOferta, chaveDoDia } from "../daily/dailyPick.js";
 import { viagemAindaVale } from "../offers/elegibilidade.js";
-import { ofertaEncerrada } from "../offerDeparture.js";
+import { ofertaEncerrada, referenciaDeDatas } from "../offerDeparture.js";
 
 /** "Praia · Alagoas" -> { categoria: "Praia", regiao: "Alagoas" }. */
 export function partesDaTag(tag) {
@@ -88,10 +88,14 @@ function diaReferencia(dia, data) {
  */
 export function ofertasDoRoteiro(guide, { offers = OFFERS, max = 3, dia, data } = {}) {
   if (!guide || !guide.id) return [];
-  const referencia = diaReferencia(dia, data);
+  // So com `dia`, a tarifa vale o dia todo; com `data` (ou agora), vence na hora.
+  const { dia: hoje, referencia } = referenciaDeDatas({
+    hoje: diaReferencia(dia, data),
+    agora: data || (dia ? undefined : new Date()),
+  });
   const so = { [guide.id]: guide };
   return offers
-    .filter((o) => o && o.id && guiaDaOferta(o, so) && viagemAindaVale(o, referencia) && !ofertaEncerrada(o, referencia))
+    .filter((o) => o && o.id && guiaDaOferta(o, so) && viagemAindaVale(o, hoje) && !ofertaEncerrada(o, referencia))
     .slice(0, max);
 }
 
@@ -165,7 +169,7 @@ function roteiroCardHtml({ guide: g, motivo }) {
 export function continuePlanejandoHtml(guide, { data = new Date(), offers = OFFERS, guides = GUIDE_LIST, dia } = {}) {
   if (!guide || !guide.id || !GUIDES[guide.id]) return "";
   const destino = guide.breadcrumb || guide.titulo || "este destino";
-  const ofertas = ofertasDoRoteiro(guide, { offers, dia: diaReferencia(dia, data) });
+  const ofertas = ofertasDoRoteiro(guide, { offers, dia: diaReferencia(dia, data), data });
   const hoje = hojeParaRoteiro(guide, data);
   const relacionados = roteirosRelacionados(guide, { lista: guides });
 
