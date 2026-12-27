@@ -31,7 +31,9 @@ import {
 import { formatBRL } from "../render/texto.js";
 import { getOffer } from "../store/offersStore.js";
 import { OFFERS as CONTENT_OFFERS } from "../render/aondeContent.js";
-import { ofertaPodeSerEnviada } from "../offers/elegibilidade.js";
+import { ofertaPodeSerEnviada, precoCentavosDaOferta } from "../offers/elegibilidade.js";
+import { matchAlerts } from "./alertMatcher.js";
+import { listAlertRules } from "./alertRules.js";
 
 function arquivoFila() {
   return path.join(resolveDataDir(), "alert_queue.jsonl");
@@ -123,24 +125,39 @@ function assinantePorHash(hash, assinantes) {
 }
 
 /**
- * A oferta da linha ainda pode ser anunciada? Ela pode ter vencido, saido do ar
- * ou mudado de moeda enquanto esperava na fila. Mesma precedencia da pagina
- * /ofertas/:id: o store manda, e o editorial so vale para id fora do store.
+ * A oferta da linha como esta AGORA, ou null se nao pode mais ser anunciada. Ela
+ * pode ter vencido, saido do ar ou mudado de moeda ou de preco enquanto esperava
+ * na fila; quem envia usa sempre o preco devolvido aqui, nunca o da linha.
+ * Mesma precedencia da pagina /ofertas/:id: o store manda, e o editorial so vale
+ * para id fora do store.
  * Oferta que nao existe mais tambem nao sai (o link daria 404).
  */
-function ofertaAindaVale(offerId, agora) {
-  if (!offerId) return false;
+function ofertaAtual(offerId, agora) {
+  if (!offerId) return null;
   const doStore = getOffer(offerId);
-  if (doStore) return doStore.status === "publicada" && ofertaPodeSerEnviada(doStore, agora);
-  return ofertaPodeSerEnviada(CONTENT_OFFERS.find((o) => o.id === offerId), agora);
+  if (doStore && doStore.status !== "publicada") return null;
+  const oferta = doStore || CONTENT_OFFERS.find((o) => o.id === offerId);
+  if (!ofertaPodeSerEnviada(oferta, agora)) return null;
+  const preco = precoCentavosDaOferta(oferta);
+  return preco === null ? null : { ...oferta, preco_centavos: preco };
+}
+
+/** A oferta atual ainda atende a alguma regra do assinante, neste canal? */
+function atendeRegra(oferta, sub, canal, agora) {
+  return matchAlerts(oferta, { rules: listAlertRules(), subscribers: [sub], agora }).some(
+    (m) => String(m.canal || "email").toLowerCase() === canal
+  );
 }
 
 /**
- * Processa a fila de alertas pendentes.
+ * Processa a fila de alertas pendentes. O relogio (`now`) e lido de novo a cada
+ * linha: uma tarifa que vence no meio da rodada nao sai para os proximos.
+ * `agora` congela o instante da rodada inteira.
  *
+ * @param {{limite?: number, agora?: Date, now?: () => Date|number}} [opts]
  * @returns {Promise<{ok:boolean, lidos:number, enviados:number, pulados:number, falhas:number, modo:string}>}
  */
-export async function processarFila({ limite = 200, agora = new Date() } = {}) {
+export async function processarFila({ limite = 200, agora, now = () => agora ?? new Date() } = {}) {
   const lock = adquirirLock();
   if (!lock) {
     return {
@@ -155,7 +172,7 @@ export async function processarFila({ limite = 200, agora = new Date() } = {}) {
     };
   }
   try {
-    return await processarFilaInterna({ limite, agora });
+    return await processarFilaInterna({ limite, now });
   } finally {
     try {
       unlinkSync(lock);
@@ -165,7 +182,7 @@ export async function processarFila({ limite = 200, agora = new Date() } = {}) {
   }
 }
 
-async function processarFilaInterna({ limite = 200, agora = new Date() } = {}) {
+async function processarFilaInterna({ limite, now }) {
   const linhas = lerFila();
   const jaFeitos = lerCheckpoint();
   const pendentes = linhas.slice(jaFeitos, jaFeitos + limite);
@@ -210,21 +227,23 @@ async function processarFilaInterna({ limite = 200, agora = new Date() } = {}) {
       continue;
     }
 
-    if (!ofertaAindaVale(item.offerId, agora)) {
+    const canal = String(item.canal || "email").toLowerCase();
+    const agora = now();
+    const oferta = ofertaAtual(item.offerId, agora);
+    if (!oferta || !atendeRegra(oferta, sub, canal, agora)) {
       pulados++;
       estados[chave] = "pulado";
       gravarEstados(estados);
       continue;
     }
 
-    const canal = String(item.canal || "email").toLowerCase();
     const base = getConfig().siteUrl;
-    const origem = item.offerRoute ? String(item.offerRoute).split("-")[0] : sub.origem_preferida;
-    const destino = item.offerRoute ? String(item.offerRoute).split("-")[1] : null;
-    const offerUrl = attributedOfferUrl(base, item.offerId, {
+    const origem = String(oferta.origem).toUpperCase();
+    const destino = String(oferta.destino || "").toUpperCase() || null;
+    const offerUrl = attributedOfferUrl(base, oferta.id, {
       medium: canal === "whatsapp" ? "whatsapp" : "email",
       campaign: "price-alert",
-      content: item.offerId || null,
+      content: oferta.id,
     });
     const unsubscribeUrl = sub.email
       ? `${base}/api/newsletter/unsubscribe?email=${encodeURIComponent(sub.email)}`
@@ -244,7 +263,7 @@ async function processarFilaInterna({ limite = 200, agora = new Date() } = {}) {
       const texto = montarTextoAlertaWhatsapp({
         origem,
         destino,
-        precoLabel: formatBRL(item.precoCentavos),
+        precoLabel: formatBRL(oferta.preco_centavos),
         offerUrl,
       });
       r = await enviarWhatsapp({
@@ -263,7 +282,7 @@ async function processarFilaInterna({ limite = 200, agora = new Date() } = {}) {
         email: sub.email,
         origem,
         destino,
-        precoCentavos: item.precoCentavos,
+        precoCentavos: oferta.preco_centavos,
         offerUrl,
         unsubscribeUrl,
       });

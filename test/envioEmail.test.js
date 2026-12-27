@@ -132,7 +132,10 @@ test("o worker e idempotente: rodar duas vezes nao reenvia", async (t) => {
   comProvedor(t, { AONDE_EMAIL_PROVIDER: "resend", AONDE_EMAIL_API_KEY: "k", AONDE_EMAIL_FROM: "a@b.com" });
   const { subscribe, confirm, hashEmail } = await import("../src/newsletter/subscriberStore.js");
   const s = subscribe({ email: "leitor@exemplo.com", origem: "GRU" });
-  if (s.token) confirm(s.token);
+  const { subscriber } = confirm(s.token);
+  // O worker so envia o que ainda atende a uma regra do assinante.
+  const { addAlertRule } = await import("../src/newsletter/alertRules.js");
+  assert.equal(addAlertRule({ subscriberId: subscriber.id, origem: "GRU", destino: "REC" }).ok, true);
 
   const { upsert } = await import("../src/store/offersStore.js");
   for (const id of ["oferta-1", "oferta-2"]) {
