@@ -20,7 +20,7 @@
 import { OFFERS, GUIDES, melhorMesDoGuia } from "../render/aondeContent.js";
 import { cidadeDoIata } from "../render/aeroportos.js";
 import { viagemAindaVale } from "../offers/elegibilidade.js";
-import { ofertaEncerrada } from "../offerDeparture.js";
+import { datasDeControle, ofertaEncerrada } from "../offerDeparture.js";
 import { hrefSaidaOferta } from "../render/saidaOferta.js";
 import { formatMoeda, formatMoedaExibicao } from "../render/texto.js";
 
@@ -145,7 +145,9 @@ export function guiaDaOferta(offer, guides = GUIDES) {
 export function escolhaDoDia(data = new Date(), { quantidade = 2, offers = OFFERS, guides = GUIDES } = {}) {
   const chave = chaveDoDia(data);
 
-  const noAr = (offer) => offer && viagemAindaVale(offer, chave) && !ofertaEncerrada(offer, chave);
+  // `data`, e nao `chave`: com um instante a tarifa vence na hora exata; com
+  // "AAAA-MM-DD" vale o dia inteiro e a escolha segue deterministica.
+  const noAr = (offer) => offer && viagemAindaVale(offer, chave) && !ofertaEncerrada(offer, data);
   const override = OVERRIDES_EDITORIAIS.find((item) => item.dia === chave);
   if (override) {
     const offer = offers.find((o) => o.id === override.id);
@@ -158,7 +160,7 @@ export function escolhaDoDia(data = new Date(), { quantidade = 2, offers = OFFER
     .filter((c) => c.guide) // so entra quem tem roteiro de verdade
     .filter((c) => c.offer.aviasalesUrl || c.offer.affiliate_url || c.offer.affiliateUrl) // e so entra quem e RESERVAVEL (tem wrap do Aviasales)
     .filter((c) => HOJE_LOCK_IDS.has(c.offer.id)) // for-ssa e inventario, nao /hoje
-    .filter((c) => noAr(c.offer)); // ida ja passou: some da rotacao (inclui os locks)
+    .filter((c) => noAr(c.offer)); // ida ja passou ou tarifa venceu: some da rotacao (inclui os locks)
 
   if (!candidatos.length) return [];
 
@@ -278,6 +280,7 @@ export function pacoteDoDia(data = new Date(), opts = {}) {
           destino: offer.destino,
           origemCidade: cidadeDoIata(offer.origem) || offer.origem || "",
           cidade: offer.cidade,
+          ...datasDeControle(offer),
           ...camposDeExibicao(offer),
           href,
           __source: offer, // para o renderer acessar aviasalesUrl e outros campos

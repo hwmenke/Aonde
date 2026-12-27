@@ -3,10 +3,12 @@
 // Sem data de ida explícita, a oferta não é tratada como expirada: o código
 // não inventa o ano. Com ida AAAA-MM-DD anterior ao dia pedido, fica de fora;
 // com ida preenchida mas ilegível, também.
+// Tarifa vencida (qualquer campo de validade) é com ofertaEncerrada, em
+// src/offerDeparture.js.
 
 import { diaDaIdaExplicita, diaProduto, idaIlegivel, jaPartiuNoHorario, ofertaEncerrada } from "../offerDeparture.js";
 
-const ISO_DIA = /^\d{4}-\d{2}-\d{2}$/;
+export { tarifaExpirada as ofertaExpirada } from "../offerDeparture.js";
 
 /**
  * `agora` pode ser um dia (AAAA-MM-DD) ou um instante (Date, ISO ou ms). Com
@@ -39,34 +41,6 @@ export function offersParaEscolha(storeOffers, editoriais) {
   const base = Array.isArray(editoriais) ? editoriais : [];
   const resto = base.filter((o) => o && o.id && !bloqueados.has(o.id) && !idsPublicados.has(o.id));
   return [...publicadas, ...resto];
-}
-
-// Validade da tarifa: da curadoria (expires_at / expira_em) ou do parceiro
-// (supplier_expires_at, gravado pelo monitor).
-const CAMPOS_VALIDADE = [
-  "expires_at",
-  "expiresAt",
-  "supplier_expires_at",
-  "supplierExpiresAt",
-  "expira_em",
-  "expiraEm",
-];
-
-function validadeVencida(valor, agora) {
-  if (valor === undefined || valor === null || valor === "") return false;
-  // So-dia vale ate o fim daquele dia no fuso do produto.
-  if (typeof valor === "string" && ISO_DIA.test(valor.trim())) return valor.trim() < diaProduto(agora);
-  const fim = new Date(valor).getTime();
-  if (Number.isNaN(fim)) return false; // ilegivel nao encerra (mesma regra de offerDeparture)
-  // `agora` so-dia: a tarifa vale se vencer naquele dia ou depois.
-  if (typeof agora === "string" && ISO_DIA.test(agora)) return diaProduto(new Date(fim)) < agora;
-  return fim <= new Date(agora).getTime();
-}
-
-/** True quando qualquer validade declarada na oferta ja venceu. */
-export function ofertaExpirada(offer, agora = new Date()) {
-  if (!offer || typeof offer !== "object") return false;
-  return CAMPOS_VALIDADE.some((campo) => validadeVencida(offer[campo], agora));
 }
 
 /** Codigo de moeda limpo ("" quando ausente ou so espacos; "R$" vira "BRL"). */
@@ -116,7 +90,6 @@ export function ofertaPodeSerEnviada(offer, agora = new Date()) {
   return (
     viagemAindaVale(offer, agora) &&
     !ofertaEncerrada(offer, agora) &&
-    !ofertaExpirada(offer, agora) &&
     moedaDaOferta(offer) === "BRL"
   );
 }

@@ -5,7 +5,7 @@
 // A renderizacao HTML (cards, CSS) fica com o renderer; este modulo so decide
 // o CONTEUDO do feed — lista vazia + motivo + CTAs sem preco inventado.
 
-import { ofertaEncerrada, ofertasAtivas, diaProduto } from "../offerDeparture.js";
+import { ofertaEncerrada, ofertasAtivas } from "../offerDeparture.js";
 import { offersParaEscolha } from "./elegibilidade.js";
 
 /**
@@ -24,10 +24,9 @@ import { offersParaEscolha } from "./elegibilidade.js";
  * }}
  */
 export function feedCurado(storeOffers = [], editoriais = [], hoje = new Date()) {
-  const dia = diaProduto(hoje);
   const pool = offersParaEscolha(storeOffers, editoriais);
-  const ativas = ofertasAtivas(pool, dia);
-  const encerradas = pool.filter((o) => o && ofertaEncerrada(o, dia));
+  const ativas = ofertasAtivas(pool, hoje);
+  const encerradas = pool.filter((o) => o && ofertaEncerrada(o, hoje));
 
   const cta = {
     alertas: "/alertas",
@@ -47,7 +46,7 @@ export function feedCurado(storeOffers = [], editoriais = [], hoje = new Date())
     };
   }
 
-  // Vazio real: ou nunca houve publicacao, ou todas as idas ja passaram.
+  // Vazio real: ou nunca houve publicacao, ou todas ja encerraram (ida ou tarifa).
   // Em ambos os casos items fica [] — zero preco inventado.
   const reason =
     pool.length === 0 || encerradas.length === 0

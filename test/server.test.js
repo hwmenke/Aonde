@@ -11,6 +11,10 @@ import { listAlertRules } from "../src/newsletter/alertRules.js";
 import { GUIDES } from "../src/render/aondeContent.js";
 import { styleAssetPath } from "../src/render/htmlRenderer.js";
 import { setFetchImpl, resetFetchImpl } from "../src/http.js";
+import { fixaRelogio } from "../scripts/test-support/relogio.js";
+
+// Antes da ida de todas as ofertas editoriais: /saida/:id nao abre voo que ja partiu.
+const ANTES_DAS_IDAS = "2026-08-30";
 
 // Sobe o servidor numa porta livre (listen 0), roda `fn(baseUrl)` e encerra.
 async function withServer(t, fn) {
@@ -156,6 +160,7 @@ test("POST /api/offers/:id/click responde 409 quando a oferta nao tem affiliate_
 });
 
 test("GET /saida/:id registra o clique e serve a pagina de saida", async (t) => {
+  fixaRelogio(t, ANTES_DAS_IDAS);
   const { baseUrl, dir } = await withServer(t);
   seedOffer({ id: "gru-lis", status: "publicada" });
 
@@ -288,6 +293,7 @@ test("HEAD public pages and assets match GET without bodies", async (t) => {
 });
 
 test("HEAD does not record partner clicks or launch live searches", async (t) => {
+  fixaRelogio(t, ANTES_DAS_IDAS);
   const { baseUrl, dir } = await withServer(t);
   seedOffer();
   const previous = [process.env.AMADEUS_CLIENT_ID, process.env.AMADEUS_CLIENT_SECRET];

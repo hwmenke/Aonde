@@ -52,7 +52,7 @@ import { hrefSaidaOferta } from "./saidaOferta.js";
 import { rotuloAeroporto, cidadeDoIata, mesmaCidade, opcoesAeroporto, origemValidaPara } from "./aeroportos.js";
 import { filtrarGuias, hubPorSlug } from "./descoberta.js";
 import { datasSugeridas } from "../flights/consulta.js";
-import { ofertaExpirada, viagemAindaVale } from "../offers/elegibilidade.js";
+import { viagemAindaVale } from "../offers/elegibilidade.js";
 import { chaveDoDia } from "../daily/dailyPick.js";
 import { destaqueEvergreenDoDia } from "../daily/destaqueEvergreen.js";
 import { isIataCode, normalizeIata } from "../validate.js";
@@ -76,7 +76,14 @@ import {
   buildDestinoFaq,
   buildDestinoWebPage,
 } from "./structuredData.js";
-import { CAMPOS_IDA, diaDaIdaExplicita, ofertaEncerrada, periodoDaOferta } from "../offerDeparture.js";
+import {
+  datasDeControle,
+  diaDaIdaExplicita,
+  idaPassou,
+  ofertaEncerrada,
+  periodoDaOferta,
+  referenciaDeDatas,
+} from "../offerDeparture.js";
 import { moedaDaOferta } from "../offers/elegibilidade.js";
 import {
   barraDaOfertaHtml,
@@ -622,18 +629,12 @@ function normalizeLiveOffer(offer) {
       (typeof offer.visto_em === "string" ? offer.visto_em.slice(0, 10) : "") ||
       (typeof offer.updated_at === "string" ? offer.updated_at.slice(0, 10) : "") ||
       "",
-    ...camposDaIda(offer),
+    ...datasDeControle(offer),
+    ida: offer.ida || diaDaIdaExplicita(offer) || "", // depois de datasDeControle, que traz a ida crua
     volta: offer.volta || offer.dataVolta || "",
     publicadoEm: offer.publicadoEm || offer.created_at || "",
     aviasalesBuy: offer.aviasalesBuy !== false,
   };
-}
-
-// Leva todos os campos de partida para o view model: o detalhe decide se a oferta
-// encerrou a partir dele, e tem de chegar ao mesmo resultado que o servidor.
-function camposDaIda(offer) {
-  const campos = Object.fromEntries(CAMPOS_IDA.map((campo) => [campo, offer[campo] || ""]));
-  return { ...campos, ida: offer.ida || diaDaIdaExplicita(offer) || "" };
 }
 
 // Oferta editorial (aondeContent) — precos ja em string.
@@ -675,7 +676,8 @@ function normalizeContentOffer(o) {
     href,
     fontePreco: o.fontePreco || o.fonte_preco || "",
     fontePrecoEm: o.fontePrecoEm || o.fonte_preco_em || "",
-    ...camposDaIda(o),
+    ...datasDeControle(o),
+    ida: o.ida || diaDaIdaExplicita(o) || "", // depois de datasDeControle, que traz a ida crua
     volta: o.volta || o.dataVolta || "",
     publicadoEm: o.publicadoEm || "",
     origemCidade: o.origemCidade || "",
@@ -2271,14 +2273,14 @@ function confiancaSectionHtml(stats) {
 /** Pagina inicial (home) — porta fiel da tela "home" do prototipo. */
 export function renderHomePage(opts = {}) {
   const liveOffers = Array.isArray(opts.offers) ? opts.offers : null;
-  const dia = typeof opts.hoje === "string" && /^\d{4}-\d{2}-\d{2}$/.test(opts.hoje) ? opts.hoje : "";
+  const { dia, referencia } = referenciaDeDatas(opts);
   const diaBusca = dia || chaveDoDia(new Date());
   const fonte = liveOffers && liveOffers.length ? liveOffers : opts.editoriais || CONTENT_OFFERS;
   const elegiveis = dia ? fonte.filter((offer) => viagemAindaVale(offer, dia)) : fonte;
   const offerVMs = elegiveis
     .map((offer) => (liveOffers && liveOffers.length ? normalizeLiveOffer(offer) : normalizeContentOffer(offer)))
     .filter(Boolean)
-    .filter((vm) => !dia || !ofertaEncerrada(vm, dia))
+    .filter((vm) => !dia || !ofertaEncerrada(vm, referencia))
     .slice(0, 4);
   const guides = Array.isArray(opts.guides) && opts.guides.length ? opts.guides : GUIDE_LIST.slice(0, 3);
   const temEscolhaDoDia = opts.temEscolhaDoDia !== false;
@@ -2510,32 +2512,38 @@ function precoSignificadoHtml(vm, originAttr = "") {
 }
 
 /**
- * Ofertas que /ofertas mostra como ativas no dia (mesma regra da vitrine):
- * store publicado quando houver, senao o catalogo editorial; sem ida no
- * passado e sem oferta encerrada. /hoje usa a contagem para nao dizer que
- * "nao ha tarifa conferida no ar" quando a vitrine ainda tem ofertas.
- * Ativa quer dizer que a DATA DA VIAGEM ainda vale; nao diz nada sobre quando
- * o preco foi visto. Quem mostra a contagem nao pode chama-la de "conferida".
- * `agora` (instante) tira tambem o que venceu ou partiu mais cedo hoje; sem ele
- * a regra e por dia.
+ * Regra UNICA do feed /ofertas (tambem usada pelo monitor de frescor em
+ * src/analytics/offerFreshness.js, para que /api/metricas/saude-ofertas e
+ * /api/health nunca contem uma oferta que a pagina nao mostra):
+ *   - com ofertas do store (ja publicadas e reais), o feed mostra SO elas;
+ *   - sem nenhuma, cai para o catalogo editorial recebido;
+ *   - ida explicita anterior a hoje sai (viagemAindaVale), e a ida inferida
+ *     do view-model (store: created_at como publicacao) decide o encerramento;
+ *   - tarifa vencida (qualquer campo de validade) sai, mesmo com a ida
+ *     no futuro. `agora` da o instante exato; so com `hoje`, vale o dia.
+ * Sem `hoje` nem `agora` nada e filtrado por data.
+ * @returns {{ dia: string, live: boolean, fonte: object[], vms: object[], vmsAtivas: object[] }}
  */
-export function vitrineAtiva(offers = [], { hoje = "", agora, editoriais = CONTENT_OFFERS } = {}) {
-  return vitrineDoDia(offers, { hoje, agora, editoriais }).ativas;
+export function ofertasDoFeed(offers = [], { hoje = "", agora, editoriais = CONTENT_OFFERS } = {}) {
+  const list = Array.isArray(offers) ? offers : [];
+  const { dia, referencia } = referenciaDeDatas({ hoje, agora });
+  const live = list.length > 0;
+  const fonte = live ? list : Array.isArray(editoriais) ? editoriais : [];
+  const base = dia ? fonte.filter((offer) => viagemAindaVale(offer, dia)) : fonte;
+  const vms = base.map((offer) => (live ? normalizeLiveOffer(offer) : normalizeContentOffer(offer))).filter(Boolean);
+  const vmsAtivas = dia ? vms.filter((vm) => !ofertaEncerrada(vm, referencia)) : vms;
+  return { dia, live, fonte, vms, vmsAtivas };
 }
 
-function vitrineDoDia(offers, { hoje, agora, editoriais }) {
-  const list = Array.isArray(offers) ? offers : [];
-  const dia = /^\d{4}-\d{2}-\d{2}$/.test(hoje) ? hoje : "";
-  const fonte = list.length ? list : editoriais;
-  const referencia = agora || dia;
-  const itens = (dia ? fonte.filter((offer) => viagemAindaVale(offer, referencia)) : fonte)
-    .map((offer) => ({ offer, vm: list.length ? normalizeLiveOffer(offer) : normalizeContentOffer(offer) }))
-    .filter(({ vm }) => vm);
-  // A validade da tarifa so existe na oferta crua, nao no view-model.
-  const ativos = dia
-    ? itens.filter(({ offer, vm }) => !ofertaEncerrada(vm, dia) && !ofertaExpirada(offer, referencia))
-    : itens;
-  return { vms: itens.map(({ vm }) => vm), ativas: ativos.map(({ vm }) => vm) };
+/**
+ * Ofertas que /ofertas mostra como ativas no dia: a regra e a de `ofertasDoFeed`,
+ * para a contagem de /hoje nunca discordar da vitrine. /hoje usa isto para nao
+ * dizer que "nao ha tarifa conferida no ar" quando a vitrine ainda tem ofertas.
+ * Ativa quer dizer que a DATA DA VIAGEM ainda vale; nao diz nada sobre quando
+ * o preco foi visto. Quem mostra a contagem nao pode chama-la de "conferida".
+ */
+export function vitrineAtiva(offers = [], opts = {}) {
+  return ofertasDoFeed(offers, opts).vmsAtivas;
 }
 
 /**
@@ -2547,8 +2555,7 @@ export function renderOffersPage(
   offers = [],
   { title = "Ofertas de viagem — Aonde", origem, q = "", tipo = "", naoEncontrada = "", hoje = "", agora, editoriais = CONTENT_OFFERS } = {}
 ) {
-  const dia = /^\d{4}-\d{2}-\d{2}$/.test(hoje) ? hoje : "";
-  const { vms, ativas: vmsAtivas } = vitrineDoDia(offers, { hoje: dia, agora, editoriais });
+  const { dia, vms, vmsAtivas } = ofertasDoFeed(offers, { hoje, agora, editoriais });
   const tipos = [...new Set(vmsAtivas.map((v) => v.tipo).filter(Boolean))].sort();
   const busca = limparBusca(q);
   const tipoAtivo = tipos.includes(tipo) ? tipo : "";
@@ -2650,16 +2657,17 @@ export function renderOffersPage(
  * link de parceiro. O botao de compra apontaria para a propria pagina, entao
  * entra um aviso no lugar dele. `origemPedida` (ja validada por quem chama) e a
  * origem que a pessoa escolheu: a busca alternativa sai dela, nao da oferta.
+ * `agora`: instante exato, para a tarifa que vence no meio do dia `hoje`.
  */
-export function renderOfferPage(offer, { related = [], apiKey = "", noindex = false, hoje, linkIndisponivel = false, origemPedida = "" } = {}) {
+export function renderOfferPage(offer, { related = [], apiKey = "", noindex = false, hoje, agora, linkIndisponivel = false, origemPedida = "" } = {}) {
   const vm =
     offer && typeof offer === "object" && ("preco_centavos" in offer || "is_erro_tarifa" in offer)
       ? normalizeLiveOffer(offer)
       : normalizeContentOffer(offer);
-  if (!vm) return renderOffersPage([], { hoje });
+  if (!vm) return renderOffersPage([], { hoje, agora });
   if (linkIndisponivel) vm.affiliateUrl = "";
-  const dia = typeof hoje === "string" && /^\d{4}-\d{2}-\d{2}$/.test(hoje) ? hoje : "";
-  const encerrada = dia ? ofertaEncerrada(vm, dia) : false;
+  const { dia, referencia } = referenciaDeDatas({ hoje, agora });
+  const encerrada = dia ? ofertaEncerrada(vm, referencia) : false;
 
   const destinoLabel = vm.cidade || vm.destino || "Destino";
   // Nome da cidade de origem: entra no <h1>, no <title> e na description.
@@ -2855,7 +2863,7 @@ export function renderOfferPage(offer, { related = [], apiKey = "", noindex = fa
     `</div>`;
 
   const relatedCards = (Array.isArray(related) ? related : [])
-    .filter((r) => !dia || !ofertaEncerrada(r, dia))
+    .filter((r) => !dia || !ofertaEncerrada(r, referencia))
     .map((r) => {
       const rv = "preco_centavos" in r || "is_erro_tarifa" in r ? normalizeLiveOffer(r) : normalizeContentOffer(r);
       if (!rv) return "";
@@ -2975,7 +2983,7 @@ export function renderOfferPage(offer, { related = [], apiKey = "", noindex = fa
   const extrasAside = histBloco + alertForm + waShare + (encerrada ? "" : originSelector);
   const encerradaBanner = encerrada
     ? `<div class="det-encerrada" role="status">` +
-      `Esta oferta já encerrou — as datas já passaram. ` +
+      `Esta oferta já encerrou — ${idaPassou(vm, referencia) ? "as datas já passaram" : "a validade deste preço já passou"}. ` +
       `Veja os <a href="/ofertas">achados atuais</a> ou ` +
       `<a href="/alertas">crie um alerta para essa rota</a>.</div>`
     : "";
@@ -4105,7 +4113,7 @@ export function renderTodayPage(pacote, { aviso = null, erro = false, ofertasAti
 /** Guia editorial (aondeContent) por id, ou objeto de guia. */
 function opcoesOfertaGuia(hoje, offers) {
   const dia = chaveDoDia(hoje instanceof Date || typeof hoje === "string" ? hoje : new Date());
-  const opts = { dia };
+  const opts = { dia, data: hoje };
   if (Array.isArray(offers)) opts.offers = offers;
   return opts;
 }

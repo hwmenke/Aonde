@@ -31,6 +31,9 @@ import { origemValidaPara } from "../src/render/aeroportos.js";
 import { renderOfferPage } from "../src/render/htmlRenderer.js";
 import { OFFERS } from "../src/render/aondeContent.js";
 
+// Antes da ida de todas as ofertas editoriais: /saida/:id nao abre voo que ja partiu.
+const ANTES_DAS_IDAS = "2026-08-30";
+
 const HOJE = "2026-10-03";
 const PASSADO = "2026-10-02T10:00:00Z";
 const FUTURO = "2026-10-20T10:00:00Z";
@@ -104,10 +107,10 @@ function contaEnvios() {
 
 // --- regras puras ----------------------------------------------------------
 
-test("validade so-dia vale ate o fim do dia; ilegivel nao encerra", () => {
+test("validade so-dia vale ate o fim do dia; ilegivel encerra", () => {
   assert.equal(ofertaExpirada({ expires_at: "2026-10-03" }, HOJE), false);
   assert.equal(ofertaExpirada({ expires_at: "2026-10-02" }, HOJE), true);
-  assert.equal(ofertaExpirada({ expires_at: "em breve" }, HOJE), false);
+  assert.equal(ofertaExpirada({ expires_at: "em breve" }, HOJE), true);
   assert.equal(ofertaExpirada({ expires_at: FUTURO, supplier_expires_at: PASSADO }, HOJE), true);
   const agora = new Date("2026-10-03T12:00:00Z");
   assert.equal(ofertaExpirada({ expiresAt: "2026-10-03T11:59:00Z" }, agora), true);
@@ -310,6 +313,7 @@ test("seletor de origem nao oferece o destino da oferta", async (t) => {
 });
 
 test("/saida/:id ignora origem igual ao destino ou desconhecida", async (t) => {
+  fixaRelogio(t, ANTES_DAS_IDAS);
   const { base, dir } = await sobe(t);
   for (const origem of ["SSA", "ssa", "ZZZ"]) {
     const res = await fetch(`${base}/saida/gig-ssa?origem=${origem}`);
