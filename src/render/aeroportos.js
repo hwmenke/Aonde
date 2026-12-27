@@ -10,6 +10,8 @@
 // codigo desconhecido, e quem chama degrada para o codigo puro — nunca inventa
 // nome de cidade.
 
+import { BRAZILIAN_AIRPORTS } from "../offerAdapter.js";
+
 export const AEROPORTOS = {
   // Brasil — origens
   GRU: "São Paulo",
@@ -150,7 +152,7 @@ export function resolveAeroporto(entrada) {
   // 1) IATA entre parênteses, como nas sugestões ("Congonhas (CGH)").
   //    Tem de vir antes do nome da cidade: "São Paulo · Congonhas (CGH)"
   //    contém "São Paulo", que sozinho cairia em GRU.
-  const entreParenteses = /\(([A-Za-z]{3})\)/.exec(bruto);
+  const entreParenteses = /\((?:via )?([A-Za-z]{3})\)/i.exec(bruto);
   if (entreParenteses && AEROPORTOS[entreParenteses[1].toUpperCase()]) {
     return entreParenteses[1].toUpperCase();
   }
@@ -193,4 +195,54 @@ export function resolveAeroporto(entrada) {
   }
 
   return null;
+}
+
+/** O codigo e de um aeroporto que o site conhece (com ou sem nome de cidade)? */
+export function aeroportoConhecido(iata) {
+  const code = String(iata || "").trim().toUpperCase();
+  return Object.hasOwn(AEROPORTOS, code) || BRAZILIAN_AIRPORTS.has(code);
+}
+
+// Codigos IATA de cidade (area metropolitana) e os aeroportos de cada um. Fica
+// fora de AEROPORTOS de proposito: serve para comparar rotas, nao para o seletor.
+const CIDADES_IATA = {
+  SAO: ["GRU", "CGH", "VCP"],
+  RIO: ["GIG", "SDU"],
+  BHZ: ["CNF", "PLU"],
+  BUE: ["EZE", "AEP"],
+  NYC: ["JFK", "LGA", "EWR"],
+  LON: ["LHR", "LGW", "STN", "LTN", "LCY", "SEN"],
+  PAR: ["CDG", "ORY", "BVA", "LBG"],
+  MIL: ["MXP", "LIN", "BGY"],
+  ROM: ["FCO", "CIA"],
+  TYO: ["HND", "NRT"],
+  WAS: ["IAD", "DCA", "BWI"],
+  CHI: ["ORD", "MDW"],
+  MOW: ["SVO", "DME", "VKO", "ZIA"],
+  STO: ["ARN", "BMA", "NYO", "VST"],
+  OSA: ["KIX", "ITM"],
+  SEL: ["ICN", "GMP"],
+  YTO: ["YYZ", "YTZ"],
+  YMQ: ["YUL", "YHU"],
+};
+const CIDADE_DO_AEROPORTO = new Map(
+  Object.entries(CIDADES_IATA).flatMap(([cidade, aeroportos]) => aeroportos.map((a) => [a, cidade]))
+);
+
+/** Os dois codigos (de aeroporto ou de cidade) ficam na mesma cidade? */
+export function mesmaCidade(a, b) {
+  const [x, y] = [a, b].map((v) => String(v || "").trim().toUpperCase());
+  if (!x || !y) return false;
+  if ((CIDADE_DO_AEROPORTO.get(x) || x) === (CIDADE_DO_AEROPORTO.get(y) || y)) return true;
+  const nome = cidadeDoIata(x);
+  return nome !== "" && nome === cidadeDoIata(y);
+}
+
+/**
+ * Da para sair de `origem` rumo a `destino`? A origem precisa ser conhecida e
+ * nao pode ser o destino nem outro codigo da mesma cidade (EZE/BUE, GRU/CGH,
+ * GRU/SAO).
+ */
+export function origemValidaPara(origem, destino) {
+  return aeroportoConhecido(origem) && !mesmaCidade(origem, destino);
 }

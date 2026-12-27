@@ -6,11 +6,15 @@
 
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, readFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 
 import { createServer } from "../src/server.js";
+import { fixaRelogio } from "../scripts/test-support/relogio.js";
+
+// Antes da ida de todas as ofertas editoriais: /saida/:id nao abre voo que ja partiu.
+const ANTES_DAS_IDAS = "2026-08-30";
 
 async function withServer(t) {
   const original = process.env.AONDE_DATA_DIR;
@@ -36,6 +40,7 @@ async function withServer(t) {
 }
 
 test("GET /saida/gru-eze sem TRAVELPAYOUTS_MARKER: 200 com card da oferta, sem link de reserva", async (t) => {
+  fixaRelogio(t, ANTES_DAS_IDAS);
   const { baseUrl } = await withServer(t);
   delete process.env.TRAVELPAYOUTS_MARKER; // garante que nao ha marker
 
@@ -57,6 +62,7 @@ test("GET /saida/gru-eze sem TRAVELPAYOUTS_MARKER: 200 com card da oferta, sem l
 });
 
 test("GET /saida/gru-eze COM TRAVELPAYOUTS_MARKER: monta tp.media e mostra interstitial", async (t) => {
+  fixaRelogio(t, ANTES_DAS_IDAS);
   const { baseUrl } = await withServer(t);
   process.env.TRAVELPAYOUTS_MARKER = "123456"; // marker de teste
 
@@ -80,6 +86,7 @@ test("GET /saida/gru-eze COM TRAVELPAYOUTS_MARKER: monta tp.media e mostra inter
 });
 
 test("GET /saida/gru-eze: UTM preservado como sub_id do Travelpayouts", async (t) => {
+  fixaRelogio(t, ANTES_DAS_IDAS);
   const { baseUrl } = await withServer(t);
   process.env.TRAVELPAYOUTS_MARKER = "999888";
 
@@ -93,6 +100,7 @@ test("GET /saida/gru-eze: UTM preservado como sub_id do Travelpayouts", async (t
 });
 
 test("GET /saida/gru-eze: clique registrado em clicks.jsonl", async (t) => {
+  fixaRelogio(t, ANTES_DAS_IDAS);
   const { baseUrl, dir } = await withServer(t);
   process.env.TRAVELPAYOUTS_MARKER = "777666";
 
@@ -107,11 +115,14 @@ test("GET /saida/gru-eze: clique registrado em clicks.jsonl", async (t) => {
   
   const line = JSON.parse(readFileSync(clicksPath, "utf-8").trim());
   assert.equal(line.id, "gru-eze", "id do clique deve ser gru-eze");
-  assert.equal(line.userAgent, "clique-test/2.0");
+  assert.equal(line.userAgent, undefined, "UA nao e gravado (privacidade)");
+  const aff = JSON.parse((await readFile(path.join(dir, "affiliate_clicks.jsonl"), "utf8")).trim().split("\n").at(-1));
+  assert.equal(aff.partner, "aviasales");
   assert.ok(line.timestamp);
 });
 
 test("GET /saida/{id} para oferta editorial antiga (affiliate_url pre-montado): funciona como antes", async (t) => {
+  fixaRelogio(t, ANTES_DAS_IDAS);
   const { baseUrl } = await withServer(t);
   // VCP-BUE e uma oferta editorial que NAO tem aviasalesUrl.
 

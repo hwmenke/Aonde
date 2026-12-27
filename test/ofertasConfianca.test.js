@@ -14,6 +14,10 @@ import { ofertasAtivas } from "../src/offerDeparture.js";
 import { formatMoedaExibicao } from "../src/render/texto.js";
 import { buildOfferProduct } from "../src/render/structuredData.js";
 import { renderOfferCard, renderOfferPage, renderOffersPage } from "../src/render/htmlRenderer.js";
+import { fixaRelogio } from "../scripts/test-support/relogio.js";
+
+// 9 out 2026: gru-fln, gru-eze e for-ssa ja embarcaram; gig-ssa e gru-mco seguem no ar.
+const DIA_DO_TESTE = "2026-10-09";
 
 async function withServer(t) {
   const original = process.env.AONDE_DATA_DIR;
@@ -84,7 +88,7 @@ test("nenhuma pagina de oferta mostra 'USD $' na tela", async (t) => {
 test("preco em dolar aparece como US$ no card, no hero e no buy box", () => {
   const scl = byId("gru-scl");
   const feed = renderOffersPage([]);
-  const card = feed.match(/<a class="of-card[^"]*" href="\/saida\/gru-scl">[\s\S]*?<\/a>/);
+  const card = feed.match(/<a class="of-card[^"]*" href="\/saida\/gru-scl(?:\?[^"]*)?">[\s\S]*?<\/a>/);
   assert.ok(card, "card do gru-scl no feed");
   assert.match(card[0], /<span class="of-preco">US\$ 268<\/span>/);
   const pagina = renderOfferPage(scl, { related: [] });
@@ -114,7 +118,7 @@ test("JSON-LD continua em USD com o numero certo (dado estruturado nao muda)", (
 
 test("card com link de parceiro diz para onde vai e que a compra termina la", () => {
   const html = renderOfferCard(AO_VIVO);
-  assert.match(html, /href="\/saida\/gru-rec"/);
+  assert.match(html, /href="\/saida\/gru-rec\?pagina=%2Fofertas"/);
   assert.match(html, /<span class="of-cta">Ver no Aviasales →<\/span>/);
   assert.match(html, /A compra termina no site do parceiro/);
   assert.doesNotMatch(html, /Ver oferta →/);
@@ -133,11 +137,11 @@ test("card sem botao Buy (gru-fln) nao finge reserva", () => {
   const fln = byId("gru-fln");
   assert.equal(fln.aviasalesBuy, false, "premissa: gru-fln e so busca");
   const feed = renderOffersPage([], { hoje: "2026-08-01" });
-  const card = feed.match(/<a class="of-card[^"]*" href="\/saida\/gru-fln">[\s\S]*?<\/a>/);
+  const card = feed.match(/<a class="of-card[^"]*" href="\/saida\/gru-fln\?pagina=%2Fofertas">[\s\S]*?<\/a>/);
   assert.ok(card, "card do gru-fln no feed enquanto a ida ainda não passou");
   assert.match(card[0], /Ver busca no Aviasales →/);
   assert.doesNotMatch(card[0], /Reservar/);
-  assert.doesNotMatch(renderOffersPage([], { hoje: "2026-10-19" }), /href="\/saida\/gru-fln"/, "ida já passada sai do feed público");
+  assert.doesNotMatch(renderOffersPage([], { hoje: "2026-10-19" }), /href="\/saida\/gru-fln/, "ida já passada sai do feed público");
 });
 
 test("card so mostra 'Visto no ...' quando a oferta traz fonte/data", () => {
@@ -274,6 +278,7 @@ test("estado vazio nomeia origem, busca e tipo juntos", () => {
 });
 
 test("GET /ofertas?q=... filtra no servidor", async (t) => {
+  fixaRelogio(t, DIA_DO_TESTE);
   const base = await withServer(t);
   const ativas = ofertasAtivas(OFFERS);
   assert.ok(ativas.length > 0, "precisa existir ao menos uma oferta ativa para testar o filtro");
@@ -291,6 +296,7 @@ test("GET /ofertas?q=... filtra no servidor", async (t) => {
 });
 
 test("oferta inexistente: 404 com aviso claro, noindex e a lista logo abaixo", async (t) => {
+  fixaRelogio(t, DIA_DO_TESTE);
   const base = await withServer(t);
   const res = await fetch(`${base}/ofertas/nao-existe-<b>`);
   assert.equal(res.status, 404);

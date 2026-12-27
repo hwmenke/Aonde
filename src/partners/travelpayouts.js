@@ -348,7 +348,8 @@ function normalizeDataApiItem(item, { origin, destination, currency, marker }) {
     departDate: item.departure_at || null,
     returnDate: item.return_at || null,
     price: item.price ?? null,
-    currency,
+    // Moeda declarada na propria tarifa; a pedida so vale quando ela nao diz.
+    currency: String(item.currency ?? "").trim().toUpperCase() || currency,
     airline: item.airline || null,
     flightNumber: item.flight_number || null,
     transfers: item.transfers ?? null,

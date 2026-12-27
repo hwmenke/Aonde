@@ -206,6 +206,31 @@ test("monitor: default (mediaFallback none) nao chama a Amadeus mesmo com creden
   assert.equal(offer.media_centavos, null);
 });
 
+test("monitor: sem TRAVELPAYOUTS_TOKEN nao inventa deals (fallback gracioso)", async (t) => {
+  const calls = { fetch: 0 };
+  await setup(
+    t,
+    async () => {
+      calls.fetch++;
+      throw new Error("nao deveria haver rede sem token");
+    },
+    { amadeusCreds: false }
+  );
+  delete process.env.TRAVELPAYOUTS_TOKEN;
+
+  const result = await runMonitor({
+    routes: [{ origin: "GRU", destination: "LIS" }],
+  });
+
+  assert.equal(result.ok, false);
+  assert.equal(result.offers.length, 0);
+  assert.equal(result.perRoute["GRU-LIS"].ok, false);
+  assert.match(result.perRoute["GRU-LIS"].error || "", /TRAVELPAYOUTS_TOKEN|nao configurado/i);
+  assert.equal(result.perRoute["GRU-LIS"].motivo, "sem-credencial");
+  assert.equal(calls.fetch, 0);
+  assert.equal(result.providers.travelpayouts.canSearch, false);
+});
+
 test("monitor: fallback amadeus ignorado quando faltam credenciais", async (t) => {
   const calls = { amadeus: 0 };
   await setup(

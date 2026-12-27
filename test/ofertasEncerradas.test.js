@@ -18,6 +18,7 @@ import {
 } from "../src/render/htmlRenderer.js";
 import { escolhaDoDia, pacoteDoDia } from "../src/daily/dailyPick.js";
 import { ofertaEncerrada, ofertasAtivas } from "../src/offerDeparture.js";
+import { fixaRelogio } from "../scripts/test-support/relogio.js";
 
 const HOJE = "2026-10-09";
 const NO_AR = "2026-08-01";
@@ -32,7 +33,7 @@ function cardsDe(html) {
 
 function cardIds(html) {
   return cardsDe(html)
-    .map((c) => (c.match(/href="\/(?:saida|ofertas)\/([a-z0-9-]+)"/) || [])[1])
+    .map((c) => (c.match(/href="\/(?:saida|ofertas)\/([a-z0-9-]+)(?:\?[^"]*)?"/) || [])[1])
     .filter(Boolean);
 }
 
@@ -109,8 +110,9 @@ test("/hoje nao gira lock cuja ida ja passou; pagina vazia usa o estado existent
   });
   assert.equal(semNinguem.length, 0);
   const vazio = renderTodayPage({ dia: HOJE, itens: [] });
-  assert.match(vazio, /class="hoje-vazio"/);
-  assert.match(vazio, /Hoje não há uma escolha do dia publicada/);
+  assert.doesNotMatch(vazio, /class="hoje-vazio"/);
+  assert.match(vazio, /class="hoje-card hoje-destaque"/, "sem oferta no ar: destaque evergreen, sem preço");
+  assert.doesNotMatch(vazio, /gru-eze|gru-fln/);
 });
 
 test("detalhe de encerrada: banner pt-BR, noindex, sem CTA e sem Product JSON-LD", () => {
@@ -133,6 +135,7 @@ test("detalhe de encerrada: banner pt-BR, noindex, sem CTA e sem Product JSON-LD
 });
 
 test("GET /ofertas/:id encerrada responde 200 com aviso, noindex e sem reserva", async (t) => {
+  fixaRelogio(t, HOJE);
   const base = await withServer(t);
   const res = await fetch(`${base}/ofertas/for-ssa`);
   assert.equal(res.status, 200);
@@ -153,6 +156,7 @@ test("GET /ofertas/:id encerrada responde 200 com aviso, noindex e sem reserva",
 });
 
 test("GET /sitemap.xml omite ofertas encerradas e mantem as no ar", async (t) => {
+  fixaRelogio(t, HOJE);
   const base = await withServer(t);
   const xml = await (await fetch(`${base}/sitemap.xml`)).text();
   assert.doesNotMatch(xml, /\/ofertas\/gru-fln</);

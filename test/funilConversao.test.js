@@ -28,7 +28,7 @@ test("home: o hero aponta para a escolha do dia e para os achados", () => {
   assert.match(html, /class="btn btn-green" href="\/hoje">Ver a escolha do dia →/);
   assert.match(html, /class="btn btn-ghost" href="\/ofertas">Ver os achados de passagem →/);
   assert.match(html, /class="hero-passo"/);
-  assert.match(html, /Nenhum deles reserva passagem/);
+  assert.match(html, /Não vendemos passagem nem cobramos taxa/);
   assert.match(html, /o botão Buscar voos mostra <strong>exemplos<\/strong>/);
   assert.match(html, /Os cards mais abaixo são outra lista/);
   assert.doesNotMatch(html, /válidas até/);
@@ -86,7 +86,7 @@ test("/hoje: o card leva à oferta correspondente, não pula para o parceiro", (
 test("página da oferta guarda o botão do parceiro e o canonical da própria página", () => {
   const noAr = { hoje: "2026-08-01" };
   const fln = renderOfferPage(byId("gru-fln"), { related: [byId("gru-eze")], ...noAr });
-  assert.match(fln, /href="\/saida\/gru-fln"/);
+  assert.match(fln, /href="\/saida\/gru-fln\?pagina=%2Fofertas%2Fgru-fln"/);
   assert.match(fln, /Ver busca no Aviasales →/);
   assert.match(fln, /rel="canonical" href="https:\/\/aonde\.com\.br\/ofertas\/gru-fln"/);
   assert.doesNotMatch(fln, /rel="canonical" href="[^"]*\/saida\//);
@@ -95,7 +95,7 @@ test("página da oferta guarda o botão do parceiro e o canonical da própria p�
   assert.doesNotMatch(fln, /class="rel-card" href="\/saida\//);
 
   const eze = renderOfferPage(byId("gru-eze"), { related: [], ...noAr });
-  assert.match(eze, /href="\/saida\/gru-eze"/);
+  assert.match(eze, /href="\/saida\/gru-eze\?pagina=%2Fofertas%2Fgru-eze"/);
   assert.match(eze, /Reservar no Aviasales →/);
   assert.match(eze, /rel="canonical" href="https:\/\/aonde\.com\.br\/ofertas\/gru-eze"/);
 });

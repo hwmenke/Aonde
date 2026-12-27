@@ -34,6 +34,7 @@ import { toOffer } from "../src/offerAdapter.js";
 import { moedaDaOferta, viagemAindaVale } from "../src/offers/elegibilidade.js";
 import { upsert } from "../src/store/offersStore.js";
 import { recordPrices } from "../src/store/priceHistory.js";
+import { fixaRelogio } from "../scripts/test-support/relogio.js";
 import { pageStyles } from "../src/render/estilos.js";
 import { createServer } from "../src/server.js";
 
@@ -938,7 +939,8 @@ test("A08: na página, saídas de voo e de oferta levam pagina=/explorar; a pág
   assert.match(principal(pagina({ mes: "3" }, { offers: [oferta()] })), /href="\/ofertas\/gru-ssa-teste"/);
 });
 
-test("achado 8: sem TRAVELPAYOUTS_MARKER, a página de saída não aponta para ela mesma", async () => {
+test("achado 8: sem TRAVELPAYOUTS_MARKER, a página de saída não aponta para ela mesma", async (t) => {
+  fixaRelogio(t, "2026-09-12"); // dia da ida de gru-eze: depois dele /saida mostra a oferta encerrada
   const noAr = consultarExplorador({ mes: "9" }, { hoje: "2026-09-12", offers: OFFERS });
   assert.equal(achar(noAr, "buenosaires").oferta.href, "/saida/gru-eze?pagina=%2Fexplorar");
   const antes = process.env.TRAVELPAYOUTS_MARKER;
@@ -1197,17 +1199,18 @@ test("achado 11: aviasalesBuy:false aparece como consulta e não conta no orçam
   assert.equal(achar(consultar({ mes: "3" }, { offers: [barata, reservavel] }), "salvador").oferta.id, "reservavel");
 });
 
-test("achado 12: ida impossível dá lugar a dataIda em toda parte", () => {
+// #92 (M1): campo de partida ilegível encerra a oferta em toda parte, mesmo com
+// outro campo legível. Antes do merge, `dataIda` assumia o lugar da `ida` impossível.
+test("achado 12: ida impossível encerra a oferta em toda parte, mesmo com dataIda", () => {
   const impossivel = guardada({ ida: "2026-02-30", dataIda: "2027-03-10", datas_sugeridas: "10–14 mar" });
-  assert.equal(viagemAindaVale(impossivel, HOJE), true);
-  assert.equal(viagemAindaVale(impossivel, "2027-03-11"), false);
-  assert.deepEqual(idsCom(impossivel), SO_SALVADOR_E_CHAPADA);
+  assert.equal(viagemAindaVale(impossivel, HOJE), false);
+  assert.deepEqual(idsCom(impossivel), []);
+  assert.deepEqual(idsCom({ ...impossivel, ida: undefined }), SO_SALVADOR_E_CHAPADA);
 
   const desconhecida = { ida: "unknown", dataIda: "2027-10-01" };
   for (const offer of [guardada({ ...desconhecida, datas_sugeridas: "1–5 out" }), oferta({ ...desconhecida, datas: "1–5 out", publicadoEm: undefined })]) {
-    assert.ok(achar(consultar({}, { hoje: "2027-03-01", offers: [offer] }), "salvador").oferta);
-    assert.doesNotMatch(renderOfferPage(offer, { hoje: "2027-03-01" }), /Esta oferta já encerrou/);
-    assert.match(renderOfferPage(offer, { hoje: "2027-10-02" }), /Esta oferta já encerrou/);
+    assert.equal(achar(consultar({}, { hoje: "2027-03-01", offers: [offer] }), "salvador").oferta, null);
+    assert.match(renderOfferPage(offer, { hoje: "2027-03-01" }), /Esta oferta já encerrou/);
   }
 });
 

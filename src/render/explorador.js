@@ -11,11 +11,11 @@
 // ---------------------------------------------------------------------------
 
 import { GUIDE_LIST, OFFERS } from "./aondeContent.js";
-import { cidadeDoIata } from "./aeroportos.js";
+import { cidadeDoIata, mesmaCidade } from "./aeroportos.js";
 import { partesDaTag } from "./guideLinks.js";
 import { formatBRL, formatCentavos, formatMoedaExibicao, semAcento } from "./texto.js";
 import { chaveDoDia } from "../daily/dailyPick.js";
-import { dataIdaIso, diaDaIda, idaExplicita, ofertaEncerrada, voltaExplicita } from "../offerDeparture.js";
+import { dataIdaIso, diaDaIda, idaExplicita, instanteDeSaidaDoAr, ofertaEncerrada, voltaExplicita } from "../offerDeparture.js";
 import { formatDateRangePtBr } from "../offerAdapter.js";
 import { hrefSaidaOferta, linkAfiliado, moedaDaOferta, viagemAindaVale } from "../offers/elegibilidade.js";
 import { somarDiasIso } from "../flights/consulta.js";
@@ -322,13 +322,6 @@ export function hrefSaidaVoo(origem, destino, { ida, volta }) {
 
 // ---- Ofertas ----------------------------------------------------------------
 
-// Prazos da curadoria e do fornecedor, nas grafias que os registros usam. Vale o
-// que vencer primeiro.
-const CAMPOS_DE_PRAZO = [
-  "expires_at", "expiresAt", "valid_until", "validUntil",
-  "supplier_expires_at", "supplierExpiresAt", "expira_em", "expiraEm",
-];
-
 /** Primeiro instante (ms) depois do dia `dia` (AAAA-MM-DD) no fuso do produto. */
 function viradaDoDia(dia) {
   const meiaNoiteUtc = Date.parse(`${dia}T00:00:00Z`);
@@ -343,53 +336,38 @@ function viradaDoDia(dia) {
 }
 
 /**
- * Instante (ms) em que o prazo vence. Só o dia vale até o fim dele; hora sem fuso
- * é horário de Brasília, e não o do servidor. Ilegível ou impossível dá NaN.
+ * Referência das regras de data: o instante pedido ou, quando `hoje` é só o dia,
+ * o próprio dia (aí a oferta que vence ou parte nele ainda vale).
  */
-function fimDoPrazo(valor) {
-  if (typeof valor === "number" || valor instanceof Date) return new Date(valor).getTime();
-  if (typeof valor !== "string") return NaN;
-  const m = /^(\d{4}-\d{2}-\d{2})(?:[T ](\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?)(?:(Z)|([+-]\d{2}):?(\d{2}))?)?$/i.exec(valor.trim());
-  // Ida e volta por somarDiasIso: 30 de fevereiro viraria 2 de março.
-  if (!m || somarDiasIso(m[1], 0) !== m[1]) return NaN;
-  const [, dia, hora, utc, fusoHora, fusoMinuto] = m;
-  if (!hora) return viradaDoDia(dia);
-  return Date.parse(`${dia}T${hora}${utc ? "Z" : fusoHora ? `${fusoHora}:${fusoMinuto}` : "-03:00"}`);
-}
-
-function prazosDaOferta(oferta) {
-  return CAMPOS_DE_PRAZO.map((campo) => oferta[campo])
-    .filter((v) => v !== undefined && v !== null && String(v).trim() !== "")
-    .map(fimDoPrazo);
+function referenciaDoPedido(hoje, dia) {
+  if (typeof hoje === "string" && hoje.trim() === dia) return dia;
+  const instante = new Date(hoje);
+  return Number.isNaN(instante.getTime()) ? new Date() : instante;
 }
 
 /**
- * True quando todos os prazos preenchidos ainda estão por vencer. Prazo ilegível
- * (NaN) tira a oferta do ar: não dá para confirmar a tarifa.
+ * Publicada, com ida pela frente e no prazo em `agora`: a mesma regra de
+ * /ofertas, /api/offers e /saida, que também recusa rota dentro da mesma cidade
+ * (GRU–SAO). Prazo ou partida ilegível tira a oferta do ar.
  */
-function dentroDoPrazo(oferta, agora) {
-  return prazosDaOferta(oferta).every((fim) => fim > agora);
-}
-
-/** `hoje` como instante (ms). Só o dia, sem hora, conta desde o começo dele. */
-function instanteDoPedido(hoje, dia) {
-  if (typeof hoje === "string" && hoje.trim() === dia) return viradaDoDia(somarDiasIso(dia, -1));
-  const ms = new Date(hoje).getTime();
-  return Number.isNaN(ms) ? Date.now() : ms;
-}
-
-function ofertaNoAr(oferta, dia) {
-  return !!(oferta && oferta.id) && viagemAindaVale(oferta, dia) && !ofertaEncerrada(oferta, dia);
+function ofertaNoAr(oferta, agora) {
+  return (
+    !!(oferta && oferta.id) &&
+    viagemAindaVale(oferta, agora) &&
+    !ofertaEncerrada(oferta, agora) &&
+    !mesmaCidade(oferta.origem, oferta.destino)
+  );
 }
 
 /**
  * Preço em reais entra em `centavos` e conta para orçamento e ordem. Outra moeda
  * só aparece como texto. Valor impossível (zero, fração de centavo, estouro) é o
- * mesmo que não ter preço.
+ * mesmo que não ter preço. Quem tem o campo `preco_centavos`, mesmo vazio, vale
+ * só por ele: o texto antigo não traz de volta um preço retirado.
  */
 function precoDaOferta(oferta) {
   const moeda = moedaDaOferta(oferta);
-  if (typeof oferta.preco_centavos === "number") {
+  if ("preco_centavos" in oferta) {
     const valido = centavosValidos(oferta.preco_centavos);
     return {
       centavos: valido && moeda === "BRL" ? oferta.preco_centavos : null,
@@ -588,17 +566,15 @@ const COMPARADORES = {
  *   ou um instante (com ele, `expires_at` vence na hora certa); `offers` já conciliadas
  *   com o que está guardado (offersParaEscolha); o padrão é o catálogo editorial
  *
- * `validoAte` (ms) é até quando a resposta vale: o primeiro prazo entre as ofertas
- * no ar ou a virada do dia. Oferta com prazo ilegível não entra na resposta.
+ * `validoAte` (ms) é até quando a resposta vale: o primeiro prazo ou a primeira
+ * partida entre as ofertas no ar, ou a virada do dia. Oferta com prazo ilegível não entra na resposta.
  */
 export function consultarExplorador(params = {}, { hoje = new Date(), offers = OFFERS } = {}) {
   const dia = chaveDoDia(hoje);
   const { filtros, avisos } = lerFiltros(params);
-  const agora = instanteDoPedido(hoje, dia);
-  const ofertasNoAr = (Array.isArray(offers) ? offers : [])
-    .filter((o) => ofertaNoAr(o, dia))
-    .filter((o) => dentroDoPrazo(o, agora));
-  const validoAte = Math.min(viradaDoDia(dia), ...ofertasNoAr.flatMap(prazosDaOferta));
+  const agora = referenciaDoPedido(hoje, dia);
+  const ofertasNoAr = (Array.isArray(offers) ? offers : []).filter((o) => ofertaNoAr(o, agora));
+  const validoAte = Math.min(viradaDoDia(dia), ...ofertasNoAr.map(instanteDeSaidaDoAr));
   const todos = CATALOGO.map((d) => montarResultado(d, filtros, dia, ofertasNoAr));
 
   const resultados = todos

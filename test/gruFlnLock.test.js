@@ -11,6 +11,13 @@ import { createServer } from "../src/server.js";
 import { OFFERS, GUIDES, GRU_FLN_SEMANA, FOR_SSA_SEMANA } from "../src/render/aondeContent.js";
 import { pacoteDoDia } from "../src/daily/dailyPick.js";
 import { renderOfferPage, renderGuidePage, renderTodayPage } from "../src/render/htmlRenderer.js";
+import { fixaRelogio } from "../scripts/test-support/relogio.js";
+
+// Antes da ida de todas as ofertas editoriais: /saida/:id nao abre voo que ja partiu.
+const ANTES_DAS_IDAS = "2026-08-30";
+
+// 9 out 2026: gru-fln, gru-eze e for-ssa ja embarcaram; gig-ssa e gru-mco seguem no ar.
+const DIA_DO_TESTE = "2026-10-09";
 
 async function withServer(t) {
   const original = process.env.AONDE_DATA_DIR;
@@ -36,6 +43,7 @@ async function withServer(t) {
 }
 
 test("GET /saida/gru-fln COM marker constroi tp.media com aviasalesUrl exato", async (t) => {
+  fixaRelogio(t, ANTES_DAS_IDAS);
   process.env.TRAVELPAYOUTS_MARKER = "test-marker-fln";
   const { baseUrl } = await withServer(t);
   const res = await fetch(`${baseUrl}/saida/gru-fln`, { redirect: "manual" });
@@ -52,6 +60,7 @@ test("GET /saida/gru-fln COM marker constroi tp.media com aviasalesUrl exato", a
 });
 
 test("GET /ofertas/gru-fln mostra consulta Google Flights 10 set, sem Buy inventado", async (t) => {
+  fixaRelogio(t, DIA_DO_TESTE);
   const { baseUrl } = await withServer(t);
   const res = await fetch(`${baseUrl}/ofertas/gru-fln`);
   assert.strictEqual(res.status, 200, "deve devolver 200 OK");
@@ -76,6 +85,7 @@ test("GET /ofertas/gru-fln mostra consulta Google Flights 10 set, sem Buy invent
 });
 
 test("GET /saida/gru-fln SEM marker nao cria botao falso de reserva", async (t) => {
+  fixaRelogio(t, ANTES_DAS_IDAS);
   delete process.env.TRAVELPAYOUTS_MARKER;
   const { baseUrl } = await withServer(t);
   const res = await fetch(`${baseUrl}/saida/gru-fln`, { redirect: "manual" });
@@ -90,6 +100,7 @@ test("GET /saida/gru-fln SEM marker nao cria botao falso de reserva", async (t) 
 });
 
 test("GET /saida/gru-fln?origem=REC reconstroi URL do Aviasales com REC", async (t) => {
+  fixaRelogio(t, ANTES_DAS_IDAS);
   process.env.TRAVELPAYOUTS_MARKER = "test-marker-fln";
   const { baseUrl } = await withServer(t);
   const res = await fetch(`${baseUrl}/saida/gru-fln?origem=REC`, { redirect: "manual" });
@@ -118,6 +129,7 @@ test("GET /hoje para 2026-08-22 mostra GRU-FLN com roteiro de Florianópolis", a
 });
 
 test("GET /ofertas/gru-fln encerrada nao mostra seletor de origem", async (t) => {
+  fixaRelogio(t, DIA_DO_TESTE);
   const { baseUrl } = await withServer(t);
   const res = await fetch(`${baseUrl}/ofertas/gru-fln`);
   assert.strictEqual(res.status, 200, "deve devolver 200 OK");
