@@ -7,6 +7,7 @@ import path from "node:path";
 import { runMonitor } from "../src/monitor.js";
 import { listOffers, getOffer } from "../src/store/offersStore.js";
 import { setFetchImpl, resetFetchImpl, clearHttpCache } from "../src/http.js";
+import { fixaRelogio } from "../scripts/test-support/relogio.js";
 
 function jsonResponse(payload, status = 200) {
   return new Response(JSON.stringify(payload), {
@@ -159,4 +160,50 @@ test("runMonitor retorna ok:false quando todas as rotas falham", async (t) => {
   assert.equal(result.ok, false);
   assert.equal(result.perRoute["GRU-LIS"].ok, false);
   assert.equal(result.offers.length, 0);
+});
+
+test("runMonitor enfileira alertas de oferta publicada quando ha assinante elegivel", async (t) => {
+  fixaRelogio(t, "2026-07-21"); // antes da validade (27 jul) e da ida (1 set)
+  const dir = await setup(t, async () => {
+    const deals = [1800, 1900, 2000, 2100, 2200, 2300].map((p, i) =>
+      apiDeal("GRU", "MCO", p, i)
+    );
+    return jsonResponse({ success: true, data: deals });
+  });
+  const { subscribe, confirm } = await import("../src/newsletter/subscriberStore.js");
+  const { addAlertRule } = await import("../src/newsletter/alertRules.js");
+  const { readFile } = await import("node:fs/promises");
+
+  const sub = subscribe({ email: "alerta@example.com", origem: "GRU" });
+  assert.equal(sub.ok, true);
+  const confirmed = confirm(sub.token);
+  assert.equal(confirmed.ok, true);
+  addAlertRule({ subscriberId: confirmed.subscriber.id, origem: "GRU", destino: "MCO", precoAlvoCentavos: 50000000 });
+
+  const result = await runMonitor({
+    routes: [{ origin: "GRU", destination: "MCO" }],
+    draftStatus: "publicada",
+    alertas: true,
+  });
+  assert.equal(result.ok, true);
+  assert.ok(result.alerts.queued >= 1, `esperado >=1, veio ${result.alerts.queued}`);
+  const fila = await readFile(path.join(dir, "alert_queue.jsonl"), "utf8");
+  assert.match(fila, /GRU/);
+  assert.doesNotMatch(fila, /alerta@example\.com/);
+});
+
+test("runMonitor com alertas:false nao enfileira", async (t) => {
+  const dir = await setup(t, async () => {
+    const deals = [1800, 1900, 2000, 2100, 2200, 2300].map((p, i) =>
+      apiDeal("GRU", "MCO", p, i)
+    );
+    return jsonResponse({ success: true, data: deals });
+  });
+  const { existsSync } = await import("node:fs");
+  const result = await runMonitor({
+    routes: [{ origin: "GRU", destination: "MCO" }],
+    alertas: false,
+  });
+  assert.equal(result.alerts.queued, 0);
+  assert.equal(existsSync(path.join(dir, "alert_queue.jsonl")), false);
 });

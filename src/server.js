@@ -15,6 +15,9 @@
 //                                    voo por rota (nao e uma oferta do
 //                                    catalogo); registra clique com id
 //                                    "voo:ORIGEM-DESTINO". Ver handleExitFlightHtml.
+//   GET  /saida/hotel?destino=&pagina= -> interstitial de saida para a busca
+//                                    de hospedagem (Hotellook); URL montada no
+//                                    servidor. Ver handleExitHotelHtml.
 //   POST /api/newsletter/subscribe   -> dispara double opt-in (LGPD)
 //   GET  /api/newsletter/confirm     -> confirma opt-in via token
 //   POST /api/newsletter/unsubscribe -> descadastro idempotente
@@ -52,6 +55,7 @@ import {
   renderResultsPage,
   renderMapPage,
   renderExitPage,
+  renderExitHotelPage,
   renderHelpPage,
   renderSalvosPage,
   renderCancelPage,
@@ -64,6 +68,10 @@ import {
   renderServerErrorPage,
   renderTodayPage,
   renderRegiaoPage,
+  renderRotasIndexPage,
+  renderRotaPage,
+  renderDestinosIndexPage,
+  renderDestinoPage,
   styleAssetPath,
   scriptAssetPath,
   pageStylesCss,
@@ -71,10 +79,19 @@ import {
   STYLE_TAG_RE,
 } from "./render/htmlRenderer.js";
 import { renderExitFlightPage, montarBuscaAviasales } from "./render/exitFlight.js";
+import {
+  buildHotellookSearchUrl,
+  normalizarDestinoHotel,
+  isHotellookUrl,
+  alvoHotel,
+} from "./render/exitHotel.js";
 import { OFFERS as CONTENT_OFFERS, GUIDES } from "./render/aondeContent.js";
+import { ROTAS_EVERGREEN, hrefRota } from "./render/rotasEvergreen.js";
+import { DESTINOS_EVERGREEN, hrefDestino } from "./render/destinosEvergreen.js";
 import { ofertaEncerrada, ofertasAtivas } from "./offerDeparture.js";
+import { aeroportoConhecido, origemValidaPara } from "./render/aeroportos.js";
 import { buscarVoosAoVivo } from "./flights/buscarVoos.js";
-import { pacoteDoDia, chaveDoDia } from "./daily/dailyPick.js";
+import { escolhaDoDia, pacoteDoDia, chaveDoDia } from "./daily/dailyPick.js";
 import { listRoutes } from "./store/priceHistory.js";
 import { resolveDataDir, ensureDir, storageStatus } from "./store/dataDir.js";
 import {
@@ -91,6 +108,8 @@ import {
   enviarConfirmacaoOptin,
   enviarConfirmacaoNovaRota,
 } from "./newsletter/optinMail.js";
+import { enviarEmail, suprimir } from "./newsletter/sender.js";
+import { buildWelcomeEmail } from "./newsletter/emailTemplates.js";
 import { validarConsulta } from "./flights/consulta.js";
 import { viagemAindaVale, offersParaEscolha } from "./offers/elegibilidade.js";
 import { catalogoDescoberta } from "./render/descoberta.js";
@@ -99,6 +118,19 @@ import { createInboundRateLimiter, clientIp } from "./inboundRateLimiter.js";
 import { httpCacheStats } from "./httpCache.js";
 import { estatisticasBuscaAoVivo } from "./flights/buscaAoVivoLimite.js";
 import { registrarEvento } from "./analytics/events.js";
+import {
+  paginaDoPedido,
+  parceiroDoUrl,
+  registrarCliqueAfiliado,
+  resumoSemanal,
+  rotaDoClique,
+  totalSemanaAtual,
+} from "./analytics/affiliateClicks.js";
+import { feedCurado, filtrarOfertasReais } from "./offers/emptyFeed.js";
+import { providerStatus } from "./flights/fareProviders.js";
+import { isSafeRedirectUrl, isSafeInternalPath } from "./security/redirect.js";
+
+export { isSafeRedirectUrl, isSafeInternalPath };
 
 let inboundAtual = null;
 
@@ -121,6 +153,8 @@ function securityHeaders() {
     "X-Content-Type-Options": "nosniff",
     "Referrer-Policy": "strict-origin-when-cross-origin",
     "X-Frame-Options": "SAMEORIGIN",
+    "Permissions-Policy": "camera=(), microphone=(), geolocation=(), payment=()",
+    "Cross-Origin-Opener-Policy": "same-origin",
     // script-src/style-src explicitos: sem eles nao havia restricao NENHUMA
     // sobre execucao de script — mais fraco que declarar 'unsafe-inline'. Hoje
     // nao ha XSS conhecido (foi atacado com payload real e seguraram), mas isto
@@ -138,6 +172,7 @@ function securityHeaders() {
       "object-src 'none'",
       "base-uri 'self'",
       "frame-ancestors 'self'",
+      "form-action 'self'",
     ].join("; "),
   };
 }
@@ -287,21 +322,6 @@ function sendJson(res, status, payload, extraHeaders) {
   res.end(body);
 }
 
-// Esquemas aceitos como destino de redirecionamento para o link do parceiro.
-// Bloqueia esquemas perigosos (ex.: "javascript:") caso um affiliate_url mal
-// formado ou adulterado chegue ate aqui — defesa em profundidade, o dado
-// tambem deveria ser validado na curadoria/entrada.
-const SAFE_REDIRECT_SCHEMES = new Set(["http:", "https:"]);
-
-function isSafeRedirectUrl(url) {
-  if (!url || typeof url !== "string") return false;
-  try {
-    return SAFE_REDIRECT_SCHEMES.has(new URL(url).protocol);
-  } catch {
-    return false;
-  }
-}
-
 /**
  * Le o corpo da requisicao e faz parse como JSON. Resolve para { ok, body } ou
  * { ok: false, error } (JSON invalido / corpo grande demais). Limite defensivo
@@ -349,17 +369,74 @@ function readJsonBody(req) {
   });
 }
 
-/** Registra um clique em data/clicks.jsonl (append, uma linha JSON por clique). */
-function recordClick(id, userAgent) {
+/** Registra um clique em data/clicks.jsonl (legado: id + timestamp, sem UA). */
+function recordClick(id) {
   const dir = resolveDataDir();
   ensureDir(dir);
   const line =
     JSON.stringify({
       id,
       timestamp: new Date().toISOString(),
-      userAgent: userAgent || null,
     }) + "\n";
   appendFileSync(path.join(dir, "clicks.jsonl"), line, "utf-8");
+}
+
+// Robos e pre-carregamentos nao sao cliques de pessoas. Desde que o menu/rodape
+// de TODA pagina aponta para /saida/hotel, um crawler que ignore rel=nofollow
+// inflaria a metrica norte em uma "saida" por pagina visitada. O User-Agent e
+// so consultado aqui, nunca gravado.
+const BOT_UA_RE =
+  /bot\b|bot\/|crawl|spider|slurp|facebookexternalhit|embedly|preview|lighthouse|headlesschrome|googleother|google-inspectiontool|google-extended|mediapartners-google|adsbot|apis-google|feedfetcher/i;
+export function pedidoAutomatico(req) {
+  const h = (req && req.headers) || {};
+  // Todos os cabecalhos de proposito juntos: "Sec-Purpose: preview" nao pode
+  // mascarar um "Purpose: prefetch" no mesmo pedido.
+  const proposito = [h["sec-purpose"], h.purpose, h["x-purpose"], h["x-moz"]]
+    .flat()
+    .filter((v) => typeof v === "string")
+    .join(" ")
+    .toLowerCase();
+  if (/prefetch|prerender|preview/.test(proposito)) return true;
+  const ua = typeof h["user-agent"] === "string" ? h["user-agent"] : "";
+  return BOT_UA_RE.test(ua);
+}
+
+/**
+ * Clique de afiliado: legado (clicks.jsonl) + metrica norte (affiliate_clicks.jsonl)
+ * com parceiro / rota / pagina. Sem IP nem User-Agent.
+ */
+function recordAffiliateClick({ id, partnerUrl, origem, destino, kind, req, url }) {
+  if (pedidoAutomatico(req)) return;
+  const alvo = id || "";
+  // Falha de disco (EACCES, ENOSPC, ...) nunca pode quebrar a saida da pessoa:
+  // o log e acessorio, a interstitial e o produto.
+  try {
+    recordClick(alvo);
+  } catch (err) {
+    console.warn("[aonde] clicks.jsonl indisponivel:", err && err.message);
+  }
+  try {
+    const partner = parceiroDoUrl(partnerUrl);
+    const route = rotaDoClique({ alvo, origem, destino });
+    const page = paginaDoPedido(req, url);
+    registrarCliqueAfiliado({ partner, route, page, alvo, kind: kind || "busca" });
+  } catch (err) {
+    console.warn("[aonde] clique afiliado:", err && err.message);
+  }
+}
+
+/**
+ * Registra uma saida (clique de afiliado + evento "saida" do funil). Robos,
+ * prefetch e HEAD nao registram nada. Nunca lanca.
+ */
+function registrarSaida(req, clique) {
+  if (req.method === "HEAD" || pedidoAutomatico(req)) return;
+  recordAffiliateClick({ ...clique, req });
+  try {
+    registrarEvento({ tipo: "saida", local: "saida", alvo: clique.id || "" });
+  } catch (err) {
+    console.warn("[aonde] saída sem evento:", err && err.message);
+  }
 }
 
 function handleHealth(res) {
@@ -391,12 +468,33 @@ function handleHealth(res) {
     });
     return;
   }
+  let feed = { empty: true, activeCount: 0, expiredCount: 0, reason: "sem-publicadas" };
+  try {
+    feed = feedCurado(listOffers({ status: "publicada" }), CONTENT_OFFERS, chaveDoDia(new Date()));
+  } catch (err) {
+    console.error("[aonde-affiliates] health: falha ao avaliar feed curado:", err && err.message);
+  }
+  const providers = providerStatus();
   sendJson(res, 200, {
     ok: true,
     config,
     storedRoutes,
     storedOffers,
     storage,
+    affiliateClicksThisWeek: totalSemanaAtual(),
+    farePipeline: {
+      monitorReady: providers.travelpayouts.canSearch,
+      liveSearchReady: providers.amadeus.canSearch,
+      affiliateLinksReady: providers.travelpayouts.canAffiliateLinks,
+      travelpayouts: providers.travelpayouts,
+      amadeus: providers.amadeus,
+    },
+    feed: {
+      empty: feed.empty,
+      activeCount: feed.activeCount,
+      expiredCount: feed.expiredCount,
+      reason: feed.reason,
+    },
     memoria: {
       cache: httpCacheStats(),
       inbound: inboundAtual ? inboundAtual.stats() : { baldes: 0, expurgos: 0, expirados: 0 },
@@ -450,7 +548,15 @@ function handleClick(req, res, id) {
     });
     return;
   }
-  recordClick(id, req.headers["user-agent"]);
+  recordAffiliateClick({
+    id,
+    partnerUrl: offer.affiliate_url,
+    origem: offer.origem,
+    destino: offer.destino,
+    kind: "oferta",
+    req,
+    url: new URL(req.url || "/", "http://localhost"),
+  });
   // O front decide redirecionar (contrato do handoff do produto): devolvemos a
   // URL de destino com status 200, sem emitir um 302 aqui.
   sendJson(res, 200, { redirect: offer.affiliate_url });
@@ -496,7 +602,23 @@ async function handleNewsletterSubscribe(req, res) {
     else sendJson(res, 400, { error: parsed.error });
     return;
   }
-  const { email, whatsapp, origem, destino, precoAlvoCentavos } = parsed.body || {};
+  const body = parsed.body || {};
+  const { email, whatsapp, origem, destino } = body;
+  // Formulario de /alertas manda preco em reais (UX); a API interna usa centavos.
+  let precoAlvoCentavos = body.precoAlvoCentavos;
+  if (
+    (precoAlvoCentavos === undefined || precoAlvoCentavos === null || precoAlvoCentavos === "") &&
+    body.precoAlvoReais !== undefined &&
+    body.precoAlvoReais !== null &&
+    String(body.precoAlvoReais).trim() !== ""
+  ) {
+    const reais = Number(String(body.precoAlvoReais).replace(",", "."));
+    if (Number.isFinite(reais) && reais > 0) {
+      precoAlvoCentavos = Math.round(reais * 100);
+    } else {
+      precoAlvoCentavos = body.precoAlvoReais; // deixa o store rejeitar com mensagem clara
+    }
+  }
   const newsletterContext = {
     email: typeof email === "string" ? email : "",
     origem: typeof origem === "string" ? origem : "GRU",
@@ -636,10 +758,41 @@ function handleConfirmRota(req, res, url) {
   sendJson(res, 200, { ok: true, message: "Rota confirmada. O alerta passa a valer para essa inscrição." });
 }
 
+function agendarEmailBoasVindas(subscriber) {
+  if (!envioDeEmailDisponivel() || !subscriber || !subscriber.email) return;
+  const base = String(getConfig().siteUrl || "").replace(/\/+$/, "");
+  const pending = subscriber.pending_alert || {};
+  try {
+    const { assunto, textoPlano, html } = buildWelcomeEmail({
+      email: subscriber.email,
+      origem: subscriber.origem_preferida,
+      destino: pending.destino || null,
+      precoAlvoCentavos: pending.preco_alvo_centavos || null,
+      unsubscribeUrl: `${base}/api/newsletter/unsubscribe?email=${encodeURIComponent(subscriber.email)}`,
+    });
+    // Fire-and-forget: a pagina de confirmacao nao espera a rede.
+    Promise.resolve(enviarEmail({ para: subscriber.email, assunto, textoPlano, html })).catch((err) => {
+      console.error(
+        "[aonde-affiliates] Falha ao enviar e-mail de boas-vindas:",
+        err && err.message
+      );
+    });
+  } catch (err) {
+    console.error(
+      "[aonde-affiliates] Não foi possível montar o e-mail de boas-vindas:",
+      err && err.message
+    );
+  }
+}
+
 function handleNewsletterConfirm(req, res, url) {
   const token = url.searchParams.get("token");
   const result = confirmNewsletter(token);
-  if (result.ok) activatePendingAlert(result.subscriber);
+  if (result.ok) {
+    // Boas-vindas ANTES de limpar pending_alert (o template usa destino/preço).
+    agendarEmailBoasVindas(result.subscriber);
+    activatePendingAlert(result.subscriber);
+  }
   // Este link e aberto no navegador (vindo do e-mail): quando o cliente aceita
   // HTML, devolvemos uma pagina de verdade; senao, mantemos o contrato JSON.
   const wantsHtml = (req.headers.accept || "").includes("text/html");
@@ -676,6 +829,13 @@ async function handleNewsletterUnsubscribe(req, res) {
     else sendJson(res, 400, { error: result.error });
     return;
   }
+  // Lista de supressao: garante que o worker nao tente reenviar mesmo se
+  // sobrar linha na fila. Idempotente; e-mail invalido ja foi rejeitado acima.
+  try {
+    if (typeof email === "string" && email.trim()) suprimir(email, "descadastro");
+  } catch {
+    /* nunca derruba o descadastro */
+  }
   // Idempotente e sem vazar existencia: sempre a mesma resposta.
   if (veioDeForm) {
     sendHtml(res, 200, renderNewsletterStatusPage({ ok: true, descadastrado: true }));
@@ -706,6 +866,15 @@ function editoriaisPublicas() {
   return CONTENT_OFFERS.filter((o) => ids.has(o.id));
 }
 
+/** A home so manda para /hoje quando a pagina tem o que mostrar. */
+function temEscolhaDoDia() {
+  try {
+    return escolhaDoDia(new Date(), { offers: offersParaEscolha(listOffers(), CONTENT_OFFERS) }).length > 0;
+  } catch {
+    return false;
+  }
+}
+
 function handleHome(res, url) {
   const busca = {};
   if (url) {
@@ -723,6 +892,7 @@ function handleHome(res, url) {
       busca,
       buscaAoVivo: hasAmadeusCredentials(),
       hoje: chaveDoDia(new Date()),
+      temEscolhaDoDia: temEscolhaDoDia(),
     })
   );
 }
@@ -732,7 +902,9 @@ function handleOffersHtml(res, url) {
   const q = url.searchParams.get("q") || "";
   const tipo = url.searchParams.get("tipo") || "";
   const hoje = chaveDoDia(new Date());
-  sendHtml(res, 200, renderOffersPage(publishedLiveOffers(), { origem, q, tipo, hoje, editoriais: editoriaisPublicas() }));
+  // Rede de seguranca: nunca envia ao renderer ofertas sem rota/preco reais.
+  const live = filtrarOfertasReais(publishedLiveOffers());
+  sendHtml(res, 200, renderOffersPage(live, { origem, q, tipo, hoje, editoriais: editoriaisPublicas() }));
 }
 
 // Ofertas semelhantes: mesmo `tipo`, exceto a propria, no maximo 3.
@@ -757,7 +929,7 @@ function handleOfferHtml(req, res, id) {
   const hoje = chaveDoDia(new Date());
   const { live, bloqueada } = ofertaPublica(req, id);
   if (bloqueada) {
-    sendHtml(res, 404, renderOffersPage(publishedLiveOffers(), { naoEncontrada: id, editoriais: editoriaisPublicas() }));
+    sendHtml(res, 404, renderOffersPage(publishedLiveOffers(), { naoEncontrada: id, hoje, editoriais: editoriaisPublicas() }));
     return;
   }
   if (live) {
@@ -784,7 +956,7 @@ function handleOfferHtml(req, res, id) {
     return;
   }
   // Nao encontrada: devolve o feed de ofertas com 404 (pagina util, nao um JSON seco).
-  sendHtml(res, 404, renderOffersPage(publishedLiveOffers(), { naoEncontrada: id, editoriais: editoriaisPublicas() }));
+  sendHtml(res, 404, renderOffersPage(publishedLiveOffers(), { naoEncontrada: id, hoje, editoriais: editoriaisPublicas() }));
 }
 
 function handleGuideHtml(res, id) {
@@ -800,7 +972,11 @@ function handleGuideHtml(res, id) {
     );
     return;
   }
-  sendHtml(res, 404, renderHomePage({ offers: publishedLiveOffers(), editoriais: editoriaisPublicas() }));
+  sendHtml(
+    res,
+    404,
+    renderHomePage({ offers: publishedLiveOffers(), editoriais: editoriaisPublicas(), hoje: chaveDoDia(new Date()) })
+  );
 }
 
 // Escolha do dia. `?dia=AAAA-MM-DD` serve para teste e preview; qualquer outra
@@ -937,7 +1113,7 @@ function handleOgImage(res, pathname) {
 }
 
 function handleRobots(res) {
-  const body = `User-agent: *\nAllow: /\nDisallow: /api/\nDisallow: /resultados\nSitemap: ${siteBaseUrl()}/sitemap.xml\n`;
+  const body = `User-agent: *\nAllow: /\nDisallow: /api/\nDisallow: /resultados\nDisallow: /saida/\nSitemap: ${siteBaseUrl()}/sitemap.xml\n`;
   sendText(res, 200, body);
 }
 
@@ -955,6 +1131,8 @@ function handleSitemap(res) {
     { loc: "/hoje", lastmod: hoje },
     { loc: "/ofertas" },
     { loc: "/guias" },
+    { loc: "/voos" },
+    { loc: "/destinos" },
     { loc: "/mapa" },
     { loc: "/ajuda" },
     { loc: "/cancelamentos" },
@@ -964,6 +1142,14 @@ function handleSitemap(res) {
   ];
   for (const id of Object.keys(GUIDES)) entradas.push({ loc: `/guias/${encodeURIComponent(id)}` });
   for (const hub of catalogoDescoberta().hubs) entradas.push({ loc: `/regioes/${hub.slug}` });
+  for (const rota of ROTAS_EVERGREEN) {
+    const path = hrefRota(rota.origem, rota.destino);
+    if (path) entradas.push({ loc: path });
+  }
+  for (const destino of DESTINOS_EVERGREEN) {
+    const path = hrefDestino(destino.id);
+    if (path) entradas.push({ loc: path });
+  }
   let ofertas = CONTENT_OFFERS;
   try {
     ofertas = offersParaEscolha(listOffers(), CONTENT_OFFERS);
@@ -1134,18 +1320,26 @@ async function handleResultsHtml(req, res, url) {
   );
 }
 
+// Canais aceitos em utm_source. A querystring e publica: valor fora da lista
+// nao entra no marker de afiliado.
+const CANAIS_UTM = new Set([
+  "wa", "whatsapp", "ig", "instagram", "fb", "facebook", "tiktok", "twitter", "x", "youtube",
+  "telegram", "google", "email", "newsletter", "digest", "alert",
+]);
+
 // Interstitial de saida: registra o clique e resolve o link do parceiro. Um
 // unico ponto que conserta o tracking e entrega a tela de transicao pos-clique.
 // Quando a oferta tem aviasalesUrl (campo novo), constroi o link tp.media NA
 // HORA usando TRAVELPAYOUTS_MARKER do env — nao armazena marker no codigo.
-// Preserva UTMs da querystring e os usa como sub_id do Travelpayouts.
+// O utm_source conhecido (CANAIS_UTM) entra no sub_id do Travelpayouts.
 // ORIGEM ALTERAVEL: quando ?origem= muda de GRU para outro IATA (ex.: REC),
 // reconstroi o aviasalesUrl com a nova origem, permitindo que pessoas de outros
 // estados reservem a mesma rota (BUE 12-19 set).
 function handleExitHtml(req, res, id, url) {
+  const hoje = chaveDoDia(new Date());
   const { live, bloqueada } = ofertaPublica(req, id);
   if (bloqueada) {
-    sendHtml(res, 404, renderOffersPage(publishedLiveOffers(), { naoEncontrada: id, editoriais: editoriaisPublicas() }));
+    sendHtml(res, 404, renderOffersPage(publishedLiveOffers(), { naoEncontrada: id, hoje, editoriais: editoriaisPublicas() }));
     return;
   }
   const offer = live || CONTENT_OFFERS.find((o) => o.id === id);
@@ -1154,27 +1348,33 @@ function handleExitHtml(req, res, id, url) {
     return;
   }
   
-  // Extrai UTMs da querystring para tracking.
-  const utmSource = url.searchParams.get("utm_source") || "";
-  const utmMedium = url.searchParams.get("utm_medium") || "";
-  const utmCampaign = url.searchParams.get("utm_campaign") || "";
+  const utmPedido = (url.searchParams.get("utm_source") || "").toLowerCase();
+  const utmSource = CANAIS_UTM.has(utmPedido) ? utmPedido : "";
   
   // Origem alteravel: permite que quem nao e de GRU reserve a mesma rota.
-  const origemAlternativa = url.searchParams.get("origem") || "";
+  const origemPedida = url.searchParams.get("origem") || "";
+  // Preenchida so quando a busca do parceiro muda mesmo de origem; e o que vai
+  // para o marker e para a metrica.
+  let origemTrocada = "";
   
   // Constroi tp.media URL a partir de aviasalesUrl + marker do env.
   let affiliateUrl = live ? live.affiliate_url : offer.affiliateUrl || offer.affiliate_url;
   let aviasalesUrl = offer.aviasalesUrl;
   
   // Se origem foi alterada E a oferta tem aviasalesUrl, reconstroi a URL.
-  if (origemAlternativa && aviasalesUrl && /^[A-Z]{3}$/.test(origemAlternativa.toUpperCase())) {
-    const novaOrigem = origemAlternativa.toUpperCase();
+  // Origem desconhecida (ZZZ) ou igual ao destino e ignorada: fica a da oferta.
+  if (aviasalesUrl && IATA_RE.test(origemPedida) && origemValidaPara(origemPedida, offer.destino)) {
+    const novaOrigem = origemPedida.toUpperCase();
     const origemOriginal = (offer.origem || "GRU").toUpperCase();
     // Troca a origem na URL do Aviasales: GRU1209BUE19091 -> REC1209BUE19091
-    aviasalesUrl = aviasalesUrl.replace(
+    const urlTrocada = aviasalesUrl.replace(
       new RegExp(`/${origemOriginal}(\\d{4})`, "g"),
       `/${novaOrigem}$1`
     );
+    if (urlTrocada !== aviasalesUrl) {
+      aviasalesUrl = urlTrocada;
+      origemTrocada = novaOrigem;
+    }
   }
   
   if (aviasalesUrl) {
@@ -1182,13 +1382,13 @@ function handleExitHtml(req, res, id, url) {
     if (!marker) {
       // SEM MARKER: nao ha como rastrear a comissao. Em vez de mostrar um botao
       // que nao funciona ou enviar a pessoa para HTTP 409, devolvemos 200 com
-      // uma pagina honesta que explica a limitacao (o renderer trata quando
-      // affiliateUrl === null, mostrando o card da oferta sem link de reserva).
-      sendHtml(res, 200, renderOfferPage(offer, { noindex: true }), NOINDEX_HEADERS);
+      // uma pagina honesta que explica a limitacao: o card da oferta com um
+      // aviso no lugar do botao de reserva.
+      sendHtml(res, 200, renderOfferPage(offer, { noindex: true, linkIndisponivel: true }), NOINDEX_HEADERS);
       return;
     }
     // sub_id para Travelpayouts: {utm_source}_{offer_id}_{origem}, e.g. "wa_gru-eze_rec"
-    const origemSuffix = origemAlternativa ? `_${origemAlternativa.toLowerCase()}` : "";
+    const origemSuffix = origemTrocada ? `_${origemTrocada.toLowerCase()}` : "";
     const subId = utmSource ? `${utmSource}_${id}${origemSuffix}` : `${id}${origemSuffix}`;
     // Monta tp.media: https://tp.media/r?marker={marker}.{subId}&p=4114&u={aviasalesUrl}
     const markerWithSubId = `${marker}.${subId}`;
@@ -1204,17 +1404,17 @@ function handleExitHtml(req, res, id, url) {
   // "javascript:" etc.): nao ha para onde mandar com seguranca; devolve o
   // detalhe da oferta.
   if (!affiliateUrl || !isSafeRedirectUrl(affiliateUrl)) {
-    sendHtml(res, 409, renderOfferPage(offer, { noindex: true }), NOINDEX_HEADERS);
+    sendHtml(res, 409, renderOfferPage(offer, { noindex: true, linkIndisponivel: true }), NOINDEX_HEADERS);
     return;
   }
-  if (req.method !== "HEAD") {
-    recordClick(id, req.headers["user-agent"]);
-    try {
-      registrarEvento({ tipo: "saida", local: "saida", alvo: id });
-    } catch (err) {
-      console.error("[aonde] saída sem evento:", err && err.message);
-    }
-  }
+  registrarSaida(req, {
+    id,
+    partnerUrl: affiliateUrl,
+    origem: origemTrocada || offer.origem,
+    destino: offer.destino,
+    kind: "oferta",
+    url,
+  });
   sendHtml(res, 200, renderExitPage(offer, { affiliateUrl }), NOINDEX_HEADERS);
 }
 
@@ -1240,6 +1440,17 @@ function handleExitFlightHtml(req, res, url) {
   }
   const origem = origemRaw.toUpperCase();
   const destino = destinoRaw.toUpperCase();
+  // Aqui nao ha oferta com origem canonica para onde voltar: recusa.
+  // Mesma cidade (GRU/CGH, EZE/BUE) tambem nao e uma rota.
+  if (!origemValidaPara(origem, destino)) {
+    sendJson(res, 400, {
+      error:
+        aeroportoConhecido(origem) || origem === destino
+          ? "Origem e destino precisam ser aeroportos (IATA) de cidades diferentes."
+          : `Origem desconhecida: "${origem}". Use o código IATA de um aeroporto, ex.: GRU.`,
+    });
+    return;
+  }
   const parametro = (chave) => {
     const valor = url.searchParams.get(chave);
     return valor === null ? undefined : valor;
@@ -1262,7 +1473,14 @@ function handleExitFlightHtml(req, res, url) {
   // Mesmo log dos outros cliques (data/clicks.jsonl) — identificador
   // "voo:ORIGEM-DESTINO" deixa claro, na curadoria, que e clique de busca por
   // rota (e nao clique numa oferta com id do catalogo).
-  if (req.method !== "HEAD") recordClick(`voo:${origem}-${destino}`, req.headers["user-agent"]);
+  registrarSaida(req, {
+    id: `voo:${origem}-${destino}`,
+    partnerUrl: searchUrl,
+    origem,
+    destino,
+    kind: "busca",
+    url,
+  });
   sendHtml(
     res,
     200,
@@ -1274,6 +1492,23 @@ function handleExitFlightHtml(req, res, url) {
       avisoPax: busca.aviso,
     })
   );
+}
+
+// Interstitial de saida para a busca de HOSPEDAGEM (Hotellook). Antes os links
+// "Hotéis"/"Ver hospedagem" iam direto ao parceiro e o clique nao era contado
+// na metrica norte. A URL do parceiro e montada AQUI (buildHotellookSearchUrl),
+// nunca lida da querystring: ?destino= so vira o parametro destination= e,
+// se invalido, cai na busca generica. Sem open redirect.
+function handleExitHotelHtml(req, res, url) {
+  const destino = normalizarDestinoHotel(url.searchParams.get("destino") || "");
+  const searchUrl = buildHotellookSearchUrl(destino);
+  // Teto de seguranca: so https://search.hotellook.com/ sai daqui.
+  if (!isHotellookUrl(searchUrl) || !isSafeRedirectUrl(searchUrl)) {
+    sendJson(res, 409, { error: "Não foi possível montar o link de busca de hospedagem." });
+    return;
+  }
+  registrarSaida(req, { id: alvoHotel(destino), partnerUrl: searchUrl, kind: "busca", url });
+  sendHtml(res, 200, renderExitHotelPage({ destino, searchUrl }), NOINDEX_HEADERS);
 }
 
 /**
@@ -1333,6 +1568,11 @@ export function createServer() {
         return;
       }
 
+      if (method === "GET" && pathname === "/api/metricas/cliques") {
+        // Agregados semanais (parceiro / rota / pagina). Sem PII.
+        sendJson(res, 200, { ok: true, ...resumoSemanal() });
+        return;
+      }
       if (method === "GET" && pathname === "/api/health") {
         handleHealth(res);
         return;
@@ -1406,6 +1646,34 @@ export function createServer() {
         );
         return;
       }
+      if (publicRead && pathname === "/voos") {
+        sendHtml(res, 200, renderRotasIndexPage({ intencao: url.searchParams.get("intencao") || "" }));
+        return;
+      }
+      const vooRotaMatch = pathname.match(/^\/voos\/([a-z]{3}-[a-z]{3})$/);
+      if (publicRead && vooRotaMatch) {
+        const html = renderRotaPage(vooRotaMatch[1]);
+        if (!html) {
+          sendHtml(res, 404, renderNotFoundPage({ caminho: pathname }));
+          return;
+        }
+        sendHtml(res, 200, html);
+        return;
+      }
+      if (publicRead && pathname === "/destinos") {
+        sendHtml(res, 200, renderDestinosIndexPage());
+        return;
+      }
+      const destinoMatch = pathname.match(/^\/destinos\/([a-z0-9-]+)$/);
+      if (publicRead && destinoMatch) {
+        const html = renderDestinoPage(destinoMatch[1]);
+        if (!html) {
+          sendHtml(res, 404, renderNotFoundPage({ caminho: pathname }));
+          return;
+        }
+        sendHtml(res, 200, html);
+        return;
+      }
       const regiaoMatch = pathname.match(/^\/regioes\/([^/]+)$/);
       if (publicRead && regiaoMatch) {
         const html = renderRegiaoPage(decodeURIComponent(regiaoMatch[1]));
@@ -1442,8 +1710,23 @@ export function createServer() {
       }
       // Precisa vir ANTES do match generico /saida/:id logo abaixo, senao
       // "/saida/voo" seria interpretado como id="voo" (oferta inexistente).
+      // Saida explicita de oferta: /saida/oferta/<id>. E o link usado para
+      // ofertas cujo id colide com as saidas de busca ("voo", "hotel") — ver
+      // src/render/saidaOferta.js. /saida/hotel e /saida/voo seguem sempre
+      // sendo as buscas (o menu "Hotéis" de /ofertas/hotel tambem gera
+      // /saida/hotel?pagina=%2Fofertas%2Fhotel, entao nao da para adivinhar).
+      const exitOfertaMatch = pathname.match(/^\/saida\/oferta\/([^/]+)$/);
+      if (publicRead && exitOfertaMatch) {
+        handleExitHtml(req, res, decodeURIComponent(exitOfertaMatch[1]), url);
+        return;
+      }
       if (publicRead && pathname === "/saida/voo") {
         handleExitFlightHtml(req, res, url);
+        return;
+      }
+      // Idem para "/saida/hotel" (hospedagem no Hotellook).
+      if (publicRead && pathname === "/saida/hotel") {
+        handleExitHotelHtml(req, res, url);
         return;
       }
       const exitMatch = pathname.match(/^\/saida\/([^/]+)$/);

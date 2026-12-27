@@ -1,3 +1,5 @@
+> **AVISO:** handoff histórico (Nest/FastAPI/Postgres). O produto em produção neste repositório é `node:http` zero-dep (`src/server.js`). Não use este documento como especificação atual.
+
 # Handoff: Backend do Aonde (aonde.com.br)
 
 ## Overview

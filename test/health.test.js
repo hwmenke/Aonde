@@ -12,6 +12,9 @@ import { validateConfig as validateConfigFromIndex } from "../src/index.js";
 const ENV_KEYS = [
   "TRAVELPAYOUTS_TOKEN",
   "TRAVELPAYOUTS_MARKER",
+  "AMADEUS_CLIENT_ID",
+  "AMADEUS_CLIENT_SECRET",
+  "AMADEUS_ENV",
   "AWIN_API_TOKEN",
   "AWIN_PUBLISHER_ID",
   "AWIN_ADVERTISER_ID_DECOLAR",
@@ -45,8 +48,10 @@ test("nada configurado: todos os parceiros em notConfigured", () => {
   assert.deepEqual(result.partial, []);
   assert.deepEqual(
     result.notConfigured.sort(),
-    ["awin", "hurb", "passagens-promo", "travelpayouts"]
+    ["amadeus", "awin", "hurb", "passagens-promo", "travelpayouts"]
   );
+  assert.equal(result.farePipeline.monitorReady, false);
+  assert.equal(result.farePipeline.liveSearchReady, false);
 
   assert.equal(result.partners.travelpayouts.ready, false);
   assert.deepEqual(result.partners.travelpayouts.missing, [
@@ -92,6 +97,20 @@ test("travelpayouts com marker + token: ready", () => {
   const tp = result.partners.travelpayouts;
   assert.equal(tp.ready, true);
   assert.deepEqual(tp.missing, []);
+  assert.equal(result.farePipeline.monitorReady, true);
+  assert.equal(result.farePipeline.affiliateLinksReady, true);
+});
+
+test("amadeus com client id + secret: ready e liveSearchReady", () => {
+  process.env.AMADEUS_CLIENT_ID = "id";
+  process.env.AMADEUS_CLIENT_SECRET = "secret";
+
+  const result = validateConfig();
+
+  assert.ok(result.ready.includes("amadeus"));
+  assert.equal(result.partners.amadeus.ready, true);
+  assert.equal(result.farePipeline.liveSearchReady, true);
+  assert.equal(result.farePipeline.monitorReady, false);
 });
 
 test("awin completo (token + publisher + advertiser): ready", () => {

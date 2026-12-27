@@ -6,7 +6,7 @@
 
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, readFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 
@@ -107,7 +107,9 @@ test("GET /saida/gru-eze: clique registrado em clicks.jsonl", async (t) => {
   
   const line = JSON.parse(readFileSync(clicksPath, "utf-8").trim());
   assert.equal(line.id, "gru-eze", "id do clique deve ser gru-eze");
-  assert.equal(line.userAgent, "clique-test/2.0");
+  assert.equal(line.userAgent, undefined, "UA nao e gravado (privacidade)");
+  const aff = JSON.parse((await readFile(path.join(dir, "affiliate_clicks.jsonl"), "utf8")).trim().split("\n").at(-1));
+  assert.equal(aff.partner, "aviasales");
   assert.ok(line.timestamp);
 });
 

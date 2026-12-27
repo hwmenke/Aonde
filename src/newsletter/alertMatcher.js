@@ -21,22 +21,24 @@ import { appendFileSync, readFileSync } from "node:fs";
 import { resolveDataDir, ensureDir } from "../store/dataDir.js";
 import { listSubscribers, hashEmail } from "./subscriberStore.js";
 import { listAlertRules } from "./alertRules.js";
+import { ofertaPodeSerEnviada } from "../offers/elegibilidade.js";
 
 /**
  * Casa um conjunto de ofertas/regras. Puro e testavel.
  *
  * Uma regra casa uma oferta quando:
+ *   - a oferta esta publicada, no ar (ida e validade) e em BRL (ofertaPodeSerEnviada)
  *   - offer.origem === rule.origem (IATA, case-insensitive)
  *   - rule.destino ausente OU igual a offer.destino
  *   - rule.preco_alvo_centavos ausente OU offer.preco_centavos <= alvo
  *   - o assinante dono da regra esta confirmado e NAO descadastrado
  *
  * @param {{origem: string, destino: string, preco_centavos: number, id?: string}} offer
- * @param {{rules: object[], subscribers: object[]}} ctx
+ * @param {{rules: object[], subscribers: object[], agora?: Date|number}} ctx
  * @returns {Array<{rule: object, subscriber: object, canal: string}>}
  */
-export function matchAlerts(offer, { rules = [], subscribers = [] } = {}) {
-  if (!offer) return [];
+export function matchAlerts(offer, { rules = [], subscribers = [], agora = new Date() } = {}) {
+  if (!offer || !ofertaPodeSerEnviada(offer, agora)) return [];
 
   const offerOrigem = String(offer.origem || "").toUpperCase();
   const offerDestino = String(offer.destino || "").toUpperCase();
@@ -105,6 +107,25 @@ function queueFile() {
   return path.join(resolveDataDir(), "alert_queue.jsonl");
 }
 
+/** Arquivo com o resultado de cada linha da fila, gravado pelo worker. */
+export function arquivoEstados() {
+  return path.join(resolveDataDir(), "alert_queue.states.json");
+}
+
+export function lerEstados() {
+  try {
+    const data = JSON.parse(readFileSync(arquivoEstados(), "utf-8"));
+    return data && typeof data === "object" && !Array.isArray(data) ? data : {};
+  } catch {
+    return {};
+  }
+}
+
+/** Chave da linha nos estados: o id do item ou, em linha antiga, a posicao dela. */
+export function chaveDaLinha(item, indice) {
+  return item && item.id ? String(item.id) : `linha:${indice}`;
+}
+
 /**
  * Casa as ofertas contra os stores de regras+assinantes e enfileira as
  * notificacoes resultantes em data/alert_queue.jsonl (uma linha JSON por
@@ -116,27 +137,36 @@ function queueFile() {
 /** Janela padrao de silencio por (assinante, rota): 24h. */
 export const COOLDOWN_PADRAO_MS = 24 * 60 * 60 * 1000;
 
+// Linhas que o worker encerrou SEM entregar nada: puladas no envio (preco subiu,
+// oferta vencida...), modo registro e recusa definitiva do provedor.
+const ESTADOS_SEM_ENTREGA = new Set(["pulado", "registro", "falha"]);
+
 /**
  * Le a fila ja gravada e devolve, por chave (assinante+rota+canal), o instante
- * do ultimo envio. Usada para nao notificar a mesma pessoa sobre a mesma rota
- * varias vezes no mesmo dia.
+ * do ultimo alerta entregue ou ainda pendente. Usada para nao notificar a mesma
+ * pessoa sobre a mesma rota varias vezes no mesmo dia. O que terminou sem entrega
+ * nao conta: um alerta que ninguem recebeu nao pode calar o proximo.
  *
- * A fila e a fonte da verdade porque e o unico registro persistente do que ja
- * saiu. Fila ilegivel ou inexistente => mapa vazio: na duvida a gente NAO
- * bloqueia um alerta legitimo (perder um aviso e pior que repetir um).
+ * A fila, com os estados do worker, e a fonte da verdade porque e o unico
+ * registro persistente do que ja saiu. Fila ilegivel ou inexistente => mapa
+ * vazio: na duvida a gente NAO bloqueia um alerta legitimo (perder um aviso e
+ * pior que repetir um).
  */
 function ultimosEnvios() {
   const mapa = new Map();
   try {
-    const txt = readFileSync(queueFile(), "utf-8");
-    for (const linha of txt.split("\n")) {
-      if (!linha.trim()) continue;
+    const estados = lerEstados();
+    const linhas = readFileSync(queueFile(), "utf-8")
+      .split("\n")
+      .filter((l) => l.trim());
+    for (const [indice, linha] of linhas.entries()) {
       let item;
       try {
         item = JSON.parse(linha);
       } catch {
         continue; // linha corrompida nao invalida o resto da fila
       }
+      if (ESTADOS_SEM_ENTREGA.has(estados[chaveDaLinha(item, indice)])) continue;
       const chave = `${item.subscriberEmailHash}|${item.offerRoute}|${item.canal}`;
       const t = Date.parse(item.queuedAt || "");
       if (!Number.isFinite(t)) continue;
@@ -170,7 +200,7 @@ export function dispatchAlerts(offers = [], { cooldownMs = COOLDOWN_PADRAO_MS, a
   let suprimidos = 0;
 
   for (const offer of list) {
-    const matches = matchAlerts(offer, { rules, subscribers });
+    const matches = matchAlerts(offer, { rules, subscribers, agora });
     for (const { subscriber, canal } of matches) {
       const rota = `${String(offer.origem || "").toUpperCase()}-${String(offer.destino || "").toUpperCase()}`;
       const chave = `${hashEmail(subscriber.email)}|${rota}|${canal}`;

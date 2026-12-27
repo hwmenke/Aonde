@@ -1,3 +1,5 @@
+> **AVISO (dez/2026):** este arquivo ficou defasado. Hoje ofertas sem wrap usam `/saida/voo` (busca no parceiro) em vez de HTTP 409; o número de achados ativos muda com as datas; veja `verify.md` e o README. O texto abaixo permanece como histórico de handoff.
+
 # O que falta, e como concluir
 
 Isto é o que **não consigo fazer daqui** — cada item depende de credencial,

@@ -8,6 +8,10 @@ import http from "node:http";
 import { gunzipSync, brotliDecompressSync } from "node:zlib";
 
 import { createServer } from "../src/server.js";
+import { fixaRelogio } from "../scripts/test-support/relogio.js";
+
+// 9 out 2026: gru-fln, gru-eze e for-ssa ja embarcaram; gig-ssa e gru-mco seguem no ar.
+const DIA_DO_TESTE = "2026-10-09";
 
 let server;
 let base;
@@ -89,7 +93,8 @@ test("GET /guias/:id invalido responde 404 em HTML", async () => {
   assert.ok(isHtmlDoc(r), "404 ainda e uma pagina util");
 });
 
-test("GET /robots.txt e /sitemap.xml para SEO", async () => {
+test("GET /robots.txt e /sitemap.xml para SEO", async (t) => {
+  fixaRelogio(t, DIA_DO_TESTE);
   const robots = await get("/robots.txt");
   assert.equal(robots.status, 200);
   assert.ok(robots.type.includes("text/plain"));

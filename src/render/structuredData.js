@@ -313,3 +313,128 @@ function idaAindaVale(vm) {
   if (typeof ida !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(ida)) return true;
   return ida >= diaReferencia(vm);
 }
+
+// ---------------------------------------------------------------------------
+// Pagina de rota evergreen (/voos/gru-mco) — sem Offer/Product (nao ha preco).
+// ---------------------------------------------------------------------------
+
+/** FAQ honesto: deixa claro que o preco esta no parceiro. */
+export function buildRotaFaq(rota) {
+  if (!rota || !rota.origem || !rota.destino) return null;
+  const de = rota.de || rota.origem;
+  const para = rota.para || rota.destino;
+  return {
+    "@context": "https://schema.org",
+    "@type": "FAQPage",
+    mainEntity: [
+      {
+        "@type": "Question",
+        name: `O Aonde mostra o preço da passagem ${de} → ${para}?`,
+        acceptedAnswer: {
+          "@type": "Answer",
+          text:
+            "Nesta página, não. O botão abre a busca atual no Aviasales (parceiro). O preço que você vê lá é o do momento da consulta — o Aonde não inventa tarifa nesta página.",
+        },
+      },
+      {
+        "@type": "Question",
+        name: "O Aonde ganha comissão se eu comprar?",
+        acceptedAnswer: {
+          "@type": "Answer",
+          text:
+            "Sim, quando a compra passa pelo link do parceiro. Não há custo extra para você. Isso ajuda a manter o site no ar.",
+        },
+      },
+    ],
+  };
+}
+
+/** WebPage + aeroportos, sem AggregateOffer nem preco. */
+export function buildRotaWebPage({ name, description, url, origem, destino }) {
+  if (!name || !url || !origem || !destino) return null;
+  return {
+    "@context": "https://schema.org",
+    "@type": "WebPage",
+    name,
+    description: description || undefined,
+    url: absUrl(url),
+    isPartOf: { "@id": `${SITE_URL}/#website` },
+    about: {
+      "@type": "Flight",
+      departureAirport: { "@type": "Airport", iataCode: String(origem).toUpperCase() },
+      arrivalAirport: { "@type": "Airport", iataCode: String(destino).toUpperCase() },
+    },
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Pagina de destino evergreen (/destinos/orlando) — sem Offer/Product.
+// ---------------------------------------------------------------------------
+
+/** FAQ honesto do destino: quando ir / visto / preco no parceiro. */
+export function buildDestinoFaq(destino) {
+  if (!destino || !destino.nome) return null;
+  const nome = destino.nome;
+  const entrada = destino.entrada && destino.entrada.texto ? String(destino.entrada.texto) : "";
+  return {
+    "@context": "https://schema.org",
+    "@type": "FAQPage",
+    mainEntity: [
+      {
+        "@type": "Question",
+        name: `Quando ir a ${nome}?`,
+        acceptedAnswer: {
+          "@type": "Answer",
+          text:
+            destino.quandoIr ||
+            `A melhor época depende do que você quer fazer em ${nome}. Confira a seção "Quando ir" nesta página e as fontes oficiais do destino.`,
+        },
+      },
+      {
+        "@type": "Question",
+        name: `O Aonde mostra o preço da passagem para ${nome}?`,
+        acceptedAnswer: {
+          "@type": "Answer",
+          text:
+            "Nesta página, não. Os links abrem a rota no Aonde ou a busca atual no Aviasales (parceiro). O preço é o do momento da consulta — o Aonde não inventa tarifa aqui.",
+        },
+      },
+      ...(entrada
+        ? [
+            {
+              "@type": "Question",
+              name: `Brasileiro precisa de visto para ${nome}?`,
+              acceptedAnswer: { "@type": "Answer", text: entrada },
+            },
+          ]
+        : []),
+    ],
+  };
+}
+
+/** TouristDestination + WebPage, sem preco. */
+export function buildDestinoWebPage({ name, description, url, iatas }) {
+  if (!name || !url) return null;
+  const codes = (Array.isArray(iatas) ? iatas : []).filter(Boolean).map((c) => String(c).toUpperCase());
+  const page = {
+    "@context": "https://schema.org",
+    "@type": "WebPage",
+    name,
+    description: description || undefined,
+    url: absUrl(url),
+    isPartOf: { "@id": `${SITE_URL}/#website` },
+    about: {
+      "@type": "TouristDestination",
+      name,
+      ...(codes.length
+        ? {
+            containsPlace: codes.map((code) => ({
+              "@type": "Airport",
+              iataCode: code,
+            })),
+          }
+        : {}),
+    },
+  };
+  return page;
+}

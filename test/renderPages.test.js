@@ -70,7 +70,7 @@ test("renderOfferPage de oferta AO VIVO leva ao interstitial /saida (com trackin
     datas_sugeridas: "12–24 out", affiliate_url: "https://tp.media/r?p=gru-rec", status: "publicada",
   };
   const html = renderOfferPage(live, {});
-  assert.ok(html.includes('href="/saida/gru-rec"'), "CTA passa pela página de saída");
+  assert.match(html, /href="\/saida\/gru-rec\?pagina=%2Fofertas%2Fgru-rec"/, "CTA passa pela página de saída com pagina=");
   // O buy-box nao afirma mais "12x sem juros" como se fosse condicao do Aonde.
   // Quem processa o pagamento e sempre o parceiro — o proprio FAQ diz isso.
   assert.match(html, /Parcelamento e desconto no Pix variam conforme o parceiro/, "condicao de pagamento atribuida ao parceiro");
@@ -132,7 +132,8 @@ test("renderGuidePage tem a seção 'Onde ficar' com a base e CTA de hospedagem"
   const html = renderGuidePage("salvador");
   assert.ok(html.includes("Onde ficar"), "seção de hospedagem");
   assert.ok(html.includes("Ver hospedagem em"), "CTA de hospedagem");
-  assert.ok(/href="https:\/\/search\.hotellook\.com/.test(html), "busca de hospedagem no parceiro");
+  assert.ok(/href="\/saida\/hotel\?destino=Salvador&amp;pagina=%2Fguias%2Fsalvador"/.test(html), "busca de hospedagem passa pela saida rastreada");
+  assert.ok(!/href="https:\/\/search\.hotellook\.com/.test(html), "nenhum link direto ao Hotellook");
   // usa a 'Base do roteiro' do meta do guia (Salvador: Barra ou Rio Vermelho)
   assert.ok(html.includes("Barra ou Rio Vermelho"), "cita a base do roteiro");
 });
@@ -176,7 +177,7 @@ test("renderResultsPage monta a lista de voos com melhor preco e Pix", () => {
   const html = renderResultsPage();
   assert.ok(isDoc(html), "documento completo");
   assert.ok(html.includes("voos de exemplo"), "contador de voos");
-  assert.ok(html.includes("MELHOR PREÇO"), "destaque do melhor preço");
+  assert.ok(html.includes("EXEMPLO MAIS BARATO"), "destaque do menor preço, sem chamar exemplo de oferta");
   assert.ok(html.includes("Filtrar resultados"), "sidebar de filtros");
   // O banner nao promete mais "5% de desconto" como fato: quem decide o
   // desconto do Pix e o parceiro, nao o Aonde. O que precisa continuar la e a

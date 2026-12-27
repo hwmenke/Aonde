@@ -57,6 +57,13 @@ test("GET /api/health responde config + contagens", async (t) => {
   assert.ok(Array.isArray(body.config.ready));
   assert.equal(body.storedOffers, 1);
   assert.equal(typeof body.storedRoutes, "number");
+  assert.ok(body.farePipeline);
+  assert.equal(typeof body.farePipeline.monitorReady, "boolean");
+  assert.equal(typeof body.farePipeline.liveSearchReady, "boolean");
+  assert.ok(body.feed);
+  assert.equal(typeof body.feed.empty, "boolean");
+  assert.equal(typeof body.feed.activeCount, "number");
+  assert.ok(body.config.partners.amadeus);
 });
 
 test("GET /api/offers público lista SÓ publicadas (rascunho não vaza)", async (t) => {
@@ -125,7 +132,7 @@ test("POST /api/offers/:id/click registra o clique e devolve redirect", async (t
   const content = await readFile(clicksPath, "utf-8");
   const line = JSON.parse(content.trim());
   assert.equal(line.id, "gru-lis");
-  assert.equal(line.userAgent, "test-agent/1.0");
+  assert.equal(line.userAgent, undefined, "UA nao e gravado (privacidade)");
   assert.ok(line.timestamp);
 });
 
