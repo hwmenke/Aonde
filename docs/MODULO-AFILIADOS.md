@@ -853,7 +853,9 @@ curl -X POST http://localhost:3333/api/newsletter/unsubscribe \
 
 Uma regra de alerta casa uma oferta quando: `origem` igual, `destino` ausente
 **ou** igual, e `precoAlvoCentavos` ausente **ou** `preco_centavos <= alvo` — e
-o assinante está confirmado e não descadastrado. Use `matchAlerts(offer, { rules, subscribers })`
+o assinante está confirmado e não descadastrado. A oferta também precisa estar
+publicada, com ida e validade em dia e preço em BRL (rascunho nunca gera alerta);
+o worker confere isso de novo antes de enviar. Use `matchAlerts(offer, { rules, subscribers })`
 (função **pura**, testável) ou `dispatchAlerts(offers)` (carrega os stores, casa
 tudo e enfileira as notificações).
 

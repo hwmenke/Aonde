@@ -10,6 +10,8 @@
 // codigo desconhecido, e quem chama degrada para o codigo puro — nunca inventa
 // nome de cidade.
 
+import { BRAZILIAN_AIRPORTS } from "../offerAdapter.js";
+
 export const AEROPORTOS = {
   // Brasil — origens
   GRU: "São Paulo",
@@ -192,4 +194,22 @@ export function resolveAeroporto(entrada) {
   }
 
   return null;
+}
+
+/** O codigo e de um aeroporto que o site conhece (com ou sem nome de cidade)? */
+export function aeroportoConhecido(iata) {
+  const code = String(iata || "").trim().toUpperCase();
+  return Object.hasOwn(AEROPORTOS, code) || BRAZILIAN_AIRPORTS.has(code);
+}
+
+/**
+ * Da para sair de `origem` rumo a `destino`? A origem precisa ser conhecida e
+ * nao pode ser o destino nem outro aeroporto da mesma cidade (EZE/BUE, GRU/CGH).
+ */
+export function origemValidaPara(origem, destino) {
+  const de = String(origem || "").trim().toUpperCase();
+  const para = String(destino || "").trim().toUpperCase();
+  if (!aeroportoConhecido(de) || de === para) return false;
+  const cidade = cidadeDoIata(de);
+  return !cidade || cidade !== cidadeDoIata(para);
 }

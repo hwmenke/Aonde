@@ -18,6 +18,7 @@ import { detectFareError } from "./fareError.js";
 import { upsert } from "./store/offersStore.js";
 import { dispatchAlerts } from "./newsletter/alertMatcher.js";
 import { camposDeStaleness } from "./flights/staleness.js";
+import { ofertaPodeSerEnviada } from "./offers/elegibilidade.js";
 
 function logMonitor(level, msg, extra) {
   const line = {
@@ -200,6 +201,7 @@ export async function runMonitor(options = {}) {
       }
 
       const offer = toOffer(best, { mediaCentavos, status: draftStatus });
+      if (!offer.moeda) offer.moeda = String(currency).toUpperCase();
 
       // Staleness: marca quando a tarifa foi vista (foundAt do deal ou agora).
       const st = camposDeStaleness(best.visto_em || best.foundAt || search.fetchedAt, {
@@ -265,12 +267,14 @@ export async function runMonitor(options = {}) {
   const finishedAt = new Date().toISOString();
   const ok = Object.values(perRoute).some((r) => r.ok);
 
-  // Fecha o ciclo do alerta: ofertas que o monitor acabou de achar entram na
-  // fila (hash do e-mail, sem PII). O envio real fica com scripts/enviar-alertas.js.
+  // Fecha o ciclo do alerta: so ofertas publicadas, no ar e em reais entram na
+  // fila (hash do e-mail, sem PII). Rascunho espera a curadoria: o link do alerta
+  // daria 404. O envio real fica com scripts/enviar-alertas.js.
+  const publicadas = offers.filter((o) => o.status === "publicada" && ofertaPodeSerEnviada(o));
   let alerts = { ok: true, queued: 0, items: [] };
-  if (alertas && offers.length) {
+  if (alertas && publicadas.length) {
     try {
-      alerts = dispatchAlerts(offers);
+      alerts = dispatchAlerts(publicadas);
     } catch (err) {
       alerts = { ok: false, queued: 0, items: [], error: (err && err.message) || String(err) };
       logMonitor("error", "monitor.alertas-falha", { error: alerts.error });

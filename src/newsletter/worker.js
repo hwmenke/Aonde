@@ -29,6 +29,9 @@ import {
   provedorWhatsappConfigurado,
 } from "./whatsappSender.js";
 import { formatBRL } from "../render/texto.js";
+import { getOffer } from "../store/offersStore.js";
+import { OFFERS as CONTENT_OFFERS } from "../render/aondeContent.js";
+import { ofertaPodeSerEnviada } from "../offers/elegibilidade.js";
 
 function arquivoFila() {
   return path.join(resolveDataDir(), "alert_queue.jsonl");
@@ -120,6 +123,19 @@ function assinantePorHash(hash, assinantes) {
 }
 
 /**
+ * A oferta da linha ainda pode ser anunciada? Ela pode ter vencido, saido do ar
+ * ou mudado de moeda enquanto esperava na fila. Mesma precedencia da pagina
+ * /ofertas/:id: o store manda, e o editorial so vale para id fora do store.
+ * Oferta que nao existe mais tambem nao sai (o link daria 404).
+ */
+function ofertaAindaVale(offerId, agora) {
+  if (!offerId) return false;
+  const doStore = getOffer(offerId);
+  if (doStore) return doStore.status === "publicada" && ofertaPodeSerEnviada(doStore, agora);
+  return ofertaPodeSerEnviada(CONTENT_OFFERS.find((o) => o.id === offerId), agora);
+}
+
+/**
  * Processa a fila de alertas pendentes.
  *
  * @returns {Promise<{ok:boolean, lidos:number, enviados:number, pulados:number, falhas:number, modo:string}>}
@@ -150,7 +166,6 @@ export async function processarFila({ limite = 200, agora = new Date() } = {}) {
 }
 
 async function processarFilaInterna({ limite = 200, agora = new Date() } = {}) {
-  void agora;
   const linhas = lerFila();
   const jaFeitos = lerCheckpoint();
   const pendentes = linhas.slice(jaFeitos, jaFeitos + limite);
@@ -192,6 +207,13 @@ async function processarFilaInterna({ limite = 200, agora = new Date() } = {}) {
     // mandar, e isso NAO e falha — e o sistema respeitando o descadastro.
     if (!sub || !sub.double_optin_confirmed || sub.unsubscribed_at) {
       pulados++;
+      continue;
+    }
+
+    if (!ofertaAindaVale(item.offerId, agora)) {
+      pulados++;
+      estados[chave] = "pulado";
+      gravarEstados(estados);
       continue;
     }
 

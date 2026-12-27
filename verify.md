@@ -131,7 +131,7 @@ Sem `TRAVELPAYOUTS_MARKER`, a busca Aviasales direta ainda funciona; o wrap `tp.
 ## 6. Monitor → alertas (quando houver token)
 
 ```bash
-# Gera rascunhos e enfileira alertas que casam regras confirmadas
+# Gera rascunhos. Rascunho não gera alerta: só oferta publicada, no ar e em BRL entra na fila
 node scripts/setup-fares.js   # valida env sem chamar API paga
 node scripts/monitor.js --routes GRU-MCO,GRU-EZE --media-fallback amadeus
 # docs/FARE-PIPELINE.md — cron, staleness, empty feed, credenciais

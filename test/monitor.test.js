@@ -7,6 +7,7 @@ import path from "node:path";
 import { runMonitor } from "../src/monitor.js";
 import { listOffers, getOffer } from "../src/store/offersStore.js";
 import { setFetchImpl, resetFetchImpl, clearHttpCache } from "../src/http.js";
+import { fixaRelogio } from "../scripts/test-support/relogio.js";
 
 function jsonResponse(payload, status = 200) {
   return new Response(JSON.stringify(payload), {
@@ -161,7 +162,8 @@ test("runMonitor retorna ok:false quando todas as rotas falham", async (t) => {
   assert.equal(result.offers.length, 0);
 });
 
-test("runMonitor enfileira alertas quando ha assinante elegivel", async (t) => {
+test("runMonitor enfileira alertas de oferta publicada quando ha assinante elegivel", async (t) => {
+  fixaRelogio(t, "2026-07-21"); // antes da validade (27 jul) e da ida (1 set)
   const dir = await setup(t, async () => {
     const deals = [1800, 1900, 2000, 2100, 2200, 2300].map((p, i) =>
       apiDeal("GRU", "MCO", p, i)
@@ -180,6 +182,7 @@ test("runMonitor enfileira alertas quando ha assinante elegivel", async (t) => {
 
   const result = await runMonitor({
     routes: [{ origin: "GRU", destination: "MCO" }],
+    draftStatus: "publicada",
     alertas: true,
   });
   assert.equal(result.ok, true);

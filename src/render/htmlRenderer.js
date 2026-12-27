@@ -49,7 +49,7 @@ import { createHash } from "node:crypto";
 import { getConfig } from "../config.js";
 import { hrefSaidaHotel, alvoHotel } from "./exitHotel.js";
 import { hrefSaidaOferta } from "./saidaOferta.js";
-import { rotuloAeroporto, cidadeDoIata, opcoesAeroporto } from "./aeroportos.js";
+import { rotuloAeroporto, cidadeDoIata, opcoesAeroporto, origemValidaPara } from "./aeroportos.js";
 import { filtrarGuias, hubPorSlug } from "./descoberta.js";
 import { datasSugeridas } from "../flights/consulta.js";
 import { viagemAindaVale } from "../offers/elegibilidade.js";
@@ -77,6 +77,7 @@ import {
   buildDestinoWebPage,
 } from "./structuredData.js";
 import { ofertaEncerrada, periodoDaOferta } from "../offerDeparture.js";
+import { moedaDaOferta } from "../offers/elegibilidade.js";
 import {
   barraDaOfertaHtml,
   barraFixaScript,
@@ -193,9 +194,10 @@ const BRAZILIAN_ORIGINS = [
 
 // Seletor de origem para ofertas com aviasalesUrl (permite que pessoas de outros
 // estados reservem a mesma rota, trocando origem na URL do Aviasales).
-function originSelectorHtml(offerId, origemPadrao, aviasalesUrl) {
+function originSelectorHtml(offerId, origemPadrao, destino, aviasalesUrl) {
   if (!aviasalesUrl) return "";
-  const options = BRAZILIAN_ORIGINS.map((o) => {
+  // O destino da oferta nao entra como origem (GIG->SSA nao oferece SSA).
+  const options = BRAZILIAN_ORIGINS.filter((o) => origemValidaPara(o.iata, destino)).map((o) => {
     const selected = o.iata === origemPadrao ? " selected" : "";
     const cidade = cidadeDoIata(o.iata) || o.nome;
     return `<option value="${escapeHtml(o.iata)}" data-city="${escapeHtml(cidade)}"${selected}>${escapeHtml(o.nome)}</option>`;
@@ -2731,17 +2733,20 @@ export function renderOfferPage(offer, { related = [], apiKey = "", noindex = fa
 
   // Alerta de preço da propria rota (form real, 1 campo visivel) no lugar do
   // link estatico antigo.
+  // O alvo do alerta e sempre em reais: oferta em outra moeda gera alerta da
+  // rota, sem preco-alvo (US$ 268 nao vira R$ 268).
+  const alvoEmReais = moedaDaOferta(offer) === "BRL";
   const origensSel = originOptionsHtml(vm.origem);
   const alertForm =
     `<form class="det-alert" data-newsletter action="/api/newsletter/subscribe" method="post">` +
     `<p class="det-alert-title">Perdeu essa? A gente avisa da próxima.</p>` +
     (vm.origem && vm.destino
-      ? `<p>Alerta para <strong>${escapeHtml(vm.origem)} → ${escapeHtml(vm.destino)}</strong>${vm.preco ? ` abaixo de ${escapeHtml(vm.preco)}` : ""}.</p>` +
+      ? `<p>Alerta para <strong>${escapeHtml(vm.origem)} → ${escapeHtml(vm.destino)}</strong>${alvoEmReais && vm.preco ? ` abaixo de ${escapeHtml(vm.preco)}` : ""}.</p>` +
         `<input type="hidden" name="origem" value="${escapeHtml(vm.origem)}">` +
         `<input type="hidden" name="destino" value="${escapeHtml(vm.destino)}">`
       : `<p>Alertas de preço da sua cidade, direto no e-mail.</p>` +
         `<label class="det-alert-orig"><span>Cidade de saída</span><select name="origem">${origensSel}</select></label>`) +
-    (typeof offer.preco_centavos === "number"
+    (alvoEmReais && typeof offer.preco_centavos === "number"
       ? `<input type="hidden" name="precoAlvoCentavos" value="${escapeHtml(offer.preco_centavos)}">`
       : "") +
     `<label class="news-label" for="det-alert-email-${escapeHtml(vm.id || "oferta")}">Seu e-mail</label>` +
@@ -2773,7 +2778,7 @@ export function renderOfferPage(offer, { related = [], apiKey = "", noindex = fa
   // Seletor de origem: ofertas com aviasalesUrl permitem trocar origem (outras
   // cidades brasileiras reservam a mesma rota, trocando IATA na URL do parceiro).
   const originSelector = offer.aviasalesUrl && !linkIndisponivel
-    ? originSelectorHtml(vm.id, vm.origem, offer.aviasalesUrl)
+    ? originSelectorHtml(vm.id, vm.origem, vm.destino, offer.aviasalesUrl)
     : "";
 
   // HISTORICO DE PRECO desta rota. O modulo decide sozinho se ha amostra
@@ -3928,7 +3933,7 @@ export function renderTodayPage(pacote, { aviso = null, erro = false, ofertasAti
       // outros estados reservem a mesma rota).
       const offerFull = it.oferta && it.oferta.__source ? it.oferta.__source : null;
       const originSelector = offerFull && offerFull.aviasalesUrl && offerFull.id
-        ? originSelectorHtml(offerFull.id, o.origem, offerFull.aviasalesUrl)
+        ? originSelectorHtml(offerFull.id, o.origem, offerFull.destino, offerFull.aviasalesUrl)
         : "";
       // Marca preco especifico da origem para poder esconder quando origem mudar.
       const isOriginSpecificPrice = offerFull && offerFull.aviasalesUrl && o.origem;
