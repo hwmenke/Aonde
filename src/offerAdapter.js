@@ -25,6 +25,8 @@
 // de um job separado, o "monitor de tarifas", fora de escopo aqui). Sem
 // `mediaCentavos`, ambos os campos saem como `null`.
 
+import { temHorario } from "./offerDeparture.js";
+
 // Lista NÃO EXAUSTIVA e heurística de códigos IATA de aeroportos brasileiros,
 // usada só para decidir se uma rota é "Nacional" ou "Internacional"
 // (`deriveTipo`). Cobre as principais capitais e destinos turísticos citados
@@ -229,13 +231,16 @@ export function toOffer(deal, options = {}) {
     tipo: deriveTipo(deal.origin, deal.destination),
     cia: AIRLINE_NAMES[deal.airline] || deal.airline || null,
     preco_centavos: precoCentavos,
-    moeda: deal.currency ? String(deal.currency).trim().toUpperCase() : null,
+    moeda: String(deal.currency ?? "").trim().toUpperCase() || null,
     media_centavos: options.mediaCentavos ?? null,
     desconto_pct,
     economia_centavos,
     is_erro_tarifa: options.isErroTarifa ?? false,
     datas_sugeridas: formatDateRangePtBr(deal.departDate, deal.returnDate),
     ida: typeof deal.departDate === "string" ? deal.departDate.slice(0, 10) : null,
+    // Horario da partida, quando o parceiro informa: `ida` fica so com o dia (e o
+    // que as telas e os links usam) e `ida_em` encerra a oferta na hora certa.
+    ida_em: temHorario(deal.departDate) ? deal.departDate.trim() : null,
     volta: typeof deal.returnDate === "string" ? deal.returnDate.slice(0, 10) : null,
     affiliate_url: deal.link || null,
     // `thumb_url` puro: usa options.thumbUrl se dado; senao null (sem rede aqui).

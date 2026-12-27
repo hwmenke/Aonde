@@ -1483,11 +1483,12 @@ function handleExitFlightHtml(req, res, url) {
   const origem = origemRaw.toUpperCase();
   const destino = destinoRaw.toUpperCase();
   // Aqui nao ha oferta com origem canonica para onde voltar: recusa.
-  if (!aeroportoConhecido(origem) || origem === destino) {
+  // Mesma cidade (GRU/CGH, EZE/BUE) tambem nao e uma rota.
+  if (!origemValidaPara(origem, destino)) {
     sendJson(res, 400, {
       error:
-        origem === destino
-          ? "Origem e destino precisam ser aeroportos (IATA) diferentes."
+        aeroportoConhecido(origem) || origem === destino
+          ? "Origem e destino precisam ser aeroportos (IATA) de cidades diferentes."
           : `Origem desconhecida: "${origem}". Use o código IATA de um aeroporto, ex.: GRU.`,
     });
     return;
