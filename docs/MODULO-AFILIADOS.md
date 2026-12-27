@@ -695,7 +695,7 @@ Endpoints:
 | `GET` | `/mapa` | **mapa-múndi** (HTML) — Google Maps com um pin clicável por roteiro |
 | `GET` | `/guias` | **índice de roteiros** (HTML) — os 22 destinos |
 | `GET` | `/guias/:id` | **guia/roteiro editorial** (HTML) — ex.: `/guias/salvador` |
-| `GET` | `/saida/:id` | **interstitial de saída** (HTML) — registra o clique e redireciona ao parceiro |
+| `GET` | `/saida/:id` | **interstitial de saída** (HTML) — registra o clique e redireciona ao parceiro; oferta encerrada (voo já partiu ou tarifa vencida) mostra o aviso, sem link nem clique |
 | `GET` | `/ajuda` | **central de ajuda / FAQ** (HTML) |
 | `GET` | `/cancelamentos` | **trocas e cancelamentos** (HTML) |
 | `GET` | `/alertas` | **gerenciar inscrição** (HTML) — descadastro self-service |

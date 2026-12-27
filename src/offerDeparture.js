@@ -40,7 +40,7 @@ const ISO_DIA = /^(\d{4})-(\d{2})-(\d{2})$/;
 const ISO_DIA_OU_INSTANTE = /^(\d{4})-(\d{2})-(\d{2})(?:[Tt ]\d{2}:?\d{2}.*)?$/;
 // Ida com horario ("2026-12-26T10:00:00-03:00"); o fuso e opcional.
 const ISO_COM_HORA =
-  /^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2})(?::(\d{2})(?:\.\d+)?)?\s*(?:(Z)|([+-]\d{2}):?(\d{2}))?$/i;
+  /^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2})(?::(\d{2})(?:\.\d+)?)?\s*(?:(Z)|([+-]\d{2})(?::?(\d{2}))?)?$/i;
 const PARTE_DIA_MES = /^(\d{1,2})(?:\s+([a-zçá-ú]{3,})\.?)?$/i;
 
 function semAcento(s) {
@@ -183,7 +183,7 @@ function partesComHora(valor) {
   const dia = isoValido(m[1]);
   const local = `${m[1]}T${m[2]}:${m[3] || "00"}`;
   if (!dia || Number.isNaN(Date.parse(`${local}Z`))) return null;
-  return { dia, local, fuso: m[4] ? "Z" : m[5] ? `${m[5]}:${m[6]}` : "" };
+  return { dia, local, fuso: m[4] ? "Z" : m[5] ? `${m[5]}:${m[6] || "00"}` : "" };
 }
 
 /** Valor com horario legivel (nao so a data)? */
@@ -293,7 +293,7 @@ export function ofertaEncerrada(offer, hoje = new Date()) {
   return idaPassou(offer, hoje) || tarifaExpirada(offer, hoje);
 }
 
-// Validade da tarifa: da curadoria (expires_at / expira_em) ou do parceiro
+// Validade da tarifa: da curadoria (expires_at / expira_em / valid_until) ou do parceiro
 // (supplier_expires_at, gravado pelo monitor), nas grafias aceitas.
 const CAMPOS_VALIDADE = [
   "expires_at",
@@ -302,14 +302,21 @@ const CAMPOS_VALIDADE = [
   "supplierExpiresAt",
   "expira_em",
   "expiraEm",
+  "valid_until",
+  "validUntil",
 ];
+
+// `ida` do view-model pode ser so o dia; o horario da partida vem nestes.
+const CAMPOS_PARTIDA = ["dataIda", "ida_em"];
 
 /**
  * Datas que decidem se a oferta segue no ar, para os adaptadores levarem
  * intactas ao view-model. Nao sao exibidas.
  */
 export function datasDeControle(offer) {
-  return Object.fromEntries(["created_at", "updated_at", ...CAMPOS_VALIDADE].map((campo) => [campo, offer[campo]]));
+  return Object.fromEntries(
+    ["created_at", "updated_at", ...CAMPOS_PARTIDA, ...CAMPOS_VALIDADE].map((campo) => [campo, offer[campo]])
+  );
 }
 
 /**

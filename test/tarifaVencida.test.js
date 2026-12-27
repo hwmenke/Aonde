@@ -11,6 +11,7 @@ import { createServer } from "../src/server.js";
 import { pacoteDoDia } from "../src/daily/dailyPick.js";
 import { feedCurado } from "../src/offers/emptyFeed.js";
 import { ofertaEncerrada, ofertasAtivas, referenciaDeDatas, tarifaExpirada, ultimoDiaDaOferta } from "../src/offerDeparture.js";
+import { ofertaPodeSerEnviada, viagemAindaVale } from "../src/offers/elegibilidade.js";
 import { GUIDES, OFFERS } from "../src/render/aondeContent.js";
 import { ofertasDoRoteiro } from "../src/render/guideLinks.js";
 import { renderGuidePage, renderHomePage, renderOfferPage } from "../src/render/htmlRenderer.js";
@@ -20,7 +21,16 @@ const HOJE = "2026-12-26";
 const AGORA = new Date("2026-12-26T15:00:00Z"); // 12h em Brasilia
 const VENCIDA = "2026-12-26T14:59:00Z";
 const VALIDA = "2026-12-26T15:01:00Z";
-const CAMPOS = ["expires_at", "expiresAt", "supplier_expires_at", "supplierExpiresAt", "expira_em", "expiraEm"];
+const CAMPOS = [
+  "expires_at",
+  "expiresAt",
+  "supplier_expires_at",
+  "supplierExpiresAt",
+  "expira_em",
+  "expiraEm",
+  "valid_until",
+  "validUntil",
+];
 const BANNER = /Esta oferta já encerrou — a validade deste preço já passou\./;
 
 const live = (id, extra = {}) => ({
@@ -47,6 +57,9 @@ test("ofertaEncerrada e ofertasAtivas: tarifa vencida encerra, em todos os nomes
   for (const campo of CAMPOS) {
     assert.equal(ofertaEncerrada(live("a", { [campo]: VENCIDA }), AGORA), true, campo);
     assert.equal(ofertaEncerrada(live("a", { [campo]: VALIDA }), AGORA), false, campo);
+    // Alertas e resumo semanal usam esta.
+    assert.equal(ofertaPodeSerEnviada(live("a", { [campo]: VENCIDA }), AGORA), false, campo);
+    assert.equal(ofertaPodeSerEnviada(live("a", { [campo]: VALIDA }), AGORA), true, campo);
   }
   const offers = [live("vencida", { expires_at: VENCIDA }), live("viva")];
   assert.deepEqual(ofertasAtivas(offers, AGORA).map((o) => o.id), ["viva"]);
@@ -243,4 +256,58 @@ test("API JSON: oferta encerrada sai da lista, da 404 no detalhe e 410 no clique
   const ok = await pede("/api/offers/viva/click", { method: "POST" });
   assert.deepEqual([ok.status, ok.body.redirect], [200, viva.affiliate_url]);
   await access(cliques);
+});
+
+const PARTIU = "2026-12-26T10:00:00-03:00"; // 2h antes de AGORA
+const VAI_PARTIR = "2026-12-26T14:00:00-03:00";
+const BANNER_IDA = /Esta oferta já encerrou — as datas já passaram\./;
+
+test("H7: voo que ja partiu sai do feed, do detalhe, da API e de /saida, sem contar clique", async (t) => {
+  const { dir, base } = await servidor(t);
+  const wrap = { aviasalesUrl: "https://www.aviasales.com/search/GRU2612LIS05011" };
+  const partiram = [
+    live("partiu-ida-em", { ida: HOJE, ida_em: PARTIU }),
+    live("partiu-so-ida-em", { ida: undefined, ida_em: PARTIU }),
+    live("partiu-ida", { ida: PARTIU }),
+    live("partiu-data-ida", { ida: undefined, dataIda: PARTIU }),
+    live("partiu-dia-e-data-ida", { ida: HOJE, dataIda: PARTIU }),
+    live("partiu-fuso-curto", { ida: HOJE, ida_em: "2026-12-26T10:00:00-03" }),
+    live("partiu-wrap", { ida: HOJE, ida_em: PARTIU, ...wrap }),
+    live("partiu-ontem", { ida: "2026-12-25" }),
+    live("partiu-ontem-wrap", { ida: "2026-12-25", ...wrap }),
+  ];
+  const noAr = [live("parte-hoje", { ida: HOJE }), live("parte-mais-tarde", { ida: HOJE, ida_em: VAI_PARTIR })];
+  await writeFile(path.join(dir, "offers.json"), JSON.stringify([...partiram, ...noAr]), "utf8");
+  const pede = (rota, opts) => fetch(base + rota, { redirect: "manual", ...opts });
+
+  for (const offer of partiram) {
+    const { id } = offer;
+    assert.equal(ofertaEncerrada(offer, AGORA), true, id);
+    assert.equal(viagemAindaVale(offer, AGORA), false, id);
+    for (const rota of [`/ofertas/${id}`, `/saida/${id}`, `/saida/${id}?origem=REC&utm_source=wa`]) {
+      const res = await pede(rota);
+      const html = await res.text();
+      assert.equal(res.status, 200, rota);
+      assert.equal(res.headers.get("x-robots-tag"), "noindex, nofollow", rota);
+      assert.match(html, BANNER_IDA, rota);
+      assert.doesNotMatch(html, /tp\.media\/r|aviasales\.com\/search|class="btn btn-green det-buy-cta"/, rota);
+    }
+    assert.equal((await pede(`/api/offers/${id}`)).status, 404, id);
+    const clique = await pede(`/api/offers/${id}/click`, { method: "POST" });
+    assert.equal(clique.status, 410, id);
+    assert.doesNotMatch(await clique.text(), /redirect|https?:/, id);
+  }
+  // Editorial (fora do store) com ida passada: gig-ssa embarcou em 7 nov 2026.
+  assert.match(await (await pede("/saida/gig-ssa")).text(), BANNER_IDA);
+  assert.deepEqual(await readdir(dir), ["offers.json"], "voo que ja partiu nao grava clique");
+
+  for (const rota of ["/", "/ofertas", "/sitemap.xml", "/api/offers"]) {
+    const corpo = await (await pede(rota)).text();
+    assert.doesNotMatch(corpo, /partiu-/, rota);
+    assert.match(corpo, /parte-mais-tarde/, rota);
+  }
+  for (const { id, affiliate_url: link } of noAr) {
+    assert.ok((await (await pede(`/saida/${id}`)).text()).includes(link), id);
+  }
+  await access(path.join(dir, "clicks.jsonl"));
 });

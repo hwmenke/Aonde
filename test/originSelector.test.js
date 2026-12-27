@@ -11,6 +11,9 @@ import assert from "node:assert";
 import { createServer } from "../src/server.js";
 import { fixaRelogio } from "../scripts/test-support/relogio.js";
 
+// Antes da ida de todas as ofertas editoriais: /saida/:id nao abre voo que ja partiu.
+const ANTES_DAS_IDAS = "2026-08-30";
+
 // 3 out 2026: as ofertas citadas aqui (gig-ssa, ida 7 nov) ainda nao embarcaram.
 const COM_OFERTAS_NO_AR = "2026-10-03";
 
@@ -61,7 +64,8 @@ test("GET /ofertas/gru-eze marca preco como especifico de GRU", async () => {
   assert.ok(html.includes('R$ 1.570'), "deve mostrar o preco de GRU");
 });
 
-test("GET /saida/gru-eze?origem=REC reconstroi URL do Aviasales com REC", async () => {
+test("GET /saida/gru-eze?origem=REC reconstroi URL do Aviasales com REC", async (t) => {
+  fixaRelogio(t, ANTES_DAS_IDAS);
   const res = await fetch(`${baseUrl}/saida/gru-eze?origem=REC`, { redirect: "manual" });
   assert.strictEqual(res.status, 200, "deve devolver 200 OK (pagina de transicao)");
   const html = await res.text();
@@ -74,7 +78,8 @@ test("GET /saida/gru-eze?origem=REC reconstroi URL do Aviasales com REC", async 
   assert.ok(html.includes('gru-eze_rec'), "deve incluir origem no sub_id");
 });
 
-test("GET /saida/gru-eze?origem=CGH reconstroi URL do Aviasales com CGH", async () => {
+test("GET /saida/gru-eze?origem=CGH reconstroi URL do Aviasales com CGH", async (t) => {
+  fixaRelogio(t, ANTES_DAS_IDAS);
   const res = await fetch(`${baseUrl}/saida/gru-eze?origem=CGH`, { redirect: "manual" });
   assert.strictEqual(res.status, 200, "deve devolver 200 OK");
   const html = await res.text();
@@ -83,7 +88,8 @@ test("GET /saida/gru-eze?origem=CGH reconstroi URL do Aviasales com CGH", async 
   assert.ok(html.includes('gru-eze_cgh'), "deve incluir origem CGH no sub_id");
 });
 
-test("GET /saida/gru-eze preserva origem padrao (GRU) quando nao ha ?origem=", async () => {
+test("GET /saida/gru-eze preserva origem padrao (GRU) quando nao ha ?origem=", async (t) => {
+  fixaRelogio(t, ANTES_DAS_IDAS);
   const res = await fetch(`${baseUrl}/saida/gru-eze`, { redirect: "manual" });
   assert.strictEqual(res.status, 200, "deve devolver 200 OK");
   const html = await res.text();
@@ -93,7 +99,8 @@ test("GET /saida/gru-eze preserva origem padrao (GRU) quando nao ha ?origem=", a
   assert.ok(!html.includes('_rec') && !html.includes('_cgh'), "nao deve ter sufixo de origem no sub_id");
 });
 
-test("GET /saida/gru-eze?origem=INVALIDO ignora origem invalida", async () => {
+test("GET /saida/gru-eze?origem=INVALIDO ignora origem invalida", async (t) => {
+  fixaRelogio(t, ANTES_DAS_IDAS);
   const res = await fetch(`${baseUrl}/saida/gru-eze?origem=INVALIDO`, { redirect: "manual" });
   assert.strictEqual(res.status, 200, "deve devolver 200 OK");
   const html = await res.text();
@@ -103,7 +110,8 @@ test("GET /saida/gru-eze?origem=INVALIDO ignora origem invalida", async () => {
   assert.ok(html.includes('GRU1209BUE19091'), "deve manter GRU quando origem e invalida");
 });
 
-test("GET /saida/gru-eze?origem=REC&utm_source=wa inclui UTMs e origem no sub_id", async () => {
+test("GET /saida/gru-eze?origem=REC&utm_source=wa inclui UTMs e origem no sub_id", async (t) => {
+  fixaRelogio(t, ANTES_DAS_IDAS);
   const res = await fetch(`${baseUrl}/saida/gru-eze?origem=REC&utm_source=wa`, { redirect: "manual" });
   assert.strictEqual(res.status, 200, "deve devolver 200 OK");
   const html = await res.text();
@@ -188,7 +196,8 @@ test("GET /ofertas/{id} sem aviasalesUrl nao mostra seletor de origem", async ()
 // SEM TRAVELPAYOUTS_MARKER: nao deve mostrar botao de reserva
 // ---------------------------------------------------------------------------
 
-test("GET /saida/gru-eze?origem=REC sem MARKER nao cria link de reserva", async () => {
+test("GET /saida/gru-eze?origem=REC sem MARKER nao cria link de reserva", async (t) => {
+  fixaRelogio(t, ANTES_DAS_IDAS);
   // Remove temporariamente o marker.
   const marker = process.env.TRAVELPAYOUTS_MARKER;
   delete process.env.TRAVELPAYOUTS_MARKER;

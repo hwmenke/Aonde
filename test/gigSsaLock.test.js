@@ -9,6 +9,9 @@ import path from "node:path";
 import { createServer } from "../src/server.js";
 import { fixaRelogio } from "../scripts/test-support/relogio.js";
 
+// Antes da ida de todas as ofertas editoriais: /saida/:id nao abre voo que ja partiu.
+const ANTES_DAS_IDAS = "2026-08-30";
+
 // 3 out 2026: as ofertas citadas aqui (gig-ssa, ida 7 nov) ainda nao embarcaram.
 const COM_OFERTAS_NO_AR = "2026-10-03";
 
@@ -36,6 +39,7 @@ async function withServer(t) {
 }
 
 test("GET /saida/gig-ssa COM marker constroi tp.media com aviasalesUrl exato", async (t) => {
+  fixaRelogio(t, ANTES_DAS_IDAS);
   process.env.TRAVELPAYOUTS_MARKER = "test-marker-ssa";
   const { baseUrl } = await withServer(t);
   const res = await fetch(`${baseUrl}/saida/gig-ssa`, { redirect: "manual" });
@@ -68,6 +72,7 @@ test("GET /ofertas/gig-ssa mostra duas etiquetas de preco: Google Flights e Avia
 });
 
 test("GET /saida/gig-ssa SEM marker nao cria botao falso de reserva", async (t) => {
+  fixaRelogio(t, ANTES_DAS_IDAS);
   delete process.env.TRAVELPAYOUTS_MARKER;
   const { baseUrl } = await withServer(t);
   const res = await fetch(`${baseUrl}/saida/gig-ssa`, { redirect: "manual" });
@@ -82,6 +87,7 @@ test("GET /saida/gig-ssa SEM marker nao cria botao falso de reserva", async (t) 
 });
 
 test("GET /saida/gig-ssa?origem=REC reconstroi URL do Aviasales com REC", async (t) => {
+  fixaRelogio(t, ANTES_DAS_IDAS);
   process.env.TRAVELPAYOUTS_MARKER = "test-marker-ssa";
   const { baseUrl } = await withServer(t);
   const res = await fetch(`${baseUrl}/saida/gig-ssa?origem=REC`, { redirect: "manual" });

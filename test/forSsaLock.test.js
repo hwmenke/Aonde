@@ -15,6 +15,9 @@ import { renderOfferPage, renderGuidePage, renderTodayPage } from "../src/render
 import { ogSharePathForOffer } from "../src/render/ogShare.js";
 import { fixaRelogio } from "../scripts/test-support/relogio.js";
 
+// Antes da ida de todas as ofertas editoriais: /saida/:id nao abre voo que ja partiu.
+const ANTES_DAS_IDAS = "2026-08-30";
+
 // 9 out 2026: gru-fln, gru-eze e for-ssa ja embarcaram; gig-ssa e gru-mco seguem no ar.
 const DIA_DO_TESTE = "2026-10-09";
 
@@ -115,6 +118,7 @@ test("for-ssa e o quarto lock: URL, datas, LATAM, USD $242, roteiro de Salvador"
 });
 
 test("GET /saida/for-ssa COM marker constroi tp.media com FOR0310SSA10101", async (t) => {
+  fixaRelogio(t, ANTES_DAS_IDAS);
   process.env.TRAVELPAYOUTS_MARKER = "test-marker-for";
   const { baseUrl } = await withServer(t);
   const res = await fetch(`${baseUrl}/saida/for-ssa`, { redirect: "manual" });
@@ -127,6 +131,7 @@ test("GET /saida/for-ssa COM marker constroi tp.media com FOR0310SSA10101", asyn
 });
 
 test("GET /saida dos tres locks continua 200 com o path original", async (t) => {
+  fixaRelogio(t, ANTES_DAS_IDAS);
   process.env.TRAVELPAYOUTS_MARKER = "lock-marker";
   const { baseUrl } = await withServer(t);
   for (const [id, url] of Object.entries(LOCK_URLS)) {
@@ -139,6 +144,7 @@ test("GET /saida dos tres locks continua 200 com o path original", async (t) => 
 });
 
 test("GET /saida/gru-lis e /saida/vcp-bue continuam 409", async (t) => {
+  fixaRelogio(t, ANTES_DAS_IDAS);
   process.env.TRAVELPAYOUTS_MARKER = "wrap-marker";
   const { baseUrl } = await withServer(t);
   for (const id of ["gru-lis", "vcp-bue"]) {

@@ -23,6 +23,9 @@ import { recordPrices, getRouteStats } from "../src/store/priceHistory.js";
 import { processarFila } from "../src/newsletter/worker.js";
 import { fixaRelogio } from "../scripts/test-support/relogio.js";
 
+// Antes da ida de todas as ofertas editoriais: /saida/:id nao abre voo que ja partiu.
+const ANTES_DAS_IDAS = "2026-08-30";
+
 // 9 out 2026: gru-fln, gru-eze e for-ssa ja embarcaram; gig-ssa e gru-mco seguem no ar.
 const DIA_DO_TESTE = "2026-10-09";
 
@@ -175,6 +178,7 @@ async function withServer(t) {
 }
 
 test("repro #4: rascunho, retirada e id desconhecido não vazam HTML, link nem clique", async (t) => {
+  fixaRelogio(t, ANTES_DAS_IDAS);
   const { baseUrl, dir } = await withServer(t);
   upsert({
     id: "gru-eze",

@@ -91,7 +91,7 @@ import {
 import { OFFERS as CONTENT_OFFERS, GUIDES } from "./render/aondeContent.js";
 import { ROTAS_EVERGREEN, hrefRota } from "./render/rotasEvergreen.js";
 import { DESTINOS_EVERGREEN, hrefDestino } from "./render/destinosEvergreen.js";
-import { ofertaEncerrada, ofertasAtivas, tarifaExpirada } from "./offerDeparture.js";
+import { ofertaEncerrada, ofertasAtivas } from "./offerDeparture.js";
 import { aeroportoConhecido, origemValidaPara } from "./render/aeroportos.js";
 import { buscarVoosAoVivo } from "./flights/buscarVoos.js";
 import { escolhaDoDia, pacoteDoDia, chaveDoDia } from "./daily/dailyPick.js";
@@ -1383,9 +1383,9 @@ function handleExitHtml(req, res, id, url) {
     return;
   }
   
-  // Tarifa vencida: a pagina da oferta encerrada, sem mandar ao parceiro nem
-  // contar a saida. So a tarifa: ida passada ainda segue para o parceiro aqui.
-  if (tarifaExpirada(offer, agora)) {
+  // Encerrada (voo ja partiu ou tarifa vencida): a pagina da oferta encerrada,
+  // sem mandar ao parceiro nem contar a saida. Mesma regra do 410 em handleClick.
+  if (ofertaEncerrada(offer, agora)) {
     sendHtml(res, 200, renderOfferPage(offer, { noindex: true, hoje, agora }), NOINDEX_HEADERS);
     return;
   }
