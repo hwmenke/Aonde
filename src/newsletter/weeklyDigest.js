@@ -73,11 +73,16 @@ function labelSemana(agora = new Date()) {
  * Envia o digest para assinantes confirmados (e-mail). Dry-run quando nao ha
  * provedor de e-mail: nao finge envio.
  *
+ * As ofertas sao relidas e reavaliadas com o relogio (`now`) antes de CADA
+ * envio: o que vence ou sai do ar no meio da rodada nao vai para os proximos.
+ * `agora` congela o instante da rodada inteira.
+ *
  * @returns {Promise<{ok:boolean, candidatos:number, enviados:number, pulados:number, falhas:number, modo:string, motivo?:string}>}
  */
 export async function enviarDigestSemanal({
   limitePorPessoa = 5,
-  agora = new Date(),
+  agora,
+  now = () => agora ?? new Date(),
   ofertas = null,
   assinantes = null,
   enviar = enviarEmail,
@@ -85,9 +90,13 @@ export async function enviarDigestSemanal({
   const prov = provedorConfigurado();
   const modo = !prov || prov.erro ? "registro" : prov.nome;
 
-  const storeOffers = ofertas != null ? ofertas : listOffers({ status: "publicada" });
-  const pool = selecionarOfertasDigest(storeOffers, { limite: 40, agora });
-  if (!pool.length) {
+  const inicio = now();
+  const montarPool = (instante) =>
+    selecionarOfertasDigest(ofertas != null ? ofertas : listOffers({ status: "publicada" }), {
+      limite: 40,
+      agora: instante,
+    });
+  if (!montarPool(inicio).length) {
     return {
       ok: true,
       candidatos: 0,
@@ -104,16 +113,17 @@ export async function enviarDigestSemanal({
   );
 
   const base = getConfig().siteUrl;
-  const semana = labelSemana(agora);
+  const semana = labelSemana(inicio);
   let enviados = 0;
   let pulados = 0;
   let falhas = 0;
 
   for (const sub of subs) {
-    const escolhidas = selecionarOfertasDigest(pool, {
+    const instante = now();
+    const escolhidas = selecionarOfertasDigest(montarPool(instante), {
       origemPreferida: sub.origem_preferida,
       limite: limitePorPessoa,
-      agora,
+      agora: instante,
     });
     if (!escolhidas.length) {
       pulados++;

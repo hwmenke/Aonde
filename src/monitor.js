@@ -18,7 +18,7 @@ import { detectFareError } from "./fareError.js";
 import { upsert } from "./store/offersStore.js";
 import { dispatchAlerts } from "./newsletter/alertMatcher.js";
 import { camposDeStaleness } from "./flights/staleness.js";
-import { ofertaPodeSerEnviada } from "./offers/elegibilidade.js";
+import { moedaDaOferta, ofertaExpirada, ofertaPodeSerEnviada, viagemAindaVale } from "./offers/elegibilidade.js";
 
 function logMonitor(level, msg, extra) {
   const line = {
@@ -41,6 +41,21 @@ function bestDeal(deals) {
     if (best === null || deal.price < best.price) best = deal;
   }
   return best;
+}
+
+/**
+ * O deal ainda pode ser comprado? Voo nao partiu, tarifa nao venceu e preco na
+ * moeda pedida (numeros de moedas diferentes nao se comparam). Usa o proprio
+ * toOffer para aplicar as mesmas regras de quando a oferta for enviada.
+ */
+function dealVigente(deal, currency, agora) {
+  if (!deal) return false;
+  const offer = toOffer(deal);
+  return (
+    viagemAindaVale({ ...offer, status: "publicada" }, agora) &&
+    !ofertaExpirada(offer, agora) &&
+    (!offer.moeda || moedaDaOferta(offer) === moedaDaOferta({ moeda: currency }))
+  );
 }
 
 // Deriva uma data de ida no formato YYYY-MM-DD para consultar a Amadeus (que
@@ -154,7 +169,12 @@ export async function runMonitor(options = {}) {
 
       const stats = getRouteStats(origin, destination, windowDays !== undefined ? { windowDays } : {});
 
-      const best = bestDeal(deals);
+      // Vencidos e embarcados saem ANTES da escolha, para o mais barato deles nao
+      // tomar a vaga de uma tarifa valida. Se nenhum esta vigente, a rota ainda
+      // registra o melhor deal, com a validade vencida gravada: assim ele
+      // substitui o preco antigo do store e fica fora dos alertas.
+      const agora = new Date();
+      const best = bestDeal(deals.filter((deal) => dealVigente(deal, currency, agora))) || bestDeal(deals);
       if (!best) {
         perRoute[key] = {
           ok: true,
@@ -201,7 +221,7 @@ export async function runMonitor(options = {}) {
       }
 
       const offer = toOffer(best, { mediaCentavos, status: draftStatus });
-      if (!offer.moeda) offer.moeda = String(currency).toUpperCase();
+      if (!offer.moeda) offer.moeda = moedaDaOferta({ moeda: currency });
 
       // Staleness: marca quando a tarifa foi vista (foundAt do deal ou agora).
       const st = camposDeStaleness(best.visto_em || best.foundAt || search.fetchedAt, {

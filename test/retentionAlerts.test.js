@@ -260,7 +260,9 @@ test("worker: canal whatsapp sem credenciais nao chama rede e nao marca enviado"
     origem: "GRU",
     whatsapp: "11911223344",
   });
-  confirm(s.token);
+  const { subscriber } = confirm(s.token);
+  const { addAlertRule } = await import("../src/newsletter/alertRules.js");
+  assert.equal(addAlertRule({ subscriberId: subscriber.id, origem: "GRU", canais: ["whatsapp"] }).ok, true);
   upsert({ id: "gru-rec", origem: "GRU", destino: "REC", preco_centavos: 58700, status: "publicada" });
   writeFileSync(
     path.join(dir, "alert_queue.jsonl"),
@@ -449,7 +451,9 @@ test("worker de e-mail inclui UTM no HTML enviado (mock)", async (t) => {
   process.env.AONDE_SITE_URL = "https://aonde.test";
 
   const s = subscribe({ email: "utm@example.com", origem: "GRU" });
-  confirm(s.token);
+  const { subscriber } = confirm(s.token);
+  const { addAlertRule } = await import("../src/newsletter/alertRules.js");
+  assert.equal(addAlertRule({ subscriberId: subscriber.id, origem: "GRU", destino: "LIS" }).ok, true);
   upsert({ id: "gru-lis", origem: "GRU", destino: "LIS", preco_centavos: 184700, status: "publicada" });
   writeFileSync(
     path.join(dir, "alert_queue.jsonl"),

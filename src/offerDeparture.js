@@ -30,6 +30,9 @@ const MESES = {
 };
 
 const ISO_DIA = /^(\d{4})-(\d{2})-(\d{2})$/;
+// Ida com horario ("2026-12-26T10:00:00-03:00"); o fuso e opcional.
+const ISO_COM_HORA =
+  /^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2})(?::(\d{2})(?:\.\d+)?)?\s*(?:(Z)|([+-]\d{2}):?(\d{2}))?$/i;
 const PARTE_DIA_MES = /^(\d{1,2})(?:\s+([a-zçá-ú]{3,})\.?)?$/i;
 
 function semAcento(s) {
@@ -151,10 +154,78 @@ function isoValido(valor) {
   return m ? isoDate(Number(m[1]), Number(m[2]), Number(m[3])) : null;
 }
 
+/** Partes de um horario ISO, ou null quando o valor nao traz hora legivel. */
+function partesComHora(valor) {
+  const m = ISO_COM_HORA.exec(typeof valor === "string" ? valor.trim() : "");
+  if (!m) return null;
+  const dia = isoValido(m[1]);
+  const local = `${m[1]}T${m[2]}:${m[3] || "00"}`;
+  if (!dia || Number.isNaN(Date.parse(`${local}Z`))) return null;
+  return { dia, local, fuso: m[4] ? "Z" : m[5] ? `${m[5]}:${m[6]}` : "" };
+}
+
+/** Valor com horario legivel (nao so a data)? */
+export function temHorario(valor) {
+  return partesComHora(valor) !== null;
+}
+
+function diaDe(valor) {
+  const comHora = partesComHora(valor);
+  return comHora ? comHora.dia : isoValido(valor);
+}
+
+/** Dia da ida declarado nos campos da oferta (`ida`, `dataIda`, `ida_em`), ou null. */
+export function diaDaIdaExplicita(offer) {
+  if (!offer || typeof offer !== "object") return null;
+  return diaDe(offer.ida) || diaDe(offer.dataIda) || diaDe(offer.ida_em);
+}
+
+/**
+ * Horario da ida, quando a oferta traz um. So vale se for do mesmo dia da ida:
+ * o upsert do store mescla campos, e um `ida_em` antigo nao pode encerrar uma
+ * oferta cuja data a curadoria mudou.
+ */
+function horarioDaIda(offer) {
+  const dia = diaDaIdaExplicita(offer);
+  if (!dia) return null;
+  for (const valor of [offer.ida, offer.dataIda, offer.ida_em]) {
+    const partes = partesComHora(valor);
+    if (partes && partes.dia === dia) return partes;
+  }
+  return null;
+}
+
+/** Data e hora de parede no fuso do produto, "AAAA-MM-DDTHH:MM:SS". */
+function horaLocalProduto(date) {
+  const hora = new Intl.DateTimeFormat("en-GB", {
+    timeZone: FUSO_PRODUTO,
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hourCycle: "h23",
+  }).format(date);
+  return `${diaProduto(date)}T${hora}`;
+}
+
+/**
+ * O voo ja saiu, pelo horario exato? null quando nao da para decidir pelo
+ * horario (oferta so com a data, ou `agora` so-dia): ai vale a regra por dia.
+ * Horario sem fuso e lido no fuso do produto, nao no do servidor.
+ */
+export function jaPartiuNoHorario(offer, agora = new Date()) {
+  const partes = horarioDaIda(offer);
+  if (!partes) return null;
+  if (typeof agora === "string" && ISO_DIA.test(agora.trim())) return null;
+  const instante = new Date(agora);
+  if (Number.isNaN(instante.getTime())) return null;
+  if (!partes.fuso) return partes.local <= horaLocalProduto(instante);
+  return Date.parse(`${partes.local}${partes.fuso}`) <= instante.getTime();
+}
+
 /** Ida da oferta em AAAA-MM-DD (ver a ordem no topo do arquivo), ou null. */
 export function idaDaOferta(offer, hoje = new Date()) {
   const daOferta = offer && typeof offer === "object" ? offer : {};
-  const explicita = isoValido(daOferta.ida) || isoValido(daOferta.dataIda);
+  const explicita = diaDaIdaExplicita(daOferta);
   if (explicita) return explicita;
   const partes = partesDoIntervalo(textoDatas(offer));
   if (!partes) return null;
@@ -172,7 +243,7 @@ export function idaDaOferta(offer, hoje = new Date()) {
 export function periodoDaOferta(offer, hoje = new Date()) {
   const ida = idaDaOferta(offer, hoje);
   if (!ida) return null;
-  const explicita = isoValido(offer.volta) || isoValido(offer.dataVolta);
+  const explicita = diaDe(offer.volta) || diaDe(offer.dataVolta);
   if (explicita) return explicita > ida ? { ida, volta: explicita } : null;
   const partes = partesDoIntervalo(textoDatas(offer));
   if (!partes || !partes.volta) return null;
@@ -180,8 +251,13 @@ export function periodoDaOferta(offer, hoje = new Date()) {
   return volta && volta > ida ? { ida, volta } : null;
 }
 
-/** True quando a ida ja passou (estritamente antes de hoje). */
+/**
+ * True quando a ida ja passou: pelo horario, se a oferta tem um e `hoje` e um
+ * instante; senao, por dia (estritamente antes de hoje).
+ */
 export function ofertaEncerrada(offer, hoje = new Date()) {
+  const partiu = jaPartiuNoHorario(offer, hoje);
+  if (partiu !== null) return partiu;
   const ida = idaDaOferta(offer, hoje);
   if (!ida) return false;
   return ida < diaProduto(hoje);
