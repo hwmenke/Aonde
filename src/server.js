@@ -79,7 +79,7 @@ import {
   sharedEnhancementScript,
   STYLE_TAG_RE,
 } from "./render/htmlRenderer.js";
-import { renderExitFlightPage, montarBuscaAviasales } from "./render/exitFlight.js";
+import { renderExitFlightPage, montarBuscaAviasales, aviasalesComOrigem } from "./render/exitFlight.js";
 import {
   buildHotellookSearchUrl,
   normalizarDestinoHotel,
@@ -902,10 +902,11 @@ function handleOffersHtml(res, url) {
   const origem = url.searchParams.get("origem") || undefined;
   const q = url.searchParams.get("q") || "";
   const tipo = url.searchParams.get("tipo") || "";
-  const hoje = chaveDoDia(new Date());
+  const agora = new Date();
+  const hoje = chaveDoDia(agora);
   // Rede de seguranca: nunca envia ao renderer ofertas sem rota/preco reais.
   const live = filtrarOfertasReais(publishedLiveOffers());
-  sendHtml(res, 200, renderOffersPage(live, { origem, q, tipo, hoje, editoriais: editoriaisPublicas() }));
+  sendHtml(res, 200, renderOffersPage(live, { origem, q, tipo, hoje, agora, editoriais: editoriaisPublicas() }));
 }
 
 // Ofertas semelhantes: mesmo `tipo`, exceto a propria, no maximo 3.
@@ -930,7 +931,7 @@ function handleOfferHtml(req, res, id) {
   const hoje = chaveDoDia(new Date());
   const { live, bloqueada } = ofertaPublica(req, id);
   if (bloqueada) {
-    sendHtml(res, 404, renderOffersPage(publishedLiveOffers(), { naoEncontrada: id, hoje, editoriais: editoriaisPublicas() }));
+    sendHtml(res, 404, renderOffersPage(publishedLiveOffers(), { naoEncontrada: id, hoje, agora: new Date(), editoriais: editoriaisPublicas() }));
     return;
   }
   if (live) {
@@ -957,7 +958,7 @@ function handleOfferHtml(req, res, id) {
     return;
   }
   // Nao encontrada: devolve o feed de ofertas com 404 (pagina util, nao um JSON seco).
-  sendHtml(res, 404, renderOffersPage(publishedLiveOffers(), { naoEncontrada: id, hoje, editoriais: editoriaisPublicas() }));
+  sendHtml(res, 404, renderOffersPage(publishedLiveOffers(), { naoEncontrada: id, hoje, agora: new Date(), editoriais: editoriaisPublicas() }));
 }
 
 function handleGuideHtml(res, id) {
@@ -1008,8 +1009,10 @@ function handleTodayHtml(res, diaParam) {
   // dizer que nao ha tarifa conferida no ar se /ofertas tem ofertas ativas.
   let ofertasAtivas = 0;
   try {
+    const agora = new Date();
     ofertasAtivas = vitrineAtiva(filtrarOfertasReais(publishedLiveOffers()), {
-      hoje: chaveDoDia(new Date()),
+      hoje: chaveDoDia(agora),
+      agora,
       editoriais: editoriaisPublicas(),
     }).length;
   } catch (err) {
@@ -1351,7 +1354,7 @@ function handleExitHtml(req, res, id, url) {
   const hoje = chaveDoDia(new Date());
   const { live, bloqueada } = ofertaPublica(req, id);
   if (bloqueada) {
-    sendHtml(res, 404, renderOffersPage(publishedLiveOffers(), { naoEncontrada: id, hoje, editoriais: editoriaisPublicas() }));
+    sendHtml(res, 404, renderOffersPage(publishedLiveOffers(), { naoEncontrada: id, hoje, agora: new Date(), editoriais: editoriaisPublicas() }));
     return;
   }
   const offer = live || CONTENT_OFFERS.find((o) => o.id === id);
@@ -1377,18 +1380,14 @@ function handleExitHtml(req, res, id, url) {
   let affiliateUrl = offer.affiliate_url || offer.affiliateUrl;
   let aviasalesUrl = offer.aviasalesUrl;
   
-  // Se origem foi alterada E a oferta tem aviasalesUrl, reconstroi a URL.
-  if (aviasalesUrl && origemPedida) {
-    const origemOriginal = (offer.origem || "GRU").toUpperCase();
-    // Troca a origem na URL do Aviasales: GRU1209BUE19091 -> REC1209BUE19091
-    const urlTrocada = aviasalesUrl.replace(
-      new RegExp(`/${origemOriginal}(\\d{4})`, "g"),
-      `/${origemPedida}$1`
-    );
-    if (urlTrocada !== aviasalesUrl) {
-      aviasalesUrl = urlTrocada;
-      origemTrocada = origemPedida;
-    }
+  // Se a origem foi alterada E a oferta tem aviasalesUrl, a saida e refeita a
+  // partir dela. Sem como montar a busca, nao sobra link: a pessoa nunca vai para
+  // a origem errada em silencio. (So affiliate_url: link fixo, sem seletor.)
+  const origemOriginal = (offer.origem || "GRU").toUpperCase();
+  if (aviasalesUrl && origemPedida && origemPedida !== origemOriginal) {
+    aviasalesUrl = aviasalesComOrigem(offer, origemPedida);
+    affiliateUrl = "";
+    if (aviasalesUrl) origemTrocada = origemPedida;
   }
   
   if (aviasalesUrl) {

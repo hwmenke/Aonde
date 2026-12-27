@@ -52,7 +52,7 @@ import { hrefSaidaOferta } from "./saidaOferta.js";
 import { rotuloAeroporto, cidadeDoIata, opcoesAeroporto, origemValidaPara } from "./aeroportos.js";
 import { filtrarGuias, hubPorSlug } from "./descoberta.js";
 import { datasSugeridas } from "../flights/consulta.js";
-import { viagemAindaVale } from "../offers/elegibilidade.js";
+import { ofertaExpirada, viagemAindaVale } from "../offers/elegibilidade.js";
 import { chaveDoDia } from "../daily/dailyPick.js";
 import { destaqueEvergreenDoDia } from "../daily/destaqueEvergreen.js";
 import { isIataCode, normalizeIata } from "../validate.js";
@@ -2507,18 +2507,26 @@ function precoSignificadoHtml(vm, originAttr = "") {
  * "nao ha tarifa conferida no ar" quando a vitrine ainda tem ofertas.
  * Ativa quer dizer que a DATA DA VIAGEM ainda vale; nao diz nada sobre quando
  * o preco foi visto. Quem mostra a contagem nao pode chama-la de "conferida".
+ * `agora` (instante) tira tambem o que venceu ou partiu mais cedo hoje; sem ele
+ * a regra e por dia.
  */
-export function vitrineAtiva(offers = [], { hoje = "", editoriais = CONTENT_OFFERS } = {}) {
-  return vitrineDoDia(offers, { hoje, editoriais }).ativas;
+export function vitrineAtiva(offers = [], { hoje = "", agora, editoriais = CONTENT_OFFERS } = {}) {
+  return vitrineDoDia(offers, { hoje, agora, editoriais }).ativas;
 }
 
-function vitrineDoDia(offers, { hoje, editoriais }) {
+function vitrineDoDia(offers, { hoje, agora, editoriais }) {
   const list = Array.isArray(offers) ? offers : [];
   const dia = /^\d{4}-\d{2}-\d{2}$/.test(hoje) ? hoje : "";
   const fonte = list.length ? list : editoriais;
-  const base = dia ? fonte.filter((offer) => viagemAindaVale(offer, dia)) : fonte;
-  const vms = base.map((offer) => (list.length ? normalizeLiveOffer(offer) : normalizeContentOffer(offer))).filter(Boolean);
-  return { vms, ativas: dia ? vms.filter((vm) => !ofertaEncerrada(vm, dia)) : vms };
+  const referencia = agora || dia;
+  const itens = (dia ? fonte.filter((offer) => viagemAindaVale(offer, referencia)) : fonte)
+    .map((offer) => ({ offer, vm: list.length ? normalizeLiveOffer(offer) : normalizeContentOffer(offer) }))
+    .filter(({ vm }) => vm);
+  // A validade da tarifa so existe na oferta crua, nao no view-model.
+  const ativos = dia
+    ? itens.filter(({ offer, vm }) => !ofertaEncerrada(vm, dia) && !ofertaExpirada(offer, referencia))
+    : itens;
+  return { vms: itens.map(({ vm }) => vm), ativas: ativos.map(({ vm }) => vm) };
 }
 
 /**
@@ -2528,10 +2536,10 @@ function vitrineDoDia(offers, { hoje, editoriais }) {
  */
 export function renderOffersPage(
   offers = [],
-  { title = "Ofertas de viagem — Aonde", origem, q = "", tipo = "", naoEncontrada = "", hoje = "", editoriais = CONTENT_OFFERS } = {}
+  { title = "Ofertas de viagem — Aonde", origem, q = "", tipo = "", naoEncontrada = "", hoje = "", agora, editoriais = CONTENT_OFFERS } = {}
 ) {
   const dia = /^\d{4}-\d{2}-\d{2}$/.test(hoje) ? hoje : "";
-  const { vms, ativas: vmsAtivas } = vitrineDoDia(offers, { hoje: dia, editoriais });
+  const { vms, ativas: vmsAtivas } = vitrineDoDia(offers, { hoje: dia, agora, editoriais });
   const tipos = [...new Set(vmsAtivas.map((v) => v.tipo).filter(Boolean))].sort();
   const busca = limparBusca(q);
   const tipoAtivo = tipos.includes(tipo) ? tipo : "";
@@ -2762,8 +2770,8 @@ export function renderOfferPage(offer, { related = [], apiKey = "", noindex = fa
     `<form class="det-alert" data-newsletter action="/api/newsletter/subscribe" method="post">` +
     `<p class="det-alert-title">Perdeu essa? A gente avisa da próxima.</p>` +
     (vm.origem && vm.destino
-      ? `<p>Alerta para <strong>${escapeHtml(vm.origem)} → ${escapeHtml(vm.destino)}</strong>${alvoEmReais && vm.preco ? `<span${originPriceAttr}> abaixo de ${escapeHtml(vm.preco)}</span>` : ""}.</p>` +
-        `<input type="hidden" name="origem" value="${escapeHtml(vm.origem)}">` +
+      ? `<p>Alerta para <strong><span data-origin-iata-label>${escapeHtml(vm.origem)}</span> → ${escapeHtml(vm.destino)}</strong>${alvoEmReais && vm.preco ? `<span${originPriceAttr}> abaixo de ${escapeHtml(vm.preco)}</span>` : ""}.</p>` +
+        `<input type="hidden" name="origem" value="${escapeHtml(vm.origem)}" data-origin-value>` +
         `<input type="hidden" name="destino" value="${escapeHtml(vm.destino)}">`
       : `<p>Alertas de preço da sua cidade, direto no e-mail.</p>` +
         `<label class="det-alert-orig"><span>Cidade de saída</span><select name="origem">${origensSel}</select></label>`) +
@@ -2952,7 +2960,7 @@ export function renderOfferPage(offer, { related = [], apiKey = "", noindex = fa
     ctaBloco +
     `<p class="det-buy-perks">Parcelamento e desconto no Pix variam conforme o parceiro — o valor final aparece no site dele, antes de você pagar.</p>` +
     precoSignificado +
-    (linkIndisponivel ? "" : `<p class="det-buy-fine">${escapeHtml(ctaFine)}</p>`) +
+    (linkIndisponivel ? "" : `<p class="det-buy-fine"${vm.ctaFine ? originPriceAttr : ""}>${escapeHtml(ctaFine)}</p>`) +
     trustMini +
     `</div>`;
   const extrasAside = histBloco + alertForm + waShare + (encerrada ? "" : originSelector);
@@ -4000,12 +4008,13 @@ export function renderTodayPage(pacote, { aviso = null, erro = false, ofertasAti
       const offerHref = o.id ? `/ofertas/${encodeURIComponent(o.id)}` : "/ofertas";
       const ctaText = "Ver esta oferta →";
       const ctaFine = offerFull && offerFull.ctaFine ? String(offerFull.ctaFine).trim() : "";
+      // HTML: o texto proprio da oferta fala da rota original e some com ela.
       const ctaNota = !o.preco && isBookable
         ? "A próxima página é a desta oferta. Não temos um preço para mostrar aqui: veja a tarifa do momento no Aviasales. O Aonde não cobra nada de você."
         : !isBookable
         ? "A próxima página mostra os detalhes deste achado. Sem link de parceiro, o botão de lá abre exemplos de voo desta rota."
         : offerFull && offerFull.aviasalesBuy === false
-          ? `A próxima página é a desta oferta, com o preço que vimos.${ctaFine ? ` ${ctaFine}` : " O botão de lá abre uma busca no Aviasales, não uma reserva pronta."} O Aonde não cobra nada de você.`
+          ? `A próxima página é a desta oferta, com o preço que vimos.${ctaFine ? `<span${precoDataAttr}> ${escapeHtml(ctaFine)}</span>` : " O botão de lá abre uma busca no Aviasales, não uma reserva pronta."} O Aonde não cobra nada de você.`
           : "A próxima página é a desta oferta, com o preço que vimos e a data da consulta. De lá, o botão abre o Aviasales, onde você vê a tarifa do momento e conclui a compra. O Aonde não cobra nada de você.";
       const mesExtenso = mesPorExtenso(r.melhorMes);
       return (
@@ -4036,7 +4045,7 @@ export function renderTodayPage(pacote, { aviso = null, erro = false, ofertasAti
         (r.href ? `<a class="btn btn-ghost" href="${escapeHtml(r.href)}">Roteiro completo, dia a dia</a>` : "") +
         waShareBtn +
         `</div>` +
-        `<p class="hoje-cta-nota">${escapeHtml(ctaNota)}</p>` +
+        `<p class="hoje-cta-nota">${ctaNota}</p>` +
         `</div></article>`
       );
     })
@@ -5320,7 +5329,9 @@ function enhancementScript() {
         var dest=String(form.destino.value).trim().toUpperCase();
         if(dest)body.destino=dest;
       }
-      if(form.precoAlvoCentavos&&form.precoAlvoCentavos.value)body.precoAlvoCentavos=Number(form.precoAlvoCentavos.value);
+      // Alvo desligado pelo seletor de origem e o preco da rota original: nao vai.
+      var alvo=form.precoAlvoCentavos;
+      if(alvo&&!alvo.disabled&&!alvo.hidden&&alvo.value)body.precoAlvoCentavos=Number(alvo.value);
       else if(form.precoAlvoReais&&form.precoAlvoReais.value){
         var reais=Number(String(form.precoAlvoReais.value).replace(",","."));
         if(reais>0)body.precoAlvoCentavos=Math.round(reais*100);
@@ -5554,6 +5565,8 @@ function enhancementScript() {
         // Campo escondido (preco-alvo do alerta) tambem nao pode ser enviado.
         if('disabled' in el)el.disabled=el.hidden;
       });
+      // O alerta da rota acompanha a origem escolhida.
+      root.querySelectorAll('[data-origin-value]').forEach(function(el){el.value=novaOrigem;});
       if(cidade){
         root.querySelectorAll('[data-origin-city-label]').forEach(function(el){
           el.textContent=cidade;

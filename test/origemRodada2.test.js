@@ -2,15 +2,18 @@
 //  M3 oferta ao vivo so com aviasalesUrl continua reservavel e guarda a origem;
 //  M4 o seletor de /hoje nao oferece o destino nem aeroporto da mesma cidade;
 //  M5 nenhum valor da rota original fica na tela depois da troca.
+// Rodada 2B: o alerta sai com a origem escolhida e sem o alvo escondido; URL com
+// codigo de cidade (SAO) tambem troca de origem; contagem de /hoje por instante.
 
 import test from "node:test";
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import vm from "node:vm";
 
 import { createServer } from "../src/server.js";
-import { renderOfferPage, renderOfferCard, renderTodayPage } from "../src/render/htmlRenderer.js";
+import { renderOfferPage, renderOfferCard, renderTodayPage, sharedEnhancementScript } from "../src/render/htmlRenderer.js";
 import { pageStyles } from "../src/render/estilos.js";
 import { OFFERS } from "../src/render/aondeContent.js";
 import { pacoteDoDia } from "../src/daily/dailyPick.js";
@@ -227,4 +230,160 @@ test("M5: oferta sem seletor de origem nao ganha marcas", () => {
 
 test("M5: CSS garante que hidden vence display:flex", () => {
   assert.ok(pageStyles().includes("[hidden] { display: none !important; }"));
+});
+
+// --- Rodada 2B: alerta depois da troca -------------------------------------
+
+/** Roda os trechos reais (seletor + envio do alerta) sobre o form renderizado. */
+function paginaComAlerta(html, endereco = "https://aonde.com.br/ofertas/x") {
+  const js = sharedEnhancementScript();
+  const trecho = (de, ate) => {
+    const ini = js.indexOf(de);
+    const fim = js.indexOf(ate, ini);
+    assert.ok(ini > -1 && fim > ini, de);
+    return js.slice(ini, fim);
+  };
+  const envio = trecho("document.querySelectorAll('[data-newsletter]')", "// Formulario de descadastro");
+  const troca = trecho("document.querySelectorAll('[data-origin-selector]')", "\n})();");
+
+  const formHtml = /<form class="det-alert"[\s\S]*?<\/form>/.exec(html)[0];
+  const atributo = (tag, nome) => (new RegExp(`\\s${nome}="([^"]*)"`).exec(tag) || [])[1];
+  const inputs = [...formHtml.matchAll(/<input\b[^>]*>/g)].map(([tag]) => ({
+    tag, name: atributo(tag, "name"), value: atributo(tag, "value") || "",
+    hidden: false, disabled: false,
+    addEventListener() {}, removeAttribute() {}, setAttribute() {}, focus() {},
+  }));
+  const rotulos = [...formHtml.matchAll(/<span data-origin-iata-label>([^<]*)</g)].map((m) => ({ textContent: m[1] }));
+  const consulta = (sel) => {
+    if (sel === "[data-origin-iata-label]") return rotulos;
+    const m = /^\[(data-origin-[a-z]+)(?:="([^"]*)")?\]$/.exec(sel);
+    if (!m) return [];
+    return inputs.filter((i) => (m[2] === undefined ? new RegExp(`\\s${m[1]}\\b`).test(i.tag) : atributo(i.tag, m[1]) === m[2]));
+  };
+
+  let enviar;
+  let mudou;
+  const form = {
+    action: "/api/newsletter/subscribe",
+    querySelector: (s) => (s === "[data-newsletter-msg]" ? {} : { textContent: "", setAttribute() {}, removeAttribute() {} }),
+    querySelectorAll: () => [], setAttribute() {},
+    addEventListener: (_e, fn) => { enviar = fn; },
+  };
+  for (const input of inputs) form[input.name] = input;
+  const lista = opcoes(html);
+  const select = {
+    value: lista.find((o) => o.selecionada).iata,
+    options: lista.map((o) => ({ value: o.iata, getAttribute: () => "" })),
+    selectedIndex: -1,
+    closest: (s) => (s === "main" ? { querySelectorAll: consulta } : null),
+    addEventListener: (_e, fn) => { mudou = fn; },
+  };
+  const corpos = [];
+  vm.runInNewContext(`${envio}\n${troca}`, {
+    document: { querySelectorAll: (s) => (s === "[data-newsletter]" ? [form] : s === "[data-origin-selector]" ? [select] : []) },
+    URL, AbortController, setTimeout: () => 0, clearTimeout() {},
+    window: { location: { href: endereco } },
+    fetch: async (_url, { body }) => {
+      corpos.push(JSON.parse(body));
+      return { ok: true, status: 200, headers: { get: () => null }, json: async () => ({ status: "pendente" }) };
+    },
+  });
+  return {
+    rotulos,
+    escolher(iata) { select.value = iata; mudou(); },
+    async enviar() {
+      form.email.value = "pessoa@example.com";
+      enviar({ preventDefault() {} });
+      await new Promise((r) => setImmediate(r));
+      return corpos.at(-1);
+    },
+  };
+}
+
+test("2B: alerta apos trocar GRU por REC envia REC, sem o alvo escondido", async () => {
+  const pagina = paginaComAlerta(renderOfferPage({ ...AO_VIVO, preco_centavos: 12345 }, { hoje: HOJE }));
+  const original = { email: "pessoa@example.com", origem: "GRU", destino: "SSA", precoAlvoCentavos: 12345 };
+  assert.deepEqual(await pagina.enviar(), original);
+
+  pagina.escolher("REC");
+  assert.deepEqual(await pagina.enviar(), { email: "pessoa@example.com", origem: "REC", destino: "SSA" });
+  assert.deepEqual(pagina.rotulos.map((r) => r.textContent), ["REC"], "o texto do alerta acompanha");
+
+  pagina.escolher("GRU");
+  assert.deepEqual(await pagina.enviar(), original, "de volta a GRU, o alvo volta");
+});
+
+test("2B: pagina aberta com ?origem=REC tambem envia o alerta de REC", async () => {
+  const pagina = paginaComAlerta(renderOfferPage(AO_VIVO, { hoje: HOJE }), "https://aonde.com.br/ofertas/x?origem=REC");
+  const corpo = await pagina.enviar();
+  assert.equal(corpo.origem, "REC");
+  assert.ok(!("precoAlvoCentavos" in corpo));
+});
+
+// --- Rodada 2B: origem na URL do Aviasales ---------------------------------
+
+/** URL do Aviasales dentro do link tp.media da tela de saida. */
+function buscaDoParceiro(html) {
+  const href = /<a class="btn btn-green exit-cta" href="([^"]+)"/.exec(html)[1].replace(/&amp;/g, "&");
+  return new URL(href).searchParams.get("u");
+}
+
+test("2B: ?origem= troca tambem o codigo de cidade da URL do parceiro", async (t) => {
+  const get = await servidor(t, { marker: "marker-teste" });
+  const casos = [
+    ["GRU", "SSA", "SAO1203SSA19031", "REC", "REC1203SSA19031"],
+    ["GRU", "SSA", "SAO1203SSA19031", "CGH", "CGH1203SSA19031"],
+    ["GRU", "SSA", "SAO1203SSA19031", "GRU", "SAO1203SSA19031"], // sem troca: intacta
+    ["GIG", "SSA", "RIO1203SSA1", "REC", "REC1203SSA1"],
+    ["CNF", "SSA", "BHZ1203SSA1903c211", "REC", "REC1203SSA1903c211"],
+    ["EZE", "SSA", "BUE1203SSA19031", "GRU", "GRU1203SSA19031"],
+    ["GRU", "SSA", "GRU1203SSA19031?t=GRUSSA_123", "REC", "REC1203SSA19031"], // bilhete antigo sai
+  ];
+  for (const [origem, destino, caminho, pedida, esperado] of casos) {
+    upsert({ ...AO_VIVO, id: "cidade", origem, destino, aviasalesUrl: `https://www.aviasales.com/search/${caminho}` });
+    const { status, html } = await get(`/saida/cidade?origem=${pedida}`);
+    assert.equal(status, 200);
+    assert.equal(buscaDoParceiro(html), `https://www.aviasales.com/search/${esperado}`, `${caminho} -> ${pedida}`);
+  }
+});
+
+test("2B: URL que nao da para reescrever vira busca nova saindo da origem pedida", async (t) => {
+  const get = await servidor(t, { marker: "marker-teste" });
+  for (const aviasalesUrl of [
+    "https://www.aviasales.com/search/SAO0711SSA-SSA1411SAO1",
+    "https://www.aviasales.com/?origin_iata=SAO&destination_iata=SSA",
+    "https://tp.media/r?u=https%3A%2F%2Fwww.aviasales.com%2Fsearch%2FSAO0711SSA14111",
+    "nao e url",
+  ]) {
+    upsert({ ...AO_VIVO, id: "outra", affiliate_url: "https://tp.media/r?p=1", aviasalesUrl });
+    const { html } = await get("/saida/outra?origem=REC");
+    assert.equal(buscaDoParceiro(html), "https://www.aviasales.com/search/REC0711SSA14111", aviasalesUrl);
+  }
+});
+
+// --- Rodada 2B: polimento --------------------------------------------------
+
+test("2B: tarifa vencida mais cedo hoje sai da contagem de /hoje e de /ofertas", async (t) => {
+  const get = await servidor(t); // relogio: 12h em Brasilia
+  upsert({ id: "gig-ssa", origem: "GIG", destino: "SSA", status: "rascunho" });
+  upsert({ ...AO_VIVO, expires_at: `${HOJE}T18:00:00-03:00` });
+  upsert({ ...AO_VIVO, id: "vencida", expires_at: `${HOJE}T09:00:00-03:00` });
+  upsert({ ...AO_VIVO, id: "partiu", ida: HOJE, ida_em: `${HOJE}T09:00:00-03:00` });
+  const ofertas = (await get("/ofertas")).html;
+  assert.match(ofertas, /class="feed-count">1 oferta ativa</);
+  assert.doesNotMatch(ofertas, /\/ofertas\/(vencida|partiu)"/);
+  assert.match((await get("/hoje")).html, /<a href="\/ofertas">1 oferta ativa em \/ofertas<\/a>/);
+});
+
+test("2B: ctaFine proprio some com a troca; o aviso de comissao fica", () => {
+  const ctaFine = "Só R$ 800 <saindo> de São Paulo.";
+  const editorial = OFFERS.find((o) => o.id === "gru-fln");
+  const detalhe = renderOfferPage({ ...editorial, ctaFine }, { hoje: "2026-08-29" });
+  assert.match(detalhe, /<p class="det-buy-fine" data-origin-price="GRU">Só R\$ 800 &lt;saindo&gt;/);
+  assert.match(renderOfferPage(AO_VIVO, { hoje: HOJE }), /<p class="det-buy-fine">O Aonde pode receber comissão/);
+
+  const hoje = renderTodayPage(pacoteCom({ ctaFine, aviasalesBuy: false }));
+  assert.match(hoje, /<span data-origin-price="GIG"> Só R\$ 800 &lt;saindo&gt; de São Paulo\.<\/span>/);
+  const card = /<article class="hoje-card"[\s\S]*?<\/article>/.exec(hoje)[0];
+  assert.doesNotMatch(depoisDaTroca(`<main>${card}</main>`), /R\$ 800/);
 });

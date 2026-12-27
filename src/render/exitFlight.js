@@ -29,6 +29,7 @@
 // (getConfig().travelpayouts.marker).
 
 import { getConfig } from "../config.js";
+import { periodoDaOferta } from "../offerDeparture.js";
 import { renderExitPage } from "./htmlRenderer.js";
 
 function withMarker(url) {
@@ -156,6 +157,35 @@ export function montarBuscaAviasales(origem, destino, extras = {}) {
 
 export function buildAviasalesSearchUrl(origem, destino, extras = {}) {
   return montarBuscaAviasales(origem, destino, extras).url;
+}
+
+// Busca simples de ida (e volta): ORIGEM DDMM DESTINO [DDMM] [classe] passageiros.
+// Trecho multiplo ("SAO1203SSA-SSA1903SAO1") nao casa: trocar so a primeira
+// origem deixaria a volta para a cidade errada.
+const BUSCA_AVIASALES = /^(\/search\/)[A-Z]{3}(\d{4}[A-Z]{3}(?:\d{4})?[A-Z]?\d{0,3})\/?$/i;
+
+/**
+ * URL do Aviasales da oferta, saindo de `origem` (IATA ja validado).
+ * O codigo que esta na URL nao precisa ser o da oferta: pode ser o da cidade
+ * (SAO para GRU, RIO para GIG, BUE para EZE). URL ausente ou em outro formato
+ * vira uma busca nova da rota, nas datas da oferta. Sem destino IATA, "".
+ */
+export function aviasalesComOrigem(offer, origem) {
+  let url = null;
+  try {
+    url = new URL(offer.aviasalesUrl);
+  } catch {
+    url = null;
+  }
+  const trecho = url && /(^|\.)aviasales\.[a-z.]+$/i.test(url.hostname) && BUSCA_AVIASALES.exec(url.pathname);
+  if (trecho) {
+    // A query pode apontar para o bilhete/preco da origem antiga: fica de fora.
+    return `${url.origin}${trecho[1]}${origem}${trecho[2]}`;
+  }
+  if (!/^[A-Z]{3}$/i.test(offer.destino || "")) return "";
+  const busca = new URL(montarBuscaAviasales(origem, offer.destino, periodoDaOferta(offer) || {}).url);
+  busca.search = ""; // o marker entra depois, no link tp.media
+  return busca.href;
 }
 
 // Frase adicional (nao coberta pelo card generico de renderExitPage): reforca
