@@ -2,7 +2,7 @@
 // desconhecidos e combinações de passageiros que a busca não cobre param AQUI,
 // antes de qualquer consulta a parceiro e sem trocar a rota por outra.
 
-import { resolveAeroporto } from "../render/aeroportos.js";
+import { mesmaCidade, resolveAeroporto } from "../render/aeroportos.js";
 import { parseDataPtBr } from "./datas.js";
 
 const ISO_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
@@ -61,6 +61,9 @@ export function validarConsulta(entrada = {}, { hoje, exigirDatas = true } = {})
   }
   if (origem && destino && origem === destino) {
     erros.push(erro("destino", "Origem e destino precisam ser aeroportos diferentes."));
+  } else if (origem && destino && mesmaCidade(origem, destino)) {
+    // /saida/voo recusa esta rota; avisar aqui evita um botao que da erro.
+    erros.push(erro("destino", "Origem e destino precisam ser de cidades diferentes."));
   }
 
   const pediuDatas = informada.ida !== "" || informada.volta !== "";

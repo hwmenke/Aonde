@@ -202,14 +202,46 @@ export function aeroportoConhecido(iata) {
   return Object.hasOwn(AEROPORTOS, code) || BRAZILIAN_AIRPORTS.has(code);
 }
 
+// Codigos IATA de cidade (area metropolitana) e os aeroportos de cada um. Fica
+// fora de AEROPORTOS de proposito: serve para comparar rotas, nao para o seletor.
+const CIDADES_IATA = {
+  SAO: ["GRU", "CGH", "VCP"],
+  RIO: ["GIG", "SDU"],
+  BHZ: ["CNF", "PLU"],
+  BUE: ["EZE", "AEP"],
+  NYC: ["JFK", "LGA", "EWR"],
+  LON: ["LHR", "LGW", "STN", "LTN", "LCY", "SEN"],
+  PAR: ["CDG", "ORY", "BVA", "LBG"],
+  MIL: ["MXP", "LIN", "BGY"],
+  ROM: ["FCO", "CIA"],
+  TYO: ["HND", "NRT"],
+  WAS: ["IAD", "DCA", "BWI"],
+  CHI: ["ORD", "MDW"],
+  MOW: ["SVO", "DME", "VKO", "ZIA"],
+  STO: ["ARN", "BMA", "NYO", "VST"],
+  OSA: ["KIX", "ITM"],
+  SEL: ["ICN", "GMP"],
+  YTO: ["YYZ", "YTZ"],
+  YMQ: ["YUL", "YHU"],
+};
+const CIDADE_DO_AEROPORTO = new Map(
+  Object.entries(CIDADES_IATA).flatMap(([cidade, aeroportos]) => aeroportos.map((a) => [a, cidade]))
+);
+
+/** Os dois codigos (de aeroporto ou de cidade) ficam na mesma cidade? */
+export function mesmaCidade(a, b) {
+  const [x, y] = [a, b].map((v) => String(v || "").trim().toUpperCase());
+  if (!x || !y) return false;
+  if ((CIDADE_DO_AEROPORTO.get(x) || x) === (CIDADE_DO_AEROPORTO.get(y) || y)) return true;
+  const nome = cidadeDoIata(x);
+  return nome !== "" && nome === cidadeDoIata(y);
+}
+
 /**
  * Da para sair de `origem` rumo a `destino`? A origem precisa ser conhecida e
- * nao pode ser o destino nem outro aeroporto da mesma cidade (EZE/BUE, GRU/CGH).
+ * nao pode ser o destino nem outro codigo da mesma cidade (EZE/BUE, GRU/CGH,
+ * GRU/SAO).
  */
 export function origemValidaPara(origem, destino) {
-  const de = String(origem || "").trim().toUpperCase();
-  const para = String(destino || "").trim().toUpperCase();
-  if (!aeroportoConhecido(de) || de === para) return false;
-  const cidade = cidadeDoIata(de);
-  return !cidade || cidade !== cidadeDoIata(para);
+  return aeroportoConhecido(origem) && !mesmaCidade(origem, destino);
 }

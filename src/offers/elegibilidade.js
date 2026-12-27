@@ -1,9 +1,10 @@
 // Uma oferta só entra em superfície "de agora" (escolha do dia, feed, ofertas
 // relacionadas, sitemap) quando está publicada e a ida ainda não passou.
 // Sem data de ida explícita, a oferta não é tratada como expirada: o código
-// não inventa o ano. Com ida AAAA-MM-DD anterior ao dia pedido, fica de fora.
+// não inventa o ano. Com ida AAAA-MM-DD anterior ao dia pedido, fica de fora;
+// com ida preenchida mas ilegível, também.
 
-import { diaDaIdaExplicita, diaProduto, jaPartiuNoHorario, ofertaEncerrada } from "../offerDeparture.js";
+import { diaDaIdaExplicita, diaProduto, idaIlegivel, jaPartiuNoHorario, ofertaEncerrada } from "../offerDeparture.js";
 
 const ISO_DIA = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -15,6 +16,7 @@ const ISO_DIA = /^\d{4}-\d{2}-\d{2}$/;
 export function viagemAindaVale(offer, agora) {
   if (!offer || typeof offer !== "object") return false;
   if (offer.status && offer.status !== "publicada") return false;
+  if (idaIlegivel(offer)) return false;
   const ida = diaDaIdaExplicita(offer);
   if (!ida) return true;
   if (!agora || Number.isNaN(new Date(agora).getTime())) return false;
@@ -91,11 +93,13 @@ export function moedaDaOferta(offer) {
 
 /**
  * Preco atual em centavos: o numero do store ou, no editorial, o rotulo em
- * reais ("R$ 1.320"). null quando nao ha preco legivel.
+ * reais ("R$ 1.320"). null quando nao ha preco legivel. Quem tem o campo
+ * `preco_centavos`, mesmo vazio, vale so pelo numero (como no detalhe e no
+ * resumo semanal): o texto antigo nao traz de volta um preco retirado.
  */
 export function precoCentavosDaOferta(offer) {
   if (!offer) return null;
-  if (offer.preco_centavos !== undefined && offer.preco_centavos !== null) {
+  if ("preco_centavos" in offer) {
     return Number.isFinite(offer.preco_centavos) && offer.preco_centavos > 0 ? offer.preco_centavos : null;
   }
   const m = /^\s*R\$\s*(\d{1,3}(?:\.\d{3})+|\d+)(?:,(\d{2}))?\s*$/.exec(String(offer.preco || ""));
