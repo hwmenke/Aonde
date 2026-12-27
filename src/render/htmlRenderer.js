@@ -75,7 +75,7 @@ import {
   buildDestinoFaq,
   buildDestinoWebPage,
 } from "./structuredData.js";
-import { diaProduto, ofertaEncerrada, periodoDaOferta, tarifaExpirada } from "../offerDeparture.js";
+import { datasDeControle, idaPassou, ofertaEncerrada, periodoDaOferta, referenciaDeDatas } from "../offerDeparture.js";
 import {
   barraDaOfertaHtml,
   barraFixaScript,
@@ -599,15 +599,6 @@ function normalizeLiveOffer(offer) {
     ...datasDeControle(offer),
     aviasalesBuy: offer.aviasalesBuy !== false,
   };
-}
-
-/**
- * Datas que decidem se a oferta segue no ar (src/offerDeparture.js), levadas
- * intactas para o view-model. Nao sao exibidas.
- */
-function datasDeControle(offer) {
-  const { created_at, updated_at, expires_at, expira_em, expiraEm } = offer;
-  return { created_at, updated_at, expires_at, expira_em, expiraEm };
 }
 
 // Oferta editorial (aondeContent) — precos ja em string.
@@ -2248,14 +2239,14 @@ function confiancaSectionHtml(stats) {
 /** Pagina inicial (home) — porta fiel da tela "home" do prototipo. */
 export function renderHomePage(opts = {}) {
   const liveOffers = Array.isArray(opts.offers) ? opts.offers : null;
-  const dia = typeof opts.hoje === "string" && /^\d{4}-\d{2}-\d{2}$/.test(opts.hoje) ? opts.hoje : "";
+  const { dia, referencia } = referenciaDeDatas(opts);
   const diaBusca = dia || chaveDoDia(new Date());
   const fonte = liveOffers && liveOffers.length ? liveOffers : opts.editoriais || CONTENT_OFFERS;
   const elegiveis = dia ? fonte.filter((offer) => viagemAindaVale(offer, dia)) : fonte;
   const offerVMs = elegiveis
     .map((offer) => (liveOffers && liveOffers.length ? normalizeLiveOffer(offer) : normalizeContentOffer(offer)))
     .filter(Boolean)
-    .filter((vm) => !dia || !ofertaEncerrada(vm, dia))
+    .filter((vm) => !dia || !ofertaEncerrada(vm, referencia))
     .slice(0, 4);
   const guides = Array.isArray(opts.guides) && opts.guides.length ? opts.guides : GUIDE_LIST.slice(0, 3);
   const temEscolhaDoDia = opts.temEscolhaDoDia !== false;
@@ -2499,16 +2490,12 @@ function precoSignificadoHtml(vm) {
  */
 export function ofertasDoFeed(offers = [], { hoje = "", agora, editoriais = CONTENT_OFFERS } = {}) {
   const list = Array.isArray(offers) ? offers : [];
-  const instante = agora === undefined || agora === null || agora === "" ? null : new Date(agora);
-  const diaDoInstante = instante && !Number.isNaN(instante.getTime()) ? diaProduto(agora) : "";
-  const dia = typeof hoje === "string" && /^\d{4}-\d{2}-\d{2}$/.test(hoje) ? hoje : diaDoInstante;
-  // `agora` de outro dia que nao `hoje` (preview) nao serve de relogio.
-  const referencia = diaDoInstante && diaDoInstante === dia ? agora : dia;
+  const { dia, referencia } = referenciaDeDatas({ hoje, agora });
   const live = list.length > 0;
   const fonte = live ? list : Array.isArray(editoriais) ? editoriais : [];
   const base = dia ? fonte.filter((offer) => viagemAindaVale(offer, dia)) : fonte;
   const vms = base.map((offer) => (live ? normalizeLiveOffer(offer) : normalizeContentOffer(offer))).filter(Boolean);
-  const vmsAtivas = dia ? vms.filter((vm) => !ofertaEncerrada(vm, dia) && !tarifaExpirada(vm, referencia)) : vms;
+  const vmsAtivas = dia ? vms.filter((vm) => !ofertaEncerrada(vm, referencia)) : vms;
   return { dia, live, fonte, vms, vmsAtivas };
 }
 
@@ -2622,16 +2609,17 @@ export function renderOffersPage(
  * `linkIndisponivel`: a pagina esta sendo servida em /saida/:id porque nao ha
  * link de parceiro. O botao de compra apontaria para a propria pagina, entao
  * entra um aviso no lugar dele.
+ * `agora`: instante exato, para a tarifa que vence no meio do dia `hoje`.
  */
-export function renderOfferPage(offer, { related = [], apiKey = "", noindex = false, hoje, linkIndisponivel = false } = {}) {
+export function renderOfferPage(offer, { related = [], apiKey = "", noindex = false, hoje, agora, linkIndisponivel = false } = {}) {
   const vm =
     offer && typeof offer === "object" && ("preco_centavos" in offer || "is_erro_tarifa" in offer)
       ? normalizeLiveOffer(offer)
       : normalizeContentOffer(offer);
-  if (!vm) return renderOffersPage([], { hoje });
+  if (!vm) return renderOffersPage([], { hoje, agora });
   if (linkIndisponivel) vm.affiliateUrl = "";
-  const dia = typeof hoje === "string" && /^\d{4}-\d{2}-\d{2}$/.test(hoje) ? hoje : "";
-  const encerrada = dia ? ofertaEncerrada(vm, dia) : false;
+  const { dia, referencia } = referenciaDeDatas({ hoje, agora });
+  const encerrada = dia ? ofertaEncerrada(vm, referencia) : false;
 
   const destinoLabel = vm.cidade || vm.destino || "Destino";
   // Nome da cidade de origem: entra no <h1>, no <title> e na description.
@@ -2822,7 +2810,7 @@ export function renderOfferPage(offer, { related = [], apiKey = "", noindex = fa
     `</div>`;
 
   const relatedCards = (Array.isArray(related) ? related : [])
-    .filter((r) => !dia || !ofertaEncerrada(r, dia))
+    .filter((r) => !dia || !ofertaEncerrada(r, referencia))
     .map((r) => {
       const rv = "preco_centavos" in r || "is_erro_tarifa" in r ? normalizeLiveOffer(r) : normalizeContentOffer(r);
       if (!rv) return "";
@@ -2932,7 +2920,7 @@ export function renderOfferPage(offer, { related = [], apiKey = "", noindex = fa
   const extrasAside = histBloco + alertForm + waShare + (encerrada ? "" : originSelector);
   const encerradaBanner = encerrada
     ? `<div class="det-encerrada" role="status">` +
-      `Esta oferta já encerrou — as datas já passaram. ` +
+      `Esta oferta já encerrou — ${idaPassou(vm, referencia) ? "as datas já passaram" : "a validade deste preço já passou"}. ` +
       `Veja os <a href="/ofertas">achados atuais</a> ou ` +
       `<a href="/alertas">crie um alerta para essa rota</a>.</div>`
     : "";
@@ -3974,7 +3962,7 @@ export function renderTodayPage(pacote, { aviso = null, erro = false } = {}) {
 /** Guia editorial (aondeContent) por id, ou objeto de guia. */
 function opcoesOfertaGuia(hoje, offers) {
   const dia = chaveDoDia(hoje instanceof Date || typeof hoje === "string" ? hoje : new Date());
-  const opts = { dia };
+  const opts = { dia, data: hoje };
   if (Array.isArray(offers)) opts.offers = offers;
   return opts;
 }

@@ -2,6 +2,7 @@
 // relacionadas, sitemap) quando está publicada e a ida ainda não passou.
 // Sem data de ida explícita, a oferta não é tratada como expirada: o código
 // não inventa o ano. Com ida AAAA-MM-DD anterior ao dia pedido, fica de fora.
+// Tarifa vencida (expires_at) é com ofertaEncerrada, em src/offerDeparture.js.
 
 const ISO_DIA = /^\d{4}-\d{2}-\d{2}$/;
 // Ida com horario ("2026-12-20T10:00:00Z") vale pelo dia escrito.

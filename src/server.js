@@ -88,7 +88,7 @@ import {
 import { OFFERS as CONTENT_OFFERS, GUIDES } from "./render/aondeContent.js";
 import { ROTAS_EVERGREEN, hrefRota } from "./render/rotasEvergreen.js";
 import { DESTINOS_EVERGREEN, hrefDestino } from "./render/destinosEvergreen.js";
-import { ofertaEncerrada, ofertasAtivas } from "./offerDeparture.js";
+import { ofertaEncerrada, ofertasAtivas, tarifaExpirada } from "./offerDeparture.js";
 import { buscarVoosAoVivo } from "./flights/buscarVoos.js";
 import { escolhaDoDia, pacoteDoDia, chaveDoDia } from "./daily/dailyPick.js";
 import { listRoutes } from "./store/priceHistory.js";
@@ -891,6 +891,7 @@ function temEscolhaDoDia() {
 }
 
 function handleHome(res, url) {
+  const agora = new Date();
   const busca = {};
   if (url) {
     for (const chave of ["origem", "destino", "ida", "volta", "adultos", "criancas", "bebes"]) {
@@ -906,7 +907,8 @@ function handleHome(res, url) {
       editoriais: editoriaisPublicas(),
       busca,
       buscaAoVivo: hasAmadeusCredentials(),
-      hoje: chaveDoDia(new Date()),
+      hoje: chaveDoDia(agora),
+      agora,
       temEscolhaDoDia: temEscolhaDoDia(),
     })
   );
@@ -950,24 +952,24 @@ function handleOfferHtml(req, res, id) {
     return;
   }
   if (live) {
-    const encerrada = ofertaEncerrada(live, hoje);
-    const related = relatedOffers(ofertasAtivas(offersParaEscolha(listOffers(), CONTENT_OFFERS)), live);
+    const encerrada = ofertaEncerrada(live, agora);
+    const related = relatedOffers(ofertasAtivas(offersParaEscolha(listOffers(), CONTENT_OFFERS), agora), live);
     sendHtml(
       res,
       200,
-      renderOfferPage(live, { related, apiKey, noindex: encerrada, hoje }),
+      renderOfferPage(live, { related, apiKey, noindex: encerrada, hoje, agora }),
       encerrada ? NOINDEX_HEADERS : undefined
     );
     return;
   }
   const editorial = CONTENT_OFFERS.find((o) => o.id === id);
   if (editorial) {
-    const encerrada = ofertaEncerrada(editorial, hoje);
-    const related = relatedOffers(ofertasAtivas(offersParaEscolha(listOffers(), CONTENT_OFFERS)), editorial);
+    const encerrada = ofertaEncerrada(editorial, agora);
+    const related = relatedOffers(ofertasAtivas(offersParaEscolha(listOffers(), CONTENT_OFFERS), agora), editorial);
     sendHtml(
       res,
       200,
-      renderOfferPage(editorial, { related, apiKey, noindex: encerrada, hoje }),
+      renderOfferPage(editorial, { related, apiKey, noindex: encerrada, hoje, agora }),
       encerrada ? NOINDEX_HEADERS : undefined
     );
     return;
@@ -977,13 +979,14 @@ function handleOfferHtml(req, res, id) {
 }
 
 function handleGuideHtml(res, id) {
+  const agora = new Date();
   if (GUIDES[id]) {
     sendHtml(
       res,
       200,
       renderGuidePage(id, {
         apiKey: getConfig().googleMaps.apiKey,
-        hoje: new Date(),
+        hoje: agora,
         offers: offersParaEscolha(listOffers(), CONTENT_OFFERS),
       })
     );
@@ -992,7 +995,7 @@ function handleGuideHtml(res, id) {
   sendHtml(
     res,
     404,
-    renderHomePage({ offers: publishedLiveOffers(), editoriais: editoriaisPublicas(), hoje: chaveDoDia(new Date()) })
+    renderHomePage({ offers: publishedLiveOffers(), editoriais: editoriaisPublicas(), hoje: chaveDoDia(agora), agora })
   );
 }
 
@@ -1142,7 +1145,8 @@ function dataPublicacao(valor) {
 
 function handleSitemap(res) {
   const base = siteBaseUrl();
-  const hoje = chaveDoDia(new Date());
+  const agora = new Date();
+  const hoje = chaveDoDia(agora);
   const entradas = [
     { loc: "/" },
     { loc: "/hoje", lastmod: hoje },
@@ -1175,7 +1179,7 @@ function handleSitemap(res) {
   }
   const vistos = new Set();
   for (const o of ofertas) {
-    if (!o || !o.id || vistos.has(o.id) || !viagemAindaVale(o, hoje) || ofertaEncerrada(o, hoje)) continue;
+    if (!o || !o.id || vistos.has(o.id) || !viagemAindaVale(o, hoje) || ofertaEncerrada(o, agora)) continue;
     vistos.add(o.id);
     const lastmod = dataPublicacao(o.publicadoEm) || dataPublicacao(o.updated_at) || dataPublicacao(o.fontePrecoEm);
     entradas.push({ loc: `/ofertas/${encodeURIComponent(o.id)}`, lastmod });
@@ -1366,6 +1370,13 @@ function handleExitHtml(req, res, id, url) {
     return;
   }
   
+  // Tarifa vencida: a pagina da oferta encerrada, sem mandar ao parceiro nem
+  // contar a saida. So a tarifa: ida passada ainda segue para o parceiro aqui.
+  if (tarifaExpirada(offer, agora)) {
+    sendHtml(res, 200, renderOfferPage(offer, { noindex: true, hoje, agora }), NOINDEX_HEADERS);
+    return;
+  }
+
   const utmPedido = (url.searchParams.get("utm_source") || "").toLowerCase();
   const utmSource = CANAIS_UTM.has(utmPedido) ? utmPedido : "";
   

@@ -12,6 +12,8 @@
 // Oferta cuja ida e anterior a hoje esta encerrada.
 //
 // A tarifa tambem pode vencer antes da ida (`expires_at`): ver tarifaExpirada.
+// `ofertaEncerrada` junta as duas regras; quem decide se a oferta segue no ar
+// usa so ela (ou `ofertasAtivas`).
 //
 // `hoje` e injetavel (Date, instante ou "AAAA-MM-DD") para testes
 // deterministicos. Entrada ilegivel nao encerra a oferta.
@@ -201,10 +203,40 @@ export function periodoDaOferta(offer, hoje = new Date()) {
 }
 
 /** True quando a ida ja passou (estritamente antes de hoje). */
-export function ofertaEncerrada(offer, hoje = new Date()) {
+export function idaPassou(offer, hoje = new Date()) {
   const ida = idaDaOferta(offer, hoje);
   if (!ida) return false;
   return ida < diaProduto(hoje);
+}
+
+/**
+ * True quando a oferta saiu do ar: a ida ja passou ou a tarifa venceu. Passe o
+ * instante (Date) quando houver: com so o dia, a tarifa que vence hoje ainda vale.
+ */
+export function ofertaEncerrada(offer, hoje = new Date()) {
+  return idaPassou(offer, hoje) || tarifaExpirada(offer, hoje);
+}
+
+/**
+ * Datas que decidem se a oferta segue no ar, para os adaptadores levarem
+ * intactas ao view-model. Nao sao exibidas.
+ */
+export function datasDeControle(offer) {
+  const { created_at, updated_at, expires_at, expira_em, expiraEm } = offer;
+  return { created_at, updated_at, expires_at, expira_em, expiraEm };
+}
+
+/**
+ * Junta o dia da pagina (`hoje`, AAAA-MM-DD) com o relogio (`agora`).
+ * `referencia` e o que vai para `ofertaEncerrada`: o instante, quando ele cai
+ * em `dia`, ou so o dia (`agora` de outro dia, numa previa, nao serve de
+ * relogio). Sem nenhum dos dois, `dia` e "" e nada deve ser filtrado por data.
+ */
+export function referenciaDeDatas({ hoje, agora } = {}) {
+  const instante = agora === undefined || agora === null || agora === "" ? null : new Date(agora);
+  const diaDoInstante = instante && !Number.isNaN(instante.getTime()) ? diaProduto(agora) : "";
+  const dia = typeof hoje === "string" && ISO_DIA.test(hoje) ? hoje : diaDoInstante;
+  return { dia, referencia: diaDoInstante && diaDoInstante === dia ? agora : dia };
 }
 
 /**
