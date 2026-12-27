@@ -17,6 +17,9 @@ let _pageStylesCache = null;
 export function pageStyles() {
   if (_pageStylesCache !== null) return _pageStylesCache;
   _pageStylesCache = `
+  /* display:flex/inline-flex/block de classe vence o hidden do navegador; aqui
+     o atributo hidden sempre esconde (preco da origem original, avisos, filtros). */
+  [hidden] { display: none !important; }
   /* Fontes de reserva com metricas ajustadas as das fontes web (Instrument
      Serif e Archivo): quando o Google Fonts termina de carregar, o texto
      troca de fonte sem mudar de largura nem de altura (CLS ~0 no titulo). */

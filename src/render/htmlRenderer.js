@@ -195,9 +195,17 @@ const BRAZILIAN_ORIGINS = [
 // Seletor de origem para ofertas com aviasalesUrl (permite que pessoas de outros
 // estados reservem a mesma rota, trocando origem na URL do Aviasales).
 function originSelectorHtml(offerId, origemPadrao, destino, aviasalesUrl) {
-  if (!aviasalesUrl) return "";
-  // O destino da oferta nao entra como origem (GIG->SSA nao oferece SSA).
-  const options = BRAZILIAN_ORIGINS.filter((o) => origemValidaPara(o.iata, destino)).map((o) => {
+  // Origem da oferta incoerente com o destino: o seletor nao teria como marcar
+  // a origem original, e o preco dela apareceria como se fosse de outra cidade.
+  if (!aviasalesUrl || !origemValidaPara(origemPadrao, destino)) return "";
+  // Origem da oferta fora da lista fixa (FLN, SDU...) entra como primeira opcao;
+  // sem isso o navegador selecionaria GRU e o script tomaria GRU como original.
+  const origens = BRAZILIAN_ORIGINS.some((o) => o.iata === origemPadrao)
+    ? BRAZILIAN_ORIGINS
+    : [{ iata: origemPadrao, nome: `${cidadeDoIata(origemPadrao) || origemPadrao} (${origemPadrao})` }, ...BRAZILIAN_ORIGINS];
+  // Nem o destino nem outro aeroporto da mesma cidade entram como origem
+  // (GIG->SSA nao oferece SSA; REC->GRU nao oferece GRU nem CGH).
+  const options = origens.filter((o) => origemValidaPara(o.iata, destino)).map((o) => {
     const selected = o.iata === origemPadrao ? " selected" : "";
     const cidade = cidadeDoIata(o.iata) || o.nome;
     return `<option value="${escapeHtml(o.iata)}" data-city="${escapeHtml(cidade)}"${selected}>${escapeHtml(o.nome)}</option>`;
@@ -541,6 +549,16 @@ function flexParaExibicao(flex) {
   return flex.map((f) => (f && typeof f === "object" ? { ...f, p: formatMoedaExibicao(f.p) } : f));
 }
 
+/**
+ * Link de parceiro da oferta, ao vivo ou editorial. Pode vir pre-montado
+ * (affiliate_url/affiliateUrl) ou so como aviasalesUrl, que vira tp.media na
+ * hora em /saida/{id}: ai devolve "pending", que basta para o CTA saber que a
+ * oferta e reservavel.
+ */
+function linkDeParceiro(o) {
+  return o.affiliate_url || o.affiliateUrl || (o.aviasalesUrl ? "pending" : "");
+}
+
 function normalizeLiveOffer(offer) {
   if (!offer || typeof offer !== "object") return null;
   const preco = formatBRL(offer.preco_centavos);
@@ -561,7 +579,7 @@ function normalizeLiveOffer(offer) {
       ? `${offer.desconto_pct}% abaixo da média`
       : "";
   const attr = offerAttrCredit(offer.thumb_attribution);
-  const affiliateUrl = offer.affiliate_url || "";
+  const affiliateUrl = linkDeParceiro(offer);
   // Oferta RESERVAVEL: o card do FEED aponta para /saida/{id}. A home e a
   // escolha do dia nao usam este href — elas abrem /ofertas/{id}, e o botao
   // do parceiro fica na pagina da oferta.
@@ -612,11 +630,9 @@ function normalizeLiveOffer(offer) {
 // Oferta editorial (aondeContent) — precos ja em string.
 function normalizeContentOffer(o) {
   if (!o || typeof o !== "object") return null;
-  // affiliateUrl pode vir pre-montado (ofertas antigas) OU via aviasalesUrl
-  // (ofertas novas que montam tp.media na hora em /saida/{id}). O CTA usa
-  // isto para decidir entre /saida/:id (quando ha URL de parceiro) e
+  // O CTA usa isto para decidir entre /saida/:id (quando ha URL de parceiro) e
   // /resultados (busca interna quando nao ha).
-  const affiliateUrl = o.affiliateUrl || o.affiliate_url || (o.aviasalesUrl ? "pending" : "");
+  const affiliateUrl = linkDeParceiro(o);
   // Oferta RESERVAVEL: o card do FEED aponta para /saida/{id}. A home e a
   // escolha do dia nao usam este href — elas abrem /ofertas/{id}.
   const href = o.id
@@ -2455,7 +2471,9 @@ function comoFuncionaHtml() {
  * o que a oferta traz (datas, fonte, data da consulta, moeda, media). Nada de
  * "por pessoa", "taxas incluidas" ou "bagagem" aqui: os dados nao dizem isso.
  */
-function precoSignificadoHtml(vm) {
+function precoSignificadoHtml(vm, originAttr = "") {
+  // Tudo aqui fala do preco da origem da oferta; some quando a origem muda. So
+  // o ultimo item (regra geral) vale para qualquer origem.
   const itens = [];
   itens.push(
     vm.datas
@@ -2473,11 +2491,11 @@ function precoSignificadoHtml(vm) {
         (vm.economia ? `; a economia de ${escapeHtml(vm.economia)} é a diferença entre ela e o preço.` : ".")
     );
   }
-  itens.push(`Tarifa e vagas mudam o tempo todo. O valor final e a disponibilidade só são confirmados no site do parceiro, antes de você pagar.`);
+  const geral = `Tarifa e vagas mudam o tempo todo. O valor final e a disponibilidade só são confirmados no site do parceiro, antes de você pagar.`;
   return (
     `<details class="det-preco-info">` +
     `<summary>O que significa este preço?</summary>` +
-    `<ul>${itens.map((i) => `<li>${i}</li>`).join("")}</ul>` +
+    `<ul>${itens.map((i) => `<li${originAttr}>${i}</li>`).join("")}<li>${geral}</li></ul>` +
     `</details>`
   );
 }
@@ -2613,9 +2631,10 @@ export function renderOffersPage(
  * Pagina de detalhe de uma oferta — porta fiel da tela "oferta".
  * `linkIndisponivel`: a pagina esta sendo servida em /saida/:id porque nao ha
  * link de parceiro. O botao de compra apontaria para a propria pagina, entao
- * entra um aviso no lugar dele.
+ * entra um aviso no lugar dele. `origemPedida` (ja validada por quem chama) e a
+ * origem que a pessoa escolheu: a busca alternativa sai dela, nao da oferta.
  */
-export function renderOfferPage(offer, { related = [], apiKey = "", noindex = false, hoje, linkIndisponivel = false } = {}) {
+export function renderOfferPage(offer, { related = [], apiKey = "", noindex = false, hoje, linkIndisponivel = false, origemPedida = "" } = {}) {
   const vm =
     offer && typeof offer === "object" && ("preco_centavos" in offer || "is_erro_tarifa" in offer)
       ? normalizeLiveOffer(offer)
@@ -2630,13 +2649,15 @@ export function renderOfferPage(offer, { related = [], apiKey = "", noindex = fa
   // Sem isso, duas ofertas para o mesmo destino ficavam identicas para o Google
   // e para quem compartilha o link.
   const origemNome = vm.origemCidade || (vm.origem ? cidadeDoIata(vm.origem) || vm.origem : "");
-  const badge = vm.badge ? `<span class="det-badge ${badgeClass(vm)}">${escapeHtml(vm.badge)}</span>` : "";
-  const media = vm.media ? `<span class="det-media"><s>${escapeHtml(vm.media)}</s></span>` : "";
-  const economia = vm.economia
-    ? `<span class="det-econ">você economiza ${escapeHtml(vm.economia)} · ida e volta</span>`
-    : "";
+  // Tudo que afirma preco, media, desconto ou economia da rota original leva
+  // esta marca: o seletor de origem esconde esses trechos quando a origem muda.
   const originPriceAttr = offer.aviasalesUrl && vm.origem
     ? ` data-origin-price="${escapeHtml(vm.origem)}"`
+    : "";
+  const badge = vm.badge ? `<span class="det-badge ${badgeClass(vm)}"${originPriceAttr}>${escapeHtml(vm.badge)}</span>` : "";
+  const media = vm.media ? `<span class="det-media"><s>${escapeHtml(vm.media)}</s></span>` : "";
+  const economia = vm.economia
+    ? `<span class="det-econ"${originPriceAttr}>você economiza ${escapeHtml(vm.economia)} · ida e volta</span>`
     : "";
   const texto = vm.texto ? `<p class="det-texto"${originPriceAttr}>${escapeHtml(vm.texto)}</p>` : "";
   const flex = vm.flex.length
@@ -2658,7 +2679,7 @@ export function renderOfferPage(offer, { related = [], apiKey = "", noindex = fa
   // Aviso fixo e sistematico para "erro de tarifa" (nao depende de o editorial
   // ter escrito o alerta nas dicas).
   const fareErrorNote = vm.erro
-    ? `<div class="fare-error-note"><strong>O que é "erro de tarifa"?</strong> ` +
+    ? `<div class="fare-error-note"${originPriceAttr}><strong>O que é "erro de tarifa"?</strong> ` +
       `É um preço muito abaixo do normal que a companhia pode corrigir ou cancelar a qualquer momento — inclusive depois da compra. ` +
       `Se for reservar, compre rápido e só marque hotel/passeio depois da confirmação por e-mail da companhia.</div>`
     : "";
@@ -2741,13 +2762,13 @@ export function renderOfferPage(offer, { related = [], apiKey = "", noindex = fa
     `<form class="det-alert" data-newsletter action="/api/newsletter/subscribe" method="post">` +
     `<p class="det-alert-title">Perdeu essa? A gente avisa da próxima.</p>` +
     (vm.origem && vm.destino
-      ? `<p>Alerta para <strong>${escapeHtml(vm.origem)} → ${escapeHtml(vm.destino)}</strong>${alvoEmReais && vm.preco ? ` abaixo de ${escapeHtml(vm.preco)}` : ""}.</p>` +
+      ? `<p>Alerta para <strong>${escapeHtml(vm.origem)} → ${escapeHtml(vm.destino)}</strong>${alvoEmReais && vm.preco ? `<span${originPriceAttr}> abaixo de ${escapeHtml(vm.preco)}</span>` : ""}.</p>` +
         `<input type="hidden" name="origem" value="${escapeHtml(vm.origem)}">` +
         `<input type="hidden" name="destino" value="${escapeHtml(vm.destino)}">`
       : `<p>Alertas de preço da sua cidade, direto no e-mail.</p>` +
         `<label class="det-alert-orig"><span>Cidade de saída</span><select name="origem">${origensSel}</select></label>`) +
     (alvoEmReais && typeof offer.preco_centavos === "number"
-      ? `<input type="hidden" name="precoAlvoCentavos" value="${escapeHtml(offer.preco_centavos)}">`
+      ? `<input type="hidden" name="precoAlvoCentavos" value="${escapeHtml(offer.preco_centavos)}"${originPriceAttr}>`
       : "") +
     `<label class="news-label" for="det-alert-email-${escapeHtml(vm.id || "oferta")}">Seu e-mail</label>` +
     `<input class="det-alert-input" id="det-alert-email-${escapeHtml(vm.id || "oferta")}" name="email" type="email" required autocomplete="email" inputmode="email" placeholder="nome@exemplo.com.br">` +
@@ -2795,7 +2816,7 @@ export function renderOfferPage(offer, { related = [], apiKey = "", noindex = fa
       return ""; // historico e enfeite util, nunca motivo para derrubar a pagina
     }
     return (
-      `<div class="det-hist">` +
+      `<div class="det-hist"${originPriceAttr}>` +
       `<p class="det-hist-title">Preço desta rota nos últimos 90 dias</p>` +
       renderRouteSparkline(serie, { variant: "labeled" }) +
       `<p class="det-hist-fine">${
@@ -2852,8 +2873,7 @@ export function renderOfferPage(offer, { related = [], apiKey = "", noindex = fa
     fallbackText: `Ver ${destinoLabel} no Google Maps`,
   });
 
-  const isOriginSpecificPrice = offer.aviasalesUrl && vm.origem;
-  const priceDataAttr = isOriginSpecificPrice ? ` data-origin-price="${escapeHtml(vm.origem)}"` : "";
+  const isOriginSpecificPrice = Boolean(originPriceAttr);
   const fonteHero = (offer.aviasalesUrl || vm.affiliateUrl)
     ? fontePrecoHtml(vm.fontePreco, vm.fontePrecoEm, "det-fonte-preco", isOriginSpecificPrice ? vm.origem : "")
     : "";
@@ -2867,7 +2887,7 @@ export function renderOfferPage(offer, { related = [], apiKey = "", noindex = fa
       )
     : "";
   const provaBlock =
-    `<div class="det-prova${usaCartaoOg ? " det-prova--cartao" : ""}">${provaImg}${heroCredit}<span class="det-prova-tag">${provaTag}</span></div>`;
+    `<div class="det-prova${usaCartaoOg ? " det-prova--cartao" : ""}"${temProva ? originPriceAttr : ""}>${provaImg}${heroCredit}<span class="det-prova-tag">${provaTag}</span></div>`;
   const weekHtml = isLock
     ? editorialWeekHtml(offer.semana, {
         cidade: destinoLabel,
@@ -2882,7 +2902,7 @@ export function renderOfferPage(offer, { related = [], apiKey = "", noindex = fa
   const pubBadge = vm.publicado && !vm.fontePreco
     ? `<span class="det-pub">publicado ${escapeHtml(publicadoQuando ? `em ${publicadoQuando}` : vm.publicado)}</span>`
     : "";
-  const precoSignificado = precoSignificadoHtml(vm);
+  const precoSignificado = precoSignificadoHtml(vm, originPriceAttr);
   // Passo a passo HONESTO do que o botao faz, na ordem em que aparece:
   // o Aonde nao vende nem cobra — a compra termina no site do parceiro.
   const passoCompra = vm.affiliateUrl
@@ -2892,11 +2912,22 @@ export function renderOfferPage(offer, { related = [], apiKey = "", noindex = fa
     : buscaParceiro
       ? "O botão abre o Aviasales nestas datas, com a tarifa do momento. O Aonde não vende passagem nem cobra pagamento."
       : "Estes são voos de exemplo desta rota. A busca de verdade e a compra acontecem no site do parceiro.";
+  // Sem link do parceiro, a busca alternativa respeita a origem escolhida.
+  const origemTrocada = origemPedida && origemPedida !== vm.origem ? origemPedida : "";
+  const buscaIndisponivelHref = origemTrocada && vm.destino
+    ? `/resultados?origem=${encodeURIComponent(origemTrocada)}&destino=${encodeURIComponent(vm.destino)}`
+    : rotaQS;
+  const buscaIndisponivelTxt = origemTrocada
+    ? `pesquisar voos saindo de ${cidadeDoIata(origemTrocada) || origemTrocada}`
+    : "pesquisar voos desta rota";
+  const avisoOrigemTrocada = origemTrocada && vm.preco
+    ? ` O preço desta página é saindo de ${escapeHtml(origemNome || vm.origem)}.`
+    : "";
   const ctaBloco = encerrada
     ? ""
     : linkIndisponivel
     ? `<p class="det-buy-passo" data-link-indisponivel role="status">O link do parceiro para esta oferta não está disponível agora. ` +
-      `Você pode <a href="${escapeHtml(rotaQS)}">pesquisar voos desta rota</a> ou ver <a href="/ofertas">outras ofertas</a>.</p>` +
+      `Você pode <a href="${escapeHtml(buscaIndisponivelHref)}">${escapeHtml(buscaIndisponivelTxt)}</a> ou ver <a href="/ofertas">outras ofertas</a>.${avisoOrigemTrocada}</p>` +
       fonteBuy
     : `<p class="det-buy-passo">${escapeHtml(passoCompra)}</p>` +
       `<div class="det-buy-cta-row">` +
@@ -2904,17 +2935,17 @@ export function renderOfferPage(offer, { related = [], apiKey = "", noindex = fa
       fonteBuy +
       `</div>`;
   const comparo = vm.media
-    ? `<p class="det-buy-comparo"${priceDataAttr}>${vm.economia ? `<b>${escapeHtml(vm.economia)} a menos</b> ` : ""}que a média de <s>${escapeHtml(vm.media)}</s></p>`
+    ? `<p class="det-buy-comparo"${originPriceAttr}>${vm.economia ? `<b>${escapeHtml(vm.economia)} a menos</b> ` : ""}que a média de <s>${escapeHtml(vm.media)}</s></p>`
     : "";
   const publicadoData = vm.fontePreco ? "" : publicadoEmTexto(vm);
   const publicadoLinha =
     publicadoData && !encerrada
-      ? `<p class="det-buy-quando">Preço publicado em ${escapeHtml(publicadoData)}. Pode ter mudado desde então.</p>`
+      ? `<p class="det-buy-quando"${originPriceAttr}>Preço publicado em ${escapeHtml(publicadoData)}. Pode ter mudado desde então.</p>`
       : "";
   const buyBox =
     `<div class="det-buy">` +
-    `<span class="det-buy-label">${encerrada ? "Preço quando publicamos" : "Preço que vimos"}</span>` +
-    `<p class="det-buy-preco"${priceDataAttr}>${escapeHtml(vm.preco)}</p>` +
+    `<span class="det-buy-label"${originPriceAttr}>${encerrada ? "Preço quando publicamos" : "Preço que vimos"}</span>` +
+    `<p class="det-buy-preco"${originPriceAttr}>${escapeHtml(vm.preco)}</p>` +
     `<p class="det-buy-sub">ida e volta${vm.datas ? ` · ${escapeHtml(vm.datas)}` : ""}</p>` +
     comparo +
     publicadoLinha +
@@ -2945,7 +2976,7 @@ export function renderOfferPage(offer, { related = [], apiKey = "", noindex = fa
       : "") +
     `<h1 class="det-cidade">${escapeHtml(destinoLabel)}${origemNome ? `<span class="det-cidade-origem"> saindo de <span data-origin-city-label>${escapeHtml(origemNome)}</span></span>` : ""}</h1>` +
     (vm.local || vm.cia ? `<p class="det-local">${[vm.local, vm.cia].filter(Boolean).map(escapeHtml).join(" · ")}</p>` : "") +
-    `<div class="det-preco-row"${priceDataAttr}><span class="det-preco">${escapeHtml(vm.preco)}</span>${media}</div>${fonteHero}` +
+    `<div class="det-preco-row"${originPriceAttr}><span class="det-preco">${escapeHtml(vm.preco)}</span>${media}</div>${fonteHero}` +
     economia +
     fareErrorNote +
     (isLock ? "" : texto) +
@@ -2970,7 +3001,7 @@ export function renderOfferPage(offer, { related = [], apiKey = "", noindex = fa
           datas: vm.datas,
           href: ctaHref,
           rotulo: vm.affiliateUrl || buscaParceiro ? "Ver no Aviasales →" : "Ver voos →",
-          atributoPreco: priceDataAttr,
+          atributoPreco: originPriceAttr,
           atributoLink: atributoCta,
         })) +
     `</main>` +
@@ -3011,7 +3042,7 @@ export function renderOfferPage(offer, { related = [], apiKey = "", noindex = fa
 // GUIA / ROTEIRO
 // ---------------------------------------------------------------------------
 
-function diaArticleHtml(d, cidade, { anchorId = "" } = {}) {
+function diaArticleHtml(d, cidade, { anchorId = "", descAttr = "" } = {}) {
   const pontos = (d.pontos || []).map(pontoHtml).join("");
   const restQuery = d.restauranteEndereco
     ? `${d.restauranteNome}, ${d.restauranteEndereco}`
@@ -3043,7 +3074,7 @@ function diaArticleHtml(d, cidade, { anchorId = "" } = {}) {
     `<div class="dia-num"><span>DIA</span><strong>${escapeHtml(d.n)}</strong></div>` +
     `<div class="dia-body">` +
     `<h3>${escapeHtml(d.titulo)}</h3>` +
-    (d.desc ? `<p class="dia-desc">${escapeHtml(d.desc)}</p>` : "") +
+    (d.desc ? `<p class="dia-desc"${descAttr}>${escapeHtml(d.desc)}</p>` : "") +
     logistica +
     alternativa +
     (pontos ? `<div class="dia-pontos">${pontos}</div>` : "") +
@@ -3067,7 +3098,6 @@ function editorialWeekHtml(semanaDados, { cidade = "", ctaHref = "", ctaLabel = 
   const sectionId = semana.offerId ? `semana-${semana.offerId}` : "semana-lock";
   const cidadeNome = cidade || semana.cidade || "";
   const dias = (Array.isArray(semana.dias) ? semana.dias : []).map(normalizeGuideDia);
-  const artigos = dias.map((d) => diaArticleHtml(d, cidadeNome)).join("");
   const fonteNome = String(semana.tarifaFonte || "").trim();
   const quandoLonga = formatFontePrecoDataLonga(semana.tarifaFonteEm);
   const origemLock = String(semana.origem || originIata || "").trim();
@@ -3079,6 +3109,12 @@ function editorialWeekHtml(semanaDados, { cidade = "", ctaHref = "", ctaLabel = 
   if (origemLock && fareFrase) fareFrase += `, saindo de ${origemLock}`;
   const tarifa = semana.tarifa;
   const tarifaTxt = String(tarifa || "");
+  // Dia que cita a tarifa do lock ("no par do USD $279") tambem some com a troca.
+  const artigos = dias
+    .map((d) => diaArticleHtml(d, cidadeNome, {
+      descAttr: tarifaTxt && String(d.desc || "").includes(tarifaTxt) ? originAttr : "",
+    }))
+    .join("");
   const naoReais = tarifaTxt.includes("$") || /USD/i.test(tarifaTxt)
     ? " Não é preço em reais."
     : "";
@@ -3975,7 +4011,7 @@ export function renderTodayPage(pacote, { aviso = null, erro = false, ofertasAti
       return (
         `<article class="hoje-card" aria-labelledby="hoje-t-${idx}">` +
         `<div class="hoje-media">${foto}${credito}` +
-        (o.badge ? `<span class="of-badge badge-desconto">${escapeHtml(o.badge)}</span>` : "") +
+        (o.badge ? `<span class="of-badge badge-desconto"${precoDataAttr}>${escapeHtml(o.badge)}</span>` : "") +
         `</div>` +
         `<div class="hoje-body">` +
         `<p class="of-rota"><span data-origin-city-label>${escapeHtml(o.origemCidade)}</span> → ${escapeHtml(o.cidade)}</p>` +
@@ -3993,7 +4029,7 @@ export function renderTodayPage(pacote, { aviso = null, erro = false, ofertasAti
         originSelector +
         `<ul class="hoje-bullets">${bullets}</ul>` +
         (mesExtenso
-          ? `<p class="hoje-mes">Mês mais barato nos valores de referência da nossa curadoria: <strong>${escapeHtml(mesExtenso)}</strong>. São valores coletados à mão, não uma previsão.</p>`
+          ? `<p class="hoje-mes"${precoDataAttr}>Mês mais barato nos valores de referência da nossa curadoria: <strong>${escapeHtml(mesExtenso)}</strong>. São valores coletados à mão, não uma previsão.</p>`
           : "") +
         `<div class="hoje-ctas">` +
         `<a${isBookable ? ` data-oferta-cta="1"` : ""} class="btn btn-green" href="${escapeHtml(offerHref)}">${escapeHtml(ctaText)}</a>` +
@@ -5515,6 +5551,8 @@ function enhancementScript() {
       precoEls.forEach(function(el){
         if(novaOrigem!==origemOriginal){el.hidden=true;}
         else{el.hidden=false;}
+        // Campo escondido (preco-alvo do alerta) tambem nao pode ser enviado.
+        if('disabled' in el)el.disabled=el.hidden;
       });
       if(cidade){
         root.querySelectorAll('[data-origin-city-label]').forEach(function(el){
@@ -5541,6 +5579,7 @@ function enhancementScript() {
     // da oferta abre ja nessa origem. So vale origem que existe no seletor.
     try{
       var pedida=new URL(window.location.href).searchParams.get('origem');
+      if(pedida)pedida=pedida.trim().toUpperCase();
       if(pedida&&pedida!==origemOriginal&&[].some.call(select.options,function(o){return o.value===pedida;})){
         select.value=pedida;
         aplicaOrigem();

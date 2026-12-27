@@ -1364,28 +1364,30 @@ function handleExitHtml(req, res, id, url) {
   const utmSource = CANAIS_UTM.has(utmPedido) ? utmPedido : "";
   
   // Origem alteravel: permite que quem nao e de GRU reserve a mesma rota.
-  const origemPedida = url.searchParams.get("origem") || "";
+  // Origem desconhecida (ZZZ), igual ao destino ou da mesma cidade e ignorada:
+  // fica a da oferta.
+  const origemQuery = url.searchParams.get("origem") || "";
+  const origemPedida =
+    IATA_RE.test(origemQuery) && origemValidaPara(origemQuery, offer.destino) ? origemQuery.toUpperCase() : "";
   // Preenchida so quando a busca do parceiro muda mesmo de origem; e o que vai
   // para o marker e para a metrica.
   let origemTrocada = "";
   
   // Constroi tp.media URL a partir de aviasalesUrl + marker do env.
-  let affiliateUrl = live ? live.affiliate_url : offer.affiliateUrl || offer.affiliate_url;
+  let affiliateUrl = offer.affiliate_url || offer.affiliateUrl;
   let aviasalesUrl = offer.aviasalesUrl;
   
   // Se origem foi alterada E a oferta tem aviasalesUrl, reconstroi a URL.
-  // Origem desconhecida (ZZZ) ou igual ao destino e ignorada: fica a da oferta.
-  if (aviasalesUrl && IATA_RE.test(origemPedida) && origemValidaPara(origemPedida, offer.destino)) {
-    const novaOrigem = origemPedida.toUpperCase();
+  if (aviasalesUrl && origemPedida) {
     const origemOriginal = (offer.origem || "GRU").toUpperCase();
     // Troca a origem na URL do Aviasales: GRU1209BUE19091 -> REC1209BUE19091
     const urlTrocada = aviasalesUrl.replace(
       new RegExp(`/${origemOriginal}(\\d{4})`, "g"),
-      `/${novaOrigem}$1`
+      `/${origemPedida}$1`
     );
     if (urlTrocada !== aviasalesUrl) {
       aviasalesUrl = urlTrocada;
-      origemTrocada = novaOrigem;
+      origemTrocada = origemPedida;
     }
   }
   
@@ -1396,7 +1398,7 @@ function handleExitHtml(req, res, id, url) {
       // que nao funciona ou enviar a pessoa para HTTP 409, devolvemos 200 com
       // uma pagina honesta que explica a limitacao: o card da oferta com um
       // aviso no lugar do botao de reserva.
-      sendHtml(res, 200, renderOfferPage(offer, { noindex: true, linkIndisponivel: true }), NOINDEX_HEADERS);
+      sendHtml(res, 200, renderOfferPage(offer, { noindex: true, linkIndisponivel: true, origemPedida }), NOINDEX_HEADERS);
       return;
     }
     // sub_id para Travelpayouts: {utm_source}_{offer_id}_{origem}, e.g. "wa_gru-eze_rec"
@@ -1416,7 +1418,7 @@ function handleExitHtml(req, res, id, url) {
   // "javascript:" etc.): nao ha para onde mandar com seguranca; devolve o
   // detalhe da oferta.
   if (!affiliateUrl || !isSafeRedirectUrl(affiliateUrl)) {
-    sendHtml(res, 409, renderOfferPage(offer, { noindex: true, linkIndisponivel: true }), NOINDEX_HEADERS);
+    sendHtml(res, 409, renderOfferPage(offer, { noindex: true, linkIndisponivel: true, origemPedida }), NOINDEX_HEADERS);
     return;
   }
   registrarSaida(req, {
