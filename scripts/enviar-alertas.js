@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // ---------------------------------------------------------------------------
-// WORKER DE ENVIO — processa a fila de alertas e manda os e-mails.
+// WORKER DE ENVIO — processa a fila de alertas (e-mail e WhatsApp).
 //
 //   node scripts/enviar-alertas.js              # processa ate 200 pendentes
 //   node scripts/enviar-alertas.js --limite 50
@@ -9,9 +9,10 @@
 // Feito para rodar num cron. E IDEMPOTENTE: rodar duas vezes seguidas nao
 // reenvia o que ja saiu (checkpoint em data/alert_queue.checkpoint).
 //
-// Sem AONDE_EMAIL_PROVIDER configurado ele roda em modo "registro": processa a
-// fila, grava o log e DIZ que nao enviou nada. Nao finge envio — quem confia
-// num alerta que nunca chega perde a viagem, nao o e-mail.
+// Sem AONDE_EMAIL_PROVIDER / AONDE_WHATSAPP_PROVIDER o canal correspondente
+// roda em modo "registro" (dry-run): processa a fila, grava o log e DIZ que
+// nao enviou nada. Nao finge envio — quem confia num alerta que nunca chega
+// perde a viagem, nao o e-mail.
 // ---------------------------------------------------------------------------
 
 import { processarFila } from "../src/newsletter/worker.js";

@@ -110,7 +110,11 @@ export function deriveTipo(origin, destination) {
 
 function parseDateSafe(value) {
   if (!value) return null;
-  const date = new Date(value);
+  // Data escrita e dia de calendario no aeroporto, nao instante: passar pelo
+  // fuso do processo mostraria "28 fev" para 2027-03-01 em Sao Paulo. O
+  // resultado e sempre lido em UTC (getUTC*).
+  const escrita = typeof value === "string" ? /^\d{4}-\d{2}-\d{2}(?=[T ]|$)/.exec(value.trim()) : null;
+  const date = new Date(escrita ? `${escrita[0]}T00:00:00Z` : value);
   if (Number.isNaN(date.getTime())) return null;
   return date;
 }
@@ -120,8 +124,8 @@ function padDay(day) {
 }
 
 function formatDayMonth(date) {
-  const day = padDay(date.getDate());
-  const month = MONTHS_PT_BR[date.getMonth()];
+  const day = padDay(date.getUTCDate());
+  const month = MONTHS_PT_BR[date.getUTCMonth()];
   return `${day} ${month}`;
 }
 
@@ -141,8 +145,8 @@ export function formatDateRangePtBr(departDate, returnDate) {
 
   if (depart && ret) {
     // Mesmo mes: "12-24 out". Meses diferentes: "28 set-03 out".
-    if (depart.getMonth() === ret.getMonth() && depart.getFullYear() === ret.getFullYear()) {
-      return `${padDay(depart.getDate())}–${formatDayMonth(ret)}`;
+    if (depart.getUTCMonth() === ret.getUTCMonth() && depart.getUTCFullYear() === ret.getUTCFullYear()) {
+      return `${padDay(depart.getUTCDate())}–${formatDayMonth(ret)}`;
     }
     return `${formatDayMonth(depart)}–${formatDayMonth(ret)}`;
   }
@@ -211,9 +215,17 @@ export function computeDiscount(precoCentavos, mediaCentavos) {
  * @returns {object} Offer parcial
  */
 export function toOffer(deal, options = {}) {
+  const partida = typeof deal.departDate === "string" ? deal.departDate.trim() : null;
   const precoCentavos = centavosFromPrice(deal.price);
   const { desconto_pct, economia_centavos } = computeDiscount(precoCentavos, options.mediaCentavos);
-  const moeda = String(deal.currency || "BRL").toUpperCase();
+
+  // Staleness: propaga o instante em que a tarifa foi vista (nunca inventa).
+  const vistoEm =
+    deal.visto_em ||
+    deal.foundAt ||
+    deal.found_at ||
+    options.vistoEm ||
+    null;
 
   return {
     id: options.id || `${(deal.origin || "").toLowerCase()}-${(deal.destination || "").toLowerCase()}`,
@@ -222,14 +234,19 @@ export function toOffer(deal, options = {}) {
     tipo: deriveTipo(deal.origin, deal.destination),
     cia: AIRLINE_NAMES[deal.airline] || deal.airline || null,
     preco_centavos: precoCentavos,
-    // Sem o campo, o preco e em real (convencao dos registros ja guardados).
-    ...(moeda === "BRL" ? {} : { moeda }),
     media_centavos: options.mediaCentavos ?? null,
     desconto_pct,
     economia_centavos,
+    // Moeda dos campos *_centavos; sem ela a tela assume real.
+    moeda: String(deal.currency ?? "").trim().toUpperCase() || null,
     is_erro_tarifa: options.isErroTarifa ?? false,
     datas_sugeridas: formatDateRangePtBr(deal.departDate, deal.returnDate),
-    ida: typeof deal.departDate === "string" ? deal.departDate.slice(0, 10) : null,
+    ida: partida === null ? null : partida.slice(0, 10),
+    // Horario da partida, quando o parceiro informa: `ida` fica so com o dia (e o
+    // que as telas e os links usam) e `ida_em` encerra a oferta na hora certa.
+    // Horario invalido vai junto, sem corte: offerDeparture encerra a oferta, em
+    // vez de ela passar por voo sem horario.
+    ida_em: partida !== null && partida.length > 10 ? partida : null,
     volta: typeof deal.returnDate === "string" ? deal.returnDate.slice(0, 10) : null,
     // Prazo que o fornecedor deu para a tarifa. Nao e `expires_at`, que e o da
     // curadoria: vence o que chegar primeiro. Sempre gravado, porque o upsert
@@ -240,6 +257,11 @@ export function toOffer(deal, options = {}) {
     // Para preencher com imagem real do Wikimedia, use enrichOfferWithImage.
     thumb_url: options.thumbUrl ?? null,
     status: options.status || "rascunho",
+    visto_em: vistoEm,
+    fonte_preco: deal.fonte_preco || options.fontePreco || null,
+    fonte_preco_em: deal.fonte_preco_em || null,
+    fontePreco: deal.fonte_preco || options.fontePreco || null,
+    fontePrecoEm: deal.fonte_preco_em || null,
   };
 }
 

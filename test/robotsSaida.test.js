@@ -14,6 +14,9 @@ import { renderOfferPage } from "../src/render/htmlRenderer.js";
 import { OFFERS as CONTENT_OFFERS } from "../src/render/aondeContent.js";
 import { fixaRelogio } from "../scripts/test-support/relogio.js";
 
+// Antes da ida de todas as ofertas editoriais: /saida/:id nao abre voo que ja partiu.
+const ANTES_DAS_IDAS = "2026-08-30";
+
 // 3 out 2026: as ofertas citadas aqui (gig-ssa, ida 7 nov) ainda nao embarcaram.
 const COM_OFERTAS_NO_AR = "2026-10-03";
 
@@ -50,6 +53,7 @@ test("renderOfferPage so emite noindex quando pedido", () => {
 });
 
 test("GET /saida/gru-fln SEM marker e noindex (meta + X-Robots-Tag) e nao cria tp.media", async (t) => {
+  fixaRelogio(t, ANTES_DAS_IDAS);
   const { baseUrl } = await withServer(t);
   const res = await fetch(`${baseUrl}/saida/gru-fln`);
   assert.equal(res.status, 200);
@@ -60,6 +64,7 @@ test("GET /saida/gru-fln SEM marker e noindex (meta + X-Robots-Tag) e nao cria t
 });
 
 test("GET /saida/gru-fln COM marker continua noindex e com o mesmo link tp.media", async (t) => {
+  fixaRelogio(t, ANTES_DAS_IDAS);
   const { baseUrl } = await withServer(t, { marker: "test-marker-robots" });
   const res = await fetch(`${baseUrl}/saida/gru-fln`);
   assert.equal(res.status, 200);
@@ -81,6 +86,7 @@ test("GET /ofertas/gig-ssa continua indexavel com e sem marker", async (t) => {
 });
 
 test("GET /saida/:id de oferta sem link de reserva (409) tambem e noindex", async (t) => {
+  fixaRelogio(t, ANTES_DAS_IDAS);
   const { baseUrl } = await withServer(t);
   const res = await fetch(`${baseUrl}/saida/gru-lis`);
   assert.equal(res.status, 409);

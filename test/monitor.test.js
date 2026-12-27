@@ -5,8 +5,10 @@ import os from "node:os";
 import path from "node:path";
 
 import { runMonitor } from "../src/monitor.js";
+import { recordPrices } from "../src/store/priceHistory.js";
 import { listOffers, getOffer } from "../src/store/offersStore.js";
 import { setFetchImpl, resetFetchImpl, clearHttpCache } from "../src/http.js";
+import { fixaRelogio } from "../scripts/test-support/relogio.js";
 
 function jsonResponse(payload, status = 200) {
   return new Response(JSON.stringify(payload), {
@@ -133,6 +135,16 @@ test("runMonitor faz upsert por id sem duplicar entre rodadas", async (t) => {
   assert.ok(getOffer("gru-lis"));
 });
 
+test("runMonitor grava a moeda, e uma rodada em BRL nao herda o USD da anterior", async (t) => {
+  await setup(t, async () => jsonResponse({ success: true, data: [apiDeal("GRU", "LIS", 1000, 0)] }));
+  const routes = [{ origin: "GRU", destination: "LIS" }];
+  await runMonitor({ routes, currency: "USD" });
+  assert.equal(getOffer("gru-lis").moeda, "USD");
+  clearHttpCache();
+  await runMonitor({ routes });
+  assert.equal(getOffer("gru-lis").moeda, "BRL");
+});
+
 test("runMonitor marca is_erro_tarifa quando ha desconto forte e amostra suficiente", async (t) => {
   await setup(t, async (url) => {
     const u = String(url);
@@ -159,4 +171,83 @@ test("runMonitor retorna ok:false quando todas as rotas falham", async (t) => {
   assert.equal(result.ok, false);
   assert.equal(result.perRoute["GRU-LIS"].ok, false);
   assert.equal(result.offers.length, 0);
+});
+
+test("runMonitor enfileira alertas de oferta publicada quando ha assinante elegivel", async (t) => {
+  fixaRelogio(t, "2026-07-21"); // antes da validade (27 jul) e da ida (1 set)
+  const dir = await setup(t, async () => {
+    const deals = [1800, 1900, 2000, 2100, 2200, 2300].map((p, i) =>
+      apiDeal("GRU", "MCO", p, i)
+    );
+    return jsonResponse({ success: true, data: deals });
+  });
+  const { subscribe, confirm } = await import("../src/newsletter/subscriberStore.js");
+  const { addAlertRule } = await import("../src/newsletter/alertRules.js");
+  const { readFile } = await import("node:fs/promises");
+
+  const sub = subscribe({ email: "alerta@example.com", origem: "GRU" });
+  assert.equal(sub.ok, true);
+  const confirmed = confirm(sub.token);
+  assert.equal(confirmed.ok, true);
+  addAlertRule({ subscriberId: confirmed.subscriber.id, origem: "GRU", destino: "MCO", precoAlvoCentavos: 50000000 });
+
+  const result = await runMonitor({
+    routes: [{ origin: "GRU", destination: "MCO" }],
+    draftStatus: "publicada",
+    alertas: true,
+  });
+  assert.equal(result.ok, true);
+  assert.ok(result.alerts.queued >= 1, `esperado >=1, veio ${result.alerts.queued}`);
+  const fila = await readFile(path.join(dir, "alert_queue.jsonl"), "utf8");
+  assert.match(fila, /GRU/);
+  assert.doesNotMatch(fila, /alerta@example\.com/);
+});
+
+test("runMonitor com alertas:false nao enfileira", async (t) => {
+  const dir = await setup(t, async () => {
+    const deals = [1800, 1900, 2000, 2100, 2200, 2300].map((p, i) =>
+      apiDeal("GRU", "MCO", p, i)
+    );
+    return jsonResponse({ success: true, data: deals });
+  });
+  const { existsSync } = await import("node:fs");
+  const result = await runMonitor({
+    routes: [{ origin: "GRU", destination: "MCO" }],
+    alertas: false,
+  });
+  assert.equal(result.alerts.queued, 0);
+  assert.equal(existsSync(path.join(dir, "alert_queue.jsonl")), false);
+});
+
+test("H3: historico em real nao vira desconto nem erro de tarifa de oferta em dolar", async (t) => {
+  await setup(t, async () => jsonResponse({ success: true, data: [apiDeal("GRU", "LIS", 268, 0)] }));
+  const routes = [{ origin: "GRU", destination: "LIS" }];
+  const emReal = (n) =>
+    recordPrices(Array.from({ length: n }, () => ({ origin: "GRU", destination: "LIS", price: 1000, currency: "BRL" })));
+
+  // 4x R$ 1.000 + 1x US$ 268 dava media 853,60 e 69% de desconto.
+  emReal(4);
+  const semHistoricoProprio = async () => {
+    const { offers: [offer], perRoute } = await runMonitor({ routes, currency: "USD" });
+    assert.equal(offer.moeda, "USD");
+    assert.equal(offer.media_centavos, null);
+    assert.ok(!offer.desconto_pct && !offer.economia_centavos);
+    assert.equal(offer.is_erro_tarifa, false);
+    assert.equal(perRoute["GRU-LIS"].statsUsed, null);
+    assert.equal(perRoute["GRU-LIS"].mediaCentavos, null);
+  };
+  await semHistoricoProprio();
+  // Com amostra em real de sobra para o erro de tarifa (minimo 10), continua sem.
+  emReal(12);
+  clearHttpCache();
+  await semHistoricoProprio();
+
+  // Historico na mesma moeda segue valendo, e so ele entra na media.
+  recordPrices(Array.from({ length: 10 }, () => ({ origin: "GRU", destination: "LIS", price: 1000, currency: "USD" })));
+  clearHttpCache();
+  const { offers: [offer], perRoute } = await runMonitor({ routes, currency: "usd" });
+  assert.equal(offer.moeda, "USD");
+  assert.equal(perRoute["GRU-LIS"].statsUsed.currency, "USD");
+  assert.equal(perRoute["GRU-LIS"].statsUsed.sampleCount, 13); // 10 + 3 rodadas de 268
+  assert.equal(offer.media_centavos, Math.round((10 * 100000 + 3 * 26800) / 13));
 });

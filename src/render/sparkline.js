@@ -15,7 +15,7 @@
 //   import { getRouteSeries } from "../store/priceHistory.js";
 //   import { renderRouteSparkline } from "./sparkline.js";
 //
-//   const series = getRouteSeries(offer.origem, offer.destino, { windowDays: 90 });
+//   const series = getRouteSeries(offer.origem, offer.destino, { windowDays: 90, currency: offer.moeda });
 //   const svgCompacto = renderRouteSparkline(series, { variant: "compact" });
 //   const svgComRotulos = renderRouteSparkline(series, { variant: "labeled" });
 //
@@ -24,7 +24,7 @@
 // entao pode ser encaixado direto no lugar do grafico sem `if` extra no
 // chamador.
 
-import { escapeHtml, formatBRL } from "./texto.js";
+import { escapeHtml, formatCentavos, normalizarMoeda } from "./texto.js";
 
 // Minimo de pontos na serie para desenhar uma linha de tendencia. Espelha
 // o default de getRouteStats/getRouteSeries (DEFAULT_MIN_SAMPLES = 5), mas
@@ -37,6 +37,11 @@ function slugify(str) {
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/(^-+|-+$)/g, "") || "rota";
+}
+
+/** Preco na moeda da serie, ja escapado. Serie sem moeda e em real. */
+function precoDaSerie(series, centavos) {
+  return escapeHtml(formatCentavos(centavos, normalizarMoeda(series.currency)));
 }
 
 function round1(n) {
@@ -76,10 +81,10 @@ function formatDateBR(iso) {
 export function buildTrendAriaLabel(series) {
   const origem = escapeHtml(series.origin);
   const destino = escapeHtml(series.destination);
-  const hoje = formatBRL(series.latestCentavos);
-  const media = formatBRL(series.mediaCentavos);
-  const minimo = formatBRL(series.minCentavos);
-  const maximo = formatBRL(series.maxCentavos);
+  const hoje = precoDaSerie(series, series.latestCentavos);
+  const media = precoDaSerie(series, series.mediaCentavos);
+  const minimo = precoDaSerie(series, series.minCentavos);
+  const maximo = precoDaSerie(series, series.maxCentavos);
   return (
     `Preço de ${origem} para ${destino}: hoje ${hoje}, média dos últimos ` +
     `${series.windowDays} dias ${media}, mínimo ${minimo}, máximo ${maximo} ` +
@@ -241,9 +246,9 @@ export function renderLabeledSparkline(series, options = {}) {
 
   // buildTrendAriaLabel ja escapa origem/destino internamente.
   const label = buildTrendAriaLabel(series);
-  const hojeTxt = escapeHtml(`Hoje ${formatBRL(series.latestCentavos)} · ${formatDateBR(series.latestObservedAt)}`);
-  const mediaTxt = escapeHtml(`Média (${series.windowDays}d) ${formatBRL(series.mediaCentavos)}`);
-  const minTxt = escapeHtml(`Mínimo ${formatBRL(series.minCentavos)}`);
+  const hojeTxt = `Hoje ${precoDaSerie(series, series.latestCentavos)} · ${formatDateBR(series.latestObservedAt)}`;
+  const mediaTxt = `Média (${escapeHtml(series.windowDays)}d) ${precoDaSerie(series, series.mediaCentavos)}`;
+  const minTxt = `Mínimo ${precoDaSerie(series, series.minCentavos)}`;
 
   const labelsY = height - 12;
 

@@ -9,6 +9,9 @@
 // o worker duas vezes seguidas NAO reenvia o que ja saiu. Isso importa porque
 // o cron pode disparar em paralelo com uma execucao manual, e e-mail repetido
 // e a forma mais rapida de perder um assinante.
+//
+// CANAIS: item.canal === "whatsapp" vai para whatsappSender (dry-run sem
+// credenciais); o restante continua em e-mail.
 // ---------------------------------------------------------------------------
 
 import { readFileSync, writeFileSync, openSync, closeSync, writeSync, unlinkSync, existsSync, statSync } from "node:fs";
@@ -19,6 +22,18 @@ import { enviarEmail, provedorConfigurado } from "./sender.js";
 import { buildPriceAlertEmail } from "./emailTemplates.js";
 import { listSubscribers, hashEmail } from "./subscriberStore.js";
 import { getConfig } from "../config.js";
+import { attributedOfferUrl } from "./attribution.js";
+import {
+  enviarWhatsapp,
+  montarTextoAlertaWhatsapp,
+  provedorWhatsappConfigurado,
+} from "./whatsappSender.js";
+import { formatBRL } from "../render/texto.js";
+import { getOffer } from "../store/offersStore.js";
+import { OFFERS as CONTENT_OFFERS } from "../render/aondeContent.js";
+import { ofertaPodeSerEnviada, precoCentavosDaOferta } from "../offers/elegibilidade.js";
+import { arquivoEstados, chaveDaLinha, lerEstados, matchAlerts } from "./alertMatcher.js";
+import { listAlertRules } from "./alertRules.js";
 
 function arquivoFila() {
   return path.join(resolveDataDir(), "alert_queue.jsonl");
@@ -26,20 +41,8 @@ function arquivoFila() {
 function arquivoCheckpoint() {
   return path.join(resolveDataDir(), "alert_queue.checkpoint");
 }
-function arquivoEstados() {
-  return path.join(resolveDataDir(), "alert_queue.states.json");
-}
 function arquivoLock() {
   return path.join(resolveDataDir(), "alert_queue.lock");
-}
-
-function lerEstados() {
-  try {
-    const data = JSON.parse(readFileSync(arquivoEstados(), "utf-8"));
-    return data && typeof data === "object" && !Array.isArray(data) ? data : {};
-  } catch {
-    return {};
-  }
 }
 
 function gravarEstados(estados) {
@@ -110,11 +113,40 @@ function assinantePorHash(hash, assinantes) {
 }
 
 /**
- * Processa a fila de alertas pendentes.
+ * A oferta da linha como esta AGORA, ou null se nao pode mais ser anunciada. Ela
+ * pode ter vencido, saido do ar ou mudado de moeda ou de preco enquanto esperava
+ * na fila; quem envia usa sempre o preco devolvido aqui, nunca o da linha.
+ * Mesma precedencia da pagina /ofertas/:id: o store manda, e o editorial so vale
+ * para id fora do store. Oferta do store precisa de preco numerico, como no resumo
+ * semanal; o texto `preco` so conta no editorial.
+ * Oferta que nao existe mais tambem nao sai (o link daria 404).
+ */
+function ofertaAtual(offerId, agora) {
+  if (!offerId) return null;
+  const doStore = getOffer(offerId);
+  if (doStore && doStore.status !== "publicada") return null;
+  const oferta = doStore || CONTENT_OFFERS.find((o) => o.id === offerId);
+  if (!ofertaPodeSerEnviada(oferta, agora)) return null;
+  const preco = precoCentavosDaOferta(doStore ? { preco_centavos: doStore.preco_centavos } : oferta);
+  return preco === null ? null : { ...oferta, preco_centavos: preco };
+}
+
+/** A oferta atual ainda atende a alguma regra do assinante, neste canal? */
+function atendeRegra(oferta, sub, canal, agora) {
+  return matchAlerts(oferta, { rules: listAlertRules(), subscribers: [sub], agora }).some(
+    (m) => String(m.canal || "email").toLowerCase() === canal
+  );
+}
+
+/**
+ * Processa a fila de alertas pendentes. O relogio (`now`) e lido de novo a cada
+ * linha: uma tarifa que vence no meio da rodada nao sai para os proximos.
+ * `agora` congela o instante da rodada inteira.
  *
+ * @param {{limite?: number, agora?: Date, now?: () => Date|number}} [opts]
  * @returns {Promise<{ok:boolean, lidos:number, enviados:number, pulados:number, falhas:number, modo:string}>}
  */
-export async function processarFila({ limite = 200, agora = new Date() } = {}) {
+export async function processarFila({ limite = 200, agora, now = () => agora ?? new Date() } = {}) {
   const lock = adquirirLock();
   if (!lock) {
     return {
@@ -129,7 +161,7 @@ export async function processarFila({ limite = 200, agora = new Date() } = {}) {
     };
   }
   try {
-    return await processarFilaInterna({ limite, agora });
+    return await processarFilaInterna({ limite, now });
   } finally {
     try {
       unlinkSync(lock);
@@ -139,14 +171,17 @@ export async function processarFila({ limite = 200, agora = new Date() } = {}) {
   }
 }
 
-async function processarFilaInterna({ limite = 200, agora = new Date() } = {}) {
+async function processarFilaInterna({ limite, now }) {
   const linhas = lerFila();
   const jaFeitos = lerCheckpoint();
   const pendentes = linhas.slice(jaFeitos, jaFeitos + limite);
   const estados = lerEstados();
 
-  const prov = provedorConfigurado();
-  const modo = !prov || prov.erro ? "registro" : prov.nome;
+  const provEmail = provedorConfigurado();
+  const provWa = provedorWhatsappConfigurado();
+  // `modo` permanece o do e-mail (compat com scripts/enviar-alertas.js e testes).
+  const modo = !provEmail || provEmail.erro ? "registro" : provEmail.nome;
+  const modoWhatsapp = !provWa || provWa.erro ? "registro" : provWa.nome;
 
   let enviados = 0;
   let pulados = 0;
@@ -164,7 +199,7 @@ async function processarFilaInterna({ limite = 200, agora = new Date() } = {}) {
       continue; // linha corrompida nao trava a fila
     }
 
-    const chave = item && item.id ? String(item.id) : `linha:${jaFeitos + i}`;
+    const chave = chaveDaLinha(item, jaFeitos + i);
     if (estados[chave] === "enviado") {
       pulados++;
       continue;
@@ -176,25 +211,75 @@ async function processarFilaInterna({ limite = 200, agora = new Date() } = {}) {
     const sub = assinantePorHash(item.subscriberEmailHash, assinantes);
     // Assinante apagado, descadastrado ou com a PII removida: nao ha para quem
     // mandar, e isso NAO e falha — e o sistema respeitando o descadastro.
-    if (!sub || !sub.email || !sub.double_optin_confirmed || sub.unsubscribed_at) {
+    if (!sub || !sub.double_optin_confirmed || sub.unsubscribed_at) {
       pulados++;
+      estados[chave] = "pulado";
+      gravarEstados(estados);
       continue;
     }
+
+    const canal = String(item.canal || "email").toLowerCase();
+    const agora = now();
+    const oferta = ofertaAtual(item.offerId, agora);
+    if (!oferta || !atendeRegra(oferta, sub, canal, agora)) {
+      pulados++;
+      estados[chave] = "pulado";
+      gravarEstados(estados);
+      continue;
+    }
+
+    const base = getConfig().siteUrl;
+    const origem = String(oferta.origem).toUpperCase();
+    const destino = String(oferta.destino || "").toUpperCase() || null;
+    const offerUrl = attributedOfferUrl(base, oferta.id, {
+      medium: canal === "whatsapp" ? "whatsapp" : "email",
+      campaign: "price-alert",
+      content: oferta.id,
+    });
+    const unsubscribeUrl = sub.email
+      ? `${base}/api/newsletter/unsubscribe?email=${encodeURIComponent(sub.email)}`
+      : `${base}/alertas`;
 
     estados[chave] = "reivindicado";
     gravarEstados(estados);
 
-    const base = getConfig().siteUrl;
-    const { assunto, textoPlano, html } = buildPriceAlertEmail({
-      email: sub.email,
-      origem: item.offerRoute ? String(item.offerRoute).split("-")[0] : sub.origem_preferida,
-      destino: item.offerRoute ? String(item.offerRoute).split("-")[1] : null,
-      precoCentavos: item.precoCentavos,
-      offerUrl: item.offerId ? `${base}/ofertas/${encodeURIComponent(item.offerId)}` : base,
-      unsubscribeUrl: `${base}/api/newsletter/unsubscribe?email=${encodeURIComponent(sub.email)}`,
-    });
+    let r;
+    if (canal === "whatsapp") {
+      if (!sub.whatsapp) {
+        pulados++;
+        estados[chave] = "pulado";
+        gravarEstados(estados);
+        continue;
+      }
+      const texto = montarTextoAlertaWhatsapp({
+        origem,
+        destino,
+        precoLabel: formatBRL(oferta.preco_centavos),
+        offerUrl,
+      });
+      r = await enviarWhatsapp({
+        para: sub.whatsapp,
+        texto,
+        emailHash: item.subscriberEmailHash,
+      });
+    } else {
+      if (!sub.email) {
+        pulados++;
+        estados[chave] = "pulado";
+        gravarEstados(estados);
+        continue;
+      }
+      const { assunto, textoPlano, html } = buildPriceAlertEmail({
+        email: sub.email,
+        origem,
+        destino,
+        precoCentavos: oferta.preco_centavos,
+        offerUrl,
+        unsubscribeUrl,
+      });
+      r = await enviarEmail({ para: sub.email, assunto, textoPlano, html });
+    }
 
-    const r = await enviarEmail({ para: sub.email, assunto, textoPlano, html });
     if (r.ok) {
       enviados++;
       estados[chave] = "enviado";
@@ -204,10 +289,19 @@ async function processarFilaInterna({ limite = 200, agora = new Date() } = {}) {
       // rodada ela e retentada, em vez de ser perdida.
       delete estados[chave];
       gravarEstados(estados);
-      console.error("[aonde-affiliates] Falha temporária ao enviar alerta; a linha volta para a fila.", r.motivo || r.estado || "");
+      console.error(
+        "[aonde-affiliates] Falha temporária ao enviar alerta; a linha volta para a fila.",
+        r.motivo || r.estado || ""
+      );
       falhas++;
       processadas--;
       break;
+    } else if (r.estado === "sem_provedor") {
+      // Dry-run: credenciais ausentes. Avanca o checkpoint para nao travar a
+      // fila, mas NAO marca como enviado — o log do canal registra o dry-run.
+      estados[chave] = "registro";
+      gravarEstados(estados);
+      pulados++;
     } else {
       estados[chave] = "falha";
       gravarEstados(estados);
@@ -225,6 +319,7 @@ async function processarFilaInterna({ limite = 200, agora = new Date() } = {}) {
     pulados,
     falhas,
     modo,
+    modoWhatsapp,
     pendentesRestantes: Math.max(0, linhas.length - (jaFeitos + processadas)),
   };
 }

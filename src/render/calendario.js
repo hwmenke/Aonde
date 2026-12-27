@@ -14,7 +14,7 @@
 
 import { GUIDE_LIST, MONTH_NAMES } from "./aondeContent.js";
 import { cidadeDoIata } from "./aeroportos.js";
-import { formatBRL } from "./texto.js";
+import { formatBRL, normalizarMoeda } from "./texto.js";
 import {
   dataIdaIso,
   diaDaIda,
@@ -22,11 +22,12 @@ import {
   diaProduto,
   idaExplicita,
   instanteDaPartida,
+  instanteDeSaidaDoAr,
   ofertaEncerrada,
   publicacaoDaOferta,
   voltaExplicita,
 } from "../offerDeparture.js";
-import { offersParaEscolha } from "../offers/elegibilidade.js";
+import { moedaDaOferta, offersParaEscolha } from "../offers/elegibilidade.js";
 import { somarDiasIso } from "../flights/consulta.js";
 import { idDeOfertaValido } from "../validate.js";
 
@@ -308,26 +309,9 @@ export function hrefSaidaVoo({ origem, destino, ida, volta }) {
 
 // ---- Ofertas do store ---------------------------------------------------------
 
-/** O dia ESCRITO ("2027-03-01T23:00:00-03:00" é 1º de março), se existir no calendário. */
-function diaEscrito(valor) {
-  const m = /^(\d{4}-\d{2}-\d{2})(?:[T ]|$)/.exec(typeof valor === "string" ? valor.trim() : "");
-  return m && somarDiasIso(m[1], 0) === m[1] ? m[1] : null;
-}
-
 const preenchido = (v) => v !== undefined && v !== null && String(v).trim() !== "";
 const soDia = (v) => typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v.trim());
 const soDiaValido = (v) => soDia(v) && diaDe(v) !== null;
-
-/**
- * Instante em milissegundos. Hora sem fuso é horário de Brasília. Texto ilegível
- * ou dia que não existe dá NaN: `new Date` faria de 30 de fevereiro 2 de março.
- */
-function instante(valor) {
-  if (typeof valor !== "string") return new Date(valor).getTime();
-  const m = /^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?)(?:(Z)|([+-]\d{2}):?(\d{2}))?$/i.exec(valor.trim());
-  if (!m || !diaEscrito(m[1])) return NaN;
-  return Date.parse(`${m[1]}T${m[2]}${m[3] ? "Z" : m[4] ? `${m[4]}:${m[5]}` : "-03:00"}`);
-}
 
 /** As grafias de um mesmo campo de data têm de existir no calendário e concordar. */
 function datasCoerentes(...valores) {
@@ -364,22 +348,6 @@ function aindaVaiPartir(oferta, ida, agora, hojeIso) {
   return partida === null ? ida > hojeIso : ida >= hojeIso && partida > agora.getTime();
 }
 
-/** Prazos preenchidos, da curadoria e do fornecedor: vale o que vencer primeiro. */
-function prazosDaOferta(oferta) {
-  return [oferta.expires_at, oferta.expiresAt, oferta.supplier_expires_at].filter(preenchido);
-}
-
-/**
- * True quando algum prazo já passou no instante `agora`. Prazo só com o dia vale
- * até o fim dele no fuso do produto. Prazo preenchido e ilegível conta como
- * vencido: não dá para confirmar a tarifa.
- */
-function vencida(oferta, agora) {
-  return prazosDaOferta(oferta).some((prazo) =>
-    soDia(prazo) ? !diaEscrito(prazo) || prazo.trim() < diaProduto(agora) : !(instante(prazo) > agora.getTime())
-  );
-}
-
 /** Último instante do dia de hoje no fuso do produto, em milissegundos. */
 function fimDoDia(agora) {
   const hoje = diaProduto(agora);
@@ -393,22 +361,23 @@ function fimDoDia(agora) {
   return dentro;
 }
 
-/** Registro sem moeda é em real: é a convenção dos antigos (ver `toOffer`). */
+/** Registro sem moeda (ou só com espaços) é em real: é a convenção dos antigos (ver `toOffer`). */
 function emReal(oferta) {
-  return [oferta.moeda, oferta.currency].every((m) => !m || String(m).trim().toUpperCase() === "BRL");
+  return moedaDaOferta(oferta) === "BRL" && [oferta.moeda, oferta.currency].every((m) => normalizarMoeda(m) === "BRL");
 }
 
 /** Só o que dá para reservar, em real, ainda no prazo e com ida futura. Resto: null. */
 function lerOferta(oferta, agora, hojeIso) {
   if (!oferta || !idDeOfertaValido(oferta.id) || oferta.status !== "publicada" || oferta.aviasalesBuy === false) return null;
   if (!emReal(oferta) || !Number.isSafeInteger(oferta.preco_centavos) || oferta.preco_centavos <= 0) return null;
-  // Partida ilegível em qualquer campo (fuso +25:00, hora 25) também encerra.
+  // A mesma regra de /ofertas e /saida: ida passada, tarifa vencida em qualquer
+  // campo de prazo, ou prazo ou partida ilegível (fuso +25:00, hora 25).
   if (ofertaEncerrada(oferta, agora)) return null;
   const origem = lerIata(String(oferta.origem || "").trim());
   const destino = lerIata(String(oferta.destino || "").trim());
   if (!origem || !destino) return null;
   const viagem = itinerarioDaOferta(oferta);
-  if (!viagem || !aindaVaiPartir(oferta, viagem.ida, agora, hojeIso) || vencida(oferta, agora)) return null;
+  if (!viagem || !aindaVaiPartir(oferta, viagem.ida, agora, hojeIso)) return null;
   return {
     id: oferta.id,
     precoCentavos: oferta.preco_centavos,
@@ -558,11 +527,8 @@ export function montarCalendario(filtros, { agora: relogio, offers = [] } = {}) 
     const o = lerOferta(registro, agora, hojeIso);
     if (!o || !mesmaCidade(o.origem, filtros.origem) || !cabeNaDuracao(o, filtros.duracao)) continue;
     noAr.push(o);
-    // Prazo só com o dia acaba na virada, que já é o teto.
-    const prazos = prazosDaOferta(registro).filter((p) => !soDia(p)).map(instante);
-    // Um NaN aqui derrubaria a resposta inteira em `toISOString`.
-    const instantes = [instanteDaPartida(registro) ?? Infinity, ...prazos].filter((ms) => !Number.isNaN(ms));
-    validoAte = Math.min(validoAte, ...instantes);
+    // Nunca NaN aqui (derrubaria `toISOString`): prazo ilegível já saiu em `lerOferta`.
+    validoAte = Math.min(validoAte, instanteDeSaidaDoAr(registro));
   }
 
   const foraDaMatriz = [];

@@ -329,8 +329,9 @@ export function buildWelcomeEmail({
     `Pronto: ${email} está cadastrado para receber alertas de ${rotaTexto}${precoTexto}.`,
     "",
     "O que esperar:",
-    "- Você só recebe e-mail quando encontrarmos um preço que bate com o que você pediu. Não existe frequência fixa (não é diário nem semanal) — é quando surge, não quando completa um calendário.",
-    "- Cada alerta mostra o preço encontrado, como ele se compara à média da rota, e o link para a oferta.",
+    "- Alertas de preço: só quando encontrarmos um preço que bate com o que você pediu. Sem frequência fixa — é quando surge, não quando completa um calendário.",
+    "- Resumo semanal: no máximo um e-mail por semana com ofertas já publicadas (nunca inventamos preço). Se não houver achado, não enviamos.",
+    "- Cada alerta mostra o preço encontrado e o link para a oferta.",
     "- O preço final é sempre confirmado no site do parceiro, na hora da compra — o Aonde não processa pagamento nem emite passagem.",
     "- Se algo der errado na compra (cancelamento, reembolso, alteração), isso é negociado direto com o parceiro que vendeu a passagem, não com o Aonde. É assim em qualquer comparador de preços — preferimos dizer isso agora a deixar você descobrir depois.",
     "",
@@ -345,8 +346,9 @@ export function buildWelcomeEmail({
     `<p style="margin:0 0 12px 0;">Pronto: <strong>${escapeHtml(email)}</strong> está cadastrado para receber alertas de ${escapeHtml(rotaTexto)}${escapeHtml(precoTexto)}.</p>` +
     `<p style="margin:0 0 8px 0;font-weight:bold;">O que esperar</p>` +
     `<ul style="margin:0 0 16px 0;padding-left:18px;">` +
-    `<li style="margin-bottom:6px;">Você só recebe e-mail quando encontrarmos um preço que bate com o que você pediu. Sem frequência fixa — não é diário nem semanal.</li>` +
-    `<li style="margin-bottom:6px;">Cada alerta mostra o preço encontrado, como ele se compara à média da rota, e o link para a oferta.</li>` +
+    `<li style="margin-bottom:6px;">Alertas de preço: só quando encontrarmos um preço que bate com o que você pediu — sem frequência fixa.</li>` +
+    `<li style="margin-bottom:6px;">Resumo semanal: no máximo um e-mail por semana com ofertas já publicadas. Se não houver achado, não enviamos.</li>` +
+    `<li style="margin-bottom:6px;">Cada alerta mostra o preço encontrado e o link para a oferta.</li>` +
     `<li style="margin-bottom:6px;">O preço final é sempre confirmado no site do parceiro, na hora da compra — o Aonde não processa pagamento nem emite passagem.</li>` +
     `<li>Se algo der errado na compra (cancelamento, reembolso, alteração), isso é negociado direto com o parceiro que vendeu a passagem, não com o Aonde. Preferimos dizer isso agora a deixar você descobrir depois.</li>` +
     `</ul>` +
@@ -354,6 +356,112 @@ export function buildWelcomeEmail({
 
   const html = montarHtml({
     tituloPreheader: "Inscrição confirmada. Veja o que esperar dos próximos alertas.",
+    corpoHtml,
+    unsubscribeUrl,
+    email,
+  });
+
+  return { assunto, textoPlano, html };
+}
+
+// ---------------------------------------------------------------------------
+// 4) Resumo semanal — melhores ofertas/rotas ja publicadas
+// ---------------------------------------------------------------------------
+
+/**
+ * Digest semanal com ofertas REAIS ja publicadas. Nunca inventa preco: se a
+ * lista vier vazia, o chamador nao deve enviar (este template ainda monta um
+ * e-mail honesto dizendo que nao ha achados nesta semana).
+ *
+ * Cada item: { origem, destino, cidade?, precoCentavos, offerUrl }.
+ *
+ * @param {{
+ *   email: string,
+ *   origemPreferida?: string|null,
+ *   ofertas: Array<{origem:string,destino:string,cidade?:string,precoCentavos:number,offerUrl:string}>,
+ *   unsubscribeUrl: string,
+ *   semanaLabel?: string,
+ * }} input
+ */
+export function buildWeeklyDigestEmail({
+  email,
+  origemPreferida = null,
+  ofertas = [],
+  unsubscribeUrl,
+  semanaLabel = "",
+} = {}) {
+  const lista = Array.isArray(ofertas) ? ofertas.filter((o) => o && typeof o.precoCentavos === "number") : [];
+  const origemLabel = origemPreferida
+    ? describeAlertTarget(origemPreferida).origemLabel
+    : null;
+
+  const assunto = sanitizarAssunto(
+    lista.length
+      ? `Resumo da semana${semanaLabel ? ` (${semanaLabel})` : ""}: ${lista.length} achado${lista.length === 1 ? "" : "s"} no Aonde`
+      : `Resumo da semana${semanaLabel ? ` (${semanaLabel})` : ""}: sem achados novos no Aonde`
+  );
+
+  const linhasOfertasTexto = lista.length
+    ? lista.map((o) => {
+        const rota = `${String(o.origem || "").toUpperCase()} → ${String(o.destino || "").toUpperCase()}${o.cidade ? ` (${o.cidade})` : ""}`;
+        return `- ${rota}: ${formatBRL(o.precoCentavos)} — ${safeUrl(o.offerUrl)}`;
+      })
+    : ["- Nenhum preço publicado nesta semana que valesse o envio. Preferimos silêncio a inventar oferta."];
+
+  const textoPlano = [
+    "Aonde — resumo semanal de preços",
+    "",
+    origemLabel
+      ? `Selecionamos, entre as ofertas publicadas, as que mais fazem sentido saindo de ${origemLabel}.`
+      : "Selecionamos as ofertas publicadas desta semana no Aonde.",
+    "",
+    ...linhasOfertasTexto,
+    "",
+    "O preço final é sempre o do parceiro, na hora da compra. O Aonde não processa pagamento nem emite passagem.",
+    "",
+    "--",
+    "Aonde — comparador de passagens aéreas",
+    linhaDescadastroTexto(unsubscribeUrl),
+  ].join("\n");
+
+  let listaHtml;
+  if (!lista.length) {
+    listaHtml =
+      `<p style="margin:0 0 16px 0;">Nenhum preço publicado nesta semana que valesse o envio. Preferimos silêncio a inventar oferta.</p>`;
+  } else {
+    listaHtml =
+      `<table role="presentation" cellpadding="0" cellspacing="0" style="margin:0 0 16px 0;width:100%;">` +
+      lista
+        .map((o) => {
+          const rota = `${String(o.origem || "").toUpperCase()} → ${String(o.destino || "").toUpperCase()}`;
+          const cidade = o.cidade ? ` · ${escapeHtml(o.cidade)}` : "";
+          const href = escapeHtml(safeUrl(o.offerUrl));
+          return (
+            `<tr><td style="padding:12px 0;border-bottom:1px solid ${COR_BORDA};">` +
+            `<div style="font-size:15px;font-weight:bold;color:${COR_TEXTO};">${escapeHtml(rota)}${cidade}</div>` +
+            `<div style="font-size:20px;font-weight:bold;color:${COR_TEXTO};margin:4px 0;">${escapeHtml(formatBRL(o.precoCentavos))}</div>` +
+            `<a href="${href}" style="color:${COR_LINK};font-size:14px;">Ver oferta</a>` +
+            `</td></tr>`
+          );
+        })
+        .join("") +
+      `</table>`;
+  }
+
+  const corpoHtml =
+    `<p style="margin:0 0 12px 0;">` +
+    (origemLabel
+      ? `Selecionamos, entre as ofertas <strong>publicadas</strong>, as que mais fazem sentido saindo de <strong>${escapeHtml(origemLabel)}</strong>.`
+      : `Selecionamos as ofertas <strong>publicadas</strong> desta semana no Aonde.`) +
+    `</p>` +
+    listaHtml +
+    `<p style="margin:16px 0 0 0;font-size:13px;color:${COR_MUTED};">O preço final é sempre o do parceiro, na hora da compra. O Aonde não processa pagamento nem emite passagem.</p>` +
+    linhaDescadastroHtml(unsubscribeUrl);
+
+  const html = montarHtml({
+    tituloPreheader: lista.length
+      ? `${lista.length} achado${lista.length === 1 ? "" : "s"} desta semana. Preço se confirma no parceiro.`
+      : "Sem achados novos nesta semana — sem spam.",
     corpoHtml,
     unsubscribeUrl,
     email,

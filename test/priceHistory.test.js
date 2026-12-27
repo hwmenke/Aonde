@@ -7,6 +7,7 @@ import path from "node:path";
 import {
   recordPrices,
   getRouteStats,
+  getRouteSeries,
   listRoutes,
   priceToCentavos,
   routeKey,
@@ -147,4 +148,37 @@ test("listRoutes lista as rotas com historico", async (t) => {
 
 test("routeKey normaliza para maiusculas", () => {
   assert.equal(routeKey("gru", "lis"), "GRU-LIS");
+});
+
+test("H3: estatistica e serie nunca misturam moedas; sem options.currency vale BRL", async (t) => {
+  const dir = await withTempDataDir(t);
+  const observedAt = new Date().toISOString();
+  // 4x R$ 1.000 (uma sem moeda e uma em minusculas, como registro antigo) + 1x US$ 268.
+  await mkdir(path.join(dir, "history"), { recursive: true });
+  await writeFile(
+    path.join(dir, "history", "GRU-LIS.json"),
+    JSON.stringify([undefined, "brl", "BRL", null].map((currency) => ({ observedAt, price: 1000, currency })))
+  );
+  recordPrices([makeDeal(268, { currency: "usd" })]);
+
+  for (const ler of [getRouteStats, getRouteSeries]) {
+    // Cinco observacoes no arquivo, mas nenhuma moeda chega ao minimo de 5.
+    assert.equal(ler("GRU", "LIS").ok, false);
+    assert.equal(ler("GRU", "LIS").sampleCount, 4);
+
+    const real = ler("GRU", "LIS", { minSamples: 1 });
+    assert.deepEqual(
+      [real.currency, real.sampleCount, real.mediaCentavos, real.minCentavos, real.maxCentavos],
+      ["BRL", 4, 100000, 100000, 100000]
+    );
+    const dolar = ler("GRU", "LIS", { minSamples: 1, currency: " usd " });
+    assert.deepEqual(
+      [dolar.currency, dolar.sampleCount, dolar.mediaCentavos, dolar.minCentavos, dolar.maxCentavos],
+      ["USD", 1, 26800, 26800, 26800]
+    );
+    assert.equal(ler("GRU", "LIS", { currency: "EUR" }).sampleCount, 0);
+  }
+  const serie = getRouteSeries("GRU", "LIS", { minSamples: 1, currency: "USD" });
+  assert.deepEqual(serie.points.map((p) => p.priceCentavos), [26800]);
+  assert.equal(serie.latestCentavos, 26800);
 });

@@ -1,5 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
 
 import {
   renderRouteSparkline,
@@ -11,6 +14,8 @@ import {
   isChartable,
   MIN_SAMPLES_FOR_CHART,
 } from "../src/render/sparkline.js";
+import { renderOfferPage } from "../src/render/htmlRenderer.js";
+import { recordPrices } from "../src/store/priceHistory.js";
 
 // Helper: monta uma serie no mesmo shape de getRouteSeries(), com pontos em
 // ordem cronologica crescente (mais antigo primeiro), como o store devolve.
@@ -258,4 +263,47 @@ test("respeita minSamples customizado vindo da serie (nao hardcoded)", () => {
   assert.equal(isChartable(series), true);
   const svg = renderRouteSparkline(series);
   assert.ok(svg.includes("<polyline"));
+});
+
+test("H3: rotulos e aria-label usam a moeda da serie; sem moeda, real", () => {
+  const precos = [300, 280, 290, 310, 268];
+  for (const [currency, simbolo] of [["USD", "US$"], ["usd", "US$"], ["EUR", "€"], ["BRL", "R$"], [undefined, "R$"]]) {
+    const serie = { ...makeSeries(precos), currency };
+    for (const variant of ["compact", "labeled"]) {
+      const svg = renderRouteSparkline(serie, { variant });
+      assert.ok(svg.includes(`hoje ${simbolo} 268`), `${currency} ${variant}`);
+      assert.ok(svg.includes(`máximo ${simbolo} 310`), `${currency} ${variant}`);
+      if (variant === "labeled") {
+        assert.ok(svg.includes(`>Mínimo ${simbolo} 268<`));
+        assert.ok(svg.includes(`>Média (90d) ${simbolo} 289,60<`));
+        assert.ok(svg.includes(`>Hoje ${simbolo} 268 · `));
+      }
+      if (simbolo !== "R$") assert.ok(!svg.includes("R$"), `${currency} ${variant}`);
+    }
+  }
+  const hostil = renderRouteSparkline({ ...makeSeries(precos), currency: '"><script>' }, { variant: "labeled" });
+  assert.ok(!/<script/i.test(hostil));
+});
+
+test("H3: a pagina da oferta mostra o historico na moeda da oferta", async (t) => {
+  const antes = process.env.AONDE_DATA_DIR;
+  const dir = mkdtempSync(path.join(os.tmpdir(), "aonde-sparkline-"));
+  process.env.AONDE_DATA_DIR = dir;
+  t.after(() => {
+    if (antes === undefined) delete process.env.AONDE_DATA_DIR;
+    else process.env.AONDE_DATA_DIR = antes;
+    rmSync(dir, { recursive: true, force: true });
+  });
+  for (const [currency, price] of [["BRL", 1000], ["USD", 268]]) {
+    recordPrices(Array.from({ length: 5 }, () => ({ origin: "GRU", destination: "SCL", price, currency })));
+  }
+  const grafico = (offer) => /<svg role="img"[^>]*class="of-sparkline.*?<\/svg>/s.exec(renderOfferPage(offer))[0];
+  const base = { id: "h3-gru-scl", origem: "GRU", destino: "SCL", cidade: "Santiago" };
+  const guardada = { ...base, status: "publicada", preco_centavos: 26800 };
+  for (const offer of [{ ...guardada, moeda: "USD" }, { ...base, preco: "USD $268" }]) {
+    const svg = grafico(offer);
+    assert.match(svg, /hoje US\$ 268, .*\(5 observações/);
+    assert.doesNotMatch(svg, /R\$/);
+  }
+  assert.match(grafico(guardada), /hoje R\$ 1\.000, .*\(5 observações/);
 });

@@ -1,16 +1,24 @@
 // Datas de ida das ofertas editoriais (`OFFERS[].datas`): intervalo pt-BR
 // sem ano, tipo "12–24 out" ou "27 set–3 out". A ida e o primeiro dia.
 //
-// O ano e inferido pelo dia mais proximo de "hoje" no fuso do produto
+// O ano vem, nesta ordem: da ida ISO da oferta (`ida`), da publicacao
+// (`publicadoEm`, senao `published_at`, `created_at` ou `updated_at`: ver
+// idaDaOferta) ou, sem nenhuma delas, do dia mais proximo de "hoje" no fuso do produto
 // (America/Sao_Paulo — o mesmo de `chaveDoDia` em src/daily/dailyPick.js).
+// A publicacao importa: so com "o mais proximo de hoje", um achado de agosto de
+// 2026 voltaria ao ar em fevereiro de 2027, como se fosse de agosto de 2027.
+// `created_at` vem antes de `updated_at` porque o monitor regrava a oferta a cada
+// rodada: ancorar no update empurraria a ida para o ano seguinte.
 // Oferta cuja ida e anterior a hoje esta encerrada.
 //
-// Quando a oferta diz quando foi publicada, o ano sai da publicacao, nao de
-// "hoje" (ver diaDaIda).
+// A tarifa tambem pode vencer antes da ida (CAMPOS_VALIDADE): ver tarifaExpirada.
+// `ofertaEncerrada` junta as duas regras; quem decide se a oferta segue no ar
+// usa so ela (ou `ofertasAtivas`).
 //
 // `hoje` e injetavel (Date, instante ou "AAAA-MM-DD") para testes
 // deterministicos. Intervalo editorial ilegivel nao encerra a oferta; campo de
-// partida (`CAMPOS_IDA`) preenchido com data, hora ou fuso invalido encerra.
+// partida (`CAMPOS_IDA`) preenchido com data, hora ou fuso invalido encerra, e
+// validade de tarifa ilegivel tambem.
 
 const FUSO_PRODUTO = process.env.AONDE_TIMEZONE || "America/Sao_Paulo";
 
@@ -115,12 +123,10 @@ function partesDoIntervalo(datas) {
   const [idaRaw, voltaRaw] = str.split(/\s*[-–—]\s*/, 2);
   const ida = parseDiaMes(idaRaw);
   if (!ida) return null;
-  if (!ida.mes && voltaRaw) {
-    const volta = parseDiaMes(voltaRaw);
-    if (volta && volta.mes) ida.mes = volta.mes;
-  }
+  const volta = parseDiaMes(voltaRaw);
+  if (!ida.mes && volta && volta.mes) ida.mes = volta.mes;
   if (!ida.mes) return null;
-  return ida;
+  return { ...ida, volta: volta ? { dia: volta.dia, mes: volta.mes || ida.mes } : null };
 }
 
 function anoMaisProximo(mes, dia, hojeIso) {
@@ -140,6 +146,16 @@ function anoMaisProximo(mes, dia, hojeIso) {
   return best;
 }
 
+/** Primeira ocorrencia de dia/mes em `desdeIso` ou depois (ate 29 fev acha ano bissexto). */
+function primeiraOcorrencia(mes, dia, desdeIso) {
+  const y = Number(desdeIso.slice(0, 4));
+  for (let ano = y; ano <= y + 8; ano++) {
+    const iso = isoDate(ano, mes, dia);
+    if (iso && iso >= desdeIso) return iso;
+  }
+  return null;
+}
+
 /** ISO AAAA-MM-DD da ida, ou null se `datas` nao for um intervalo reconhecivel. */
 export function dataIdaIso(datas, hoje = new Date()) {
   const partes = partesDoIntervalo(datas);
@@ -154,9 +170,24 @@ function textoDatas(offer) {
   return offer.datas || offer.datas_sugeridas || "";
 }
 
+/**
+ * Dia AAAA-MM-DD que existe no calendario, ou null. So o dia: valor com horario
+ * passa por `partesComHora`, que confere tambem a hora e o fuso.
+ */
 function isoValido(valor) {
   const m = ISO_DIA.exec(typeof valor === "string" ? valor.trim() : "");
   return m ? isoDate(Number(m[1]), Number(m[2]), Number(m[3])) : null;
+}
+
+/**
+ * Primeira data de publicacao legivel da oferta (editorial ou do store), como
+ * esta gravada, ou null. `created_at` vem antes de `updated_at`: o store regrava
+ * `updated_at` a cada upsert.
+ */
+export function publicacaoDaOferta(offer) {
+  if (!offer || typeof offer !== "object") return null;
+  const candidatas = [offer.publicadoEm, offer.published_at, offer.created_at, offer.updated_at];
+  return candidatas.find((v) => v && !Number.isNaN(new Date(v).getTime())) || null;
 }
 
 /** Partes de um horario ISO, ou null quando o valor nao traz hora legivel. */
@@ -181,7 +212,7 @@ export function diaDe(valor) {
 }
 
 /** Dia da ida declarado nos campos da oferta (ver `CAMPOS_IDA`), ou null. */
-export function idaExplicita(offer) {
+export function diaDaIdaExplicita(offer) {
   if (!offer || typeof offer !== "object") return null;
   for (const campo of CAMPOS_IDA) {
     const dia = diaDe(offer[campo]);
@@ -189,6 +220,9 @@ export function idaExplicita(offer) {
   }
   return null;
 }
+
+/** Nome da mesma regra em /explorar e /calendario. */
+export { diaDaIdaExplicita as idaExplicita };
 
 /** Volta informada com ano (`volta` ou `dataVolta`), com a mesma regra da ida. */
 export function voltaExplicita(offer) {
@@ -215,7 +249,7 @@ export function idaIlegivel(offer) {
  * oferta cuja data a curadoria mudou.
  */
 function horarioDaIda(offer) {
-  const dia = idaExplicita(offer);
+  const dia = diaDaIdaExplicita(offer);
   if (!dia) return null;
   for (const campo of CAMPOS_HORARIO) {
     const partes = partesComHora(offer[campo]);
@@ -268,37 +302,55 @@ export function instanteDaPartida(offer) {
   return ms;
 }
 
-/**
- * Primeira data de publicacao legivel da oferta (editorial ou do store), ou null.
- * `created_at` vem antes de `updated_at`: o store regrava `updated_at` a cada
- * upsert, e uma edicao tardia faria a oferta velha valer para o ano seguinte.
- */
-export function publicacaoDaOferta(offer) {
-  if (!offer || typeof offer !== "object") return null;
-  const candidatas = [offer.publicadoEm, offer.published_at, offer.created_at, offer.updated_at];
-  return candidatas.find((v) => v && !Number.isNaN(new Date(v).getTime())) || null;
-}
-
 const FOLGA_PUBLICACAO_DIAS = 90;
 
 /**
- * Dia da ida (AAAA-MM-DD), ou null quando a oferta nao diz. Regra unica: quem
- * decide se a oferta vale, em que mes ela cai e o que mostrar usa esta data.
+ * Ida da oferta em AAAA-MM-DD (ver a ordem no topo do arquivo), ou null. Regra
+ * unica: quem decide se a oferta vale, em que mes ela cai e o que mostrar usa
+ * esta data.
  *
- * A ida com ano manda. Sem ela, "10–20 ago" nao tem ano, e o mais proximo de
- * hoje engana: meio ano depois da viagem, a oferta velha voltaria como se fosse
- * a do ano seguinte. Por isso o ano sai da publicacao, no fuso do produto. A
- * folga e porque `updated_at` pode ser de semanas depois da viagem; com ela, a
- * ida cai entre uns 3 meses antes e uns 9 meses depois da publicacao.
+ * Sem ida com ano, ele sai da publicacao, no fuso do produto, com uma folga:
+ * `updated_at` pode ser de semanas depois da viagem, e a oferta velha nao pode
+ * virar a do ano seguinte. Com a folga, a ida cai entre uns 3 meses antes e uns
+ * 9 meses depois da publicacao.
  */
-export function diaDaIda(offer, hoje = new Date()) {
-  const explicita = idaExplicita(offer);
+export function idaDaOferta(offer, hoje = new Date()) {
+  const daOferta = offer && typeof offer === "object" ? offer : {};
+  const explicita = diaDaIdaExplicita(daOferta);
   if (explicita) return explicita;
-  const publicada = publicacaoDaOferta(offer);
+  const publicada = publicacaoDaOferta(daOferta);
   if (!publicada) return dataIdaIso(textoDatas(offer), hoje);
   const referencia = new Date(`${diaProduto(publicada)}T12:00:00Z`);
   referencia.setUTCDate(referencia.getUTCDate() + FOLGA_PUBLICACAO_DIAS);
   return dataIdaIso(textoDatas(offer), referencia.toISOString().slice(0, 10));
+}
+
+/** Nome da mesma regra em /explorar e /calendario. */
+export { idaDaOferta as diaDaIda };
+
+/**
+ * Ida e volta em ISO, so quando as duas saem dos dados da oferta. Serve para
+ * abrir a busca do parceiro ja nas datas do achado; sem volta legivel, null.
+ */
+export function periodoDaOferta(offer, hoje = new Date()) {
+  const ida = idaDaOferta(offer, hoje);
+  if (!ida) return null;
+  const explicita = voltaExplicita(offer);
+  if (explicita) return explicita > ida ? { ida, volta: explicita } : null;
+  const partes = partesDoIntervalo(textoDatas(offer));
+  if (!partes || !partes.volta) return null;
+  const volta = primeiraOcorrencia(partes.volta.mes, partes.volta.dia, ida);
+  return volta && volta > ida ? { ida, volta } : null;
+}
+
+/**
+ * Ida e volta de "12–24 out" na proxima vez que o intervalo acontece, a partir de
+ * `desde` (inclusive). Para janelas de roteiro, que nao tem publicacao.
+ */
+export function proximoPeriodo(datas, desde = new Date()) {
+  const partes = partesDoIntervalo(datas);
+  const ida = partes && primeiraOcorrencia(partes.mes, partes.dia, diaProduto(desde));
+  return ida ? periodoDaOferta({ datas, ida }) : null;
 }
 
 /**
@@ -306,13 +358,147 @@ export function diaDaIda(offer, hoje = new Date()) {
  * instante; senao, por dia (estritamente antes de hoje). Partida declarada e
  * ilegivel tambem encerra.
  */
-export function ofertaEncerrada(offer, hoje = new Date()) {
+export function idaPassou(offer, hoje = new Date()) {
   if (idaIlegivel(offer)) return true;
   const partiu = jaPartiuNoHorario(offer, hoje);
   if (partiu !== null) return partiu;
-  const ida = diaDaIda(offer, hoje);
+  const ida = idaDaOferta(offer, hoje);
   if (!ida) return false;
   return ida < diaProduto(hoje);
+}
+
+/**
+ * True quando a oferta saiu do ar: a ida ja passou ou a tarifa venceu. Passe o
+ * instante (Date) quando houver: com so o dia, a tarifa que vence hoje ainda vale.
+ */
+export function ofertaEncerrada(offer, hoje = new Date()) {
+  return idaPassou(offer, hoje) || tarifaExpirada(offer, hoje);
+}
+
+// Validade da tarifa: da curadoria (expires_at / expira_em / valid_until) ou do parceiro
+// (supplier_expires_at, gravado pelo monitor), nas grafias aceitas.
+const CAMPOS_VALIDADE = [
+  "expires_at",
+  "expiresAt",
+  "supplier_expires_at",
+  "supplierExpiresAt",
+  "expira_em",
+  "expiraEm",
+  "valid_until",
+  "validUntil",
+];
+
+/**
+ * Datas que decidem se a oferta segue no ar, para os adaptadores levarem
+ * intactas ao view-model. Vao todos os campos de partida: faltando um, a
+ * precedencia muda e o view-model discorda do servidor.
+ */
+export function datasDeControle(offer) {
+  return Object.fromEntries(
+    ["published_at", "created_at", "updated_at", ...CAMPOS_IDA, ...CAMPOS_VALIDADE].map((campo) => [campo, offer[campo]])
+  );
+}
+
+/**
+ * Junta o dia da pagina (`hoje`, AAAA-MM-DD) com o relogio (`agora`).
+ * `referencia` e o que vai para `ofertaEncerrada`: o instante, quando ele cai
+ * em `dia`, ou so o dia (`agora` de outro dia, numa previa, nao serve de
+ * relogio). Sem nenhum dos dois, `dia` e "" e nada deve ser filtrado por data.
+ */
+export function referenciaDeDatas({ hoje, agora } = {}) {
+  const instante = agora === undefined || agora === null || agora === "" ? null : new Date(agora);
+  const diaDoInstante = instante && !Number.isNaN(instante.getTime()) ? diaProduto(agora) : "";
+  const dia = typeof hoje === "string" && ISO_DIA.test(hoje) ? hoje : diaDoInstante;
+  return { dia, referencia: diaDoInstante && diaDoInstante === dia ? agora : dia };
+}
+
+const HORARIO_VALIDADE = /^[T ](\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?)\s*(?:(z)|([+-]\d{2})(?::?(\d{2}))?)?$/i;
+
+/**
+ * Instante (ms) de "AAAA-MM-DD HH:MM[:SS]", ou NaN. Horario sem fuso e de
+ * Brasilia (-03:00), seja qual for o fuso do servidor.
+ */
+function instanteDaValidade(texto) {
+  const dia = isoValido(texto.slice(0, 10));
+  const m = dia && HORARIO_VALIDADE.exec(texto.slice(10));
+  if (!m) return NaN;
+  const [, hora, utc, fusoHora, fusoMin] = m;
+  const fuso = utc ? "Z" : fusoHora ? `${fusoHora}:${fusoMin || "00"}` : "-03:00";
+  return Date.parse(`${dia}T${hora}${fuso}`);
+}
+
+/**
+ * Le um prazo preenchido: `{ dia, ms }`, ou null se ilegivel. `dia` e o ultimo
+ * dia (fuso do produto) em que a tarifa ainda vale; `ms` e o instante exato, ou
+ * Infinity quando so ha o dia (vale o dia todo).
+ */
+function lerPrazo(valor) {
+  let ms = NaN;
+  if (valor instanceof Date) ms = valor.getTime();
+  else if (typeof valor === "number") ms = valor;
+  else if (typeof valor === "string") {
+    const s = valor.trim();
+    if (ISO_DIA.test(s)) {
+      const dia = isoValido(s);
+      return dia ? { dia, ms: Infinity } : null;
+    }
+    ms = instanteDaValidade(s);
+  }
+  // Vencer a meia-noite em ponto e valer ate o fim do dia anterior.
+  const ultimo = new Date(ms - 1);
+  return Number.isNaN(ultimo.getTime()) ? null : { dia: diaProduto(ultimo), ms };
+}
+
+/** Todos os prazos preenchidos da oferta, ja lidos (null = ilegivel). */
+function prazosDaTarifa(offer) {
+  if (!offer || typeof offer !== "object") return [];
+  return CAMPOS_VALIDADE.map((campo) => offer[campo])
+    .filter((v) => v !== undefined && v !== null && String(v).trim() !== "")
+    .map(lerPrazo);
+}
+
+/**
+ * Instante (ms) em que a oferta sai do ar pelo relogio: o primeiro prazo ou a
+ * partida com horario. Infinity quando so ha dias (ai quem manda e a virada do
+ * dia) e NaN com prazo ilegivel. E o teto de cache de quem lista ofertas.
+ */
+export function instanteDeSaidaDoAr(offer) {
+  const prazos = prazosDaTarifa(offer).map((prazo) => (prazo ? prazo.ms : NaN));
+  return Math.min(instanteDaPartida(offer) ?? Infinity, ...prazos);
+}
+
+/** O prazo legivel que vence primeiro, ou null sem nenhum. */
+function validadeDaTarifa(offer) {
+  return prazosDaTarifa(offer)
+    .filter(Boolean)
+    .reduce((a, b) => (a && (a.dia < b.dia || (a.dia === b.dia && a.ms <= b.ms)) ? a : b), null);
+}
+
+/**
+ * True quando algum prazo da tarifa ja venceu em `agora`: vale o que vencer
+ * primeiro. Com um instante a comparacao e exata; com so um dia ("AAAA-MM-DD")
+ * ela vence no dia seguinte ao ultimo em que valeu. Prazo ausente ou vazio nao
+ * vence a oferta; preenchido e ilegivel vence, porque nao da para confirmar o
+ * preco.
+ */
+export function tarifaExpirada(offer, agora = new Date()) {
+  if (prazosDaTarifa(offer).includes(null)) return true;
+  const validade = validadeDaTarifa(offer);
+  if (!validade) return false;
+  if (validade.dia < diaProduto(agora)) return true;
+  if (typeof agora === "string" && ISO_DIA.test(agora.trim())) return false;
+  return validade.ms <= new Date(agora).getTime();
+}
+
+/**
+ * Ultimo dia em que a oferta pode aparecer: o da ida ou o da validade da
+ * tarifa, o que vier antes. Null quando ela nao tem nenhum dos dois.
+ */
+export function ultimoDiaDaOferta(offer, hoje = new Date()) {
+  const ida = idaDaOferta(offer, hoje);
+  const validade = validadeDaTarifa(offer);
+  if (!ida || !validade) return ida || (validade && validade.dia);
+  return ida < validade.dia ? ida : validade.dia;
 }
 
 export function ofertasAtivas(offers, hoje = new Date()) {

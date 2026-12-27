@@ -488,7 +488,8 @@ recordPrices(deals); // grava 1 observação por deal em data/history/GRU-LIS.js
 
 // Estatística da rota sobre uma janela de tempo (default 90 dias, mín. 5 amostras):
 const stats = getRouteStats("GRU", "LIS", { windowDays: 90 });
-// stats => { ok: true, route: "GRU-LIS", mediaCentavos, minCentavos, maxCentavos, sampleCount, windowDays }
+// Só observações em BRL (padrão); para outra moeda, passe { currency: "USD" }.
+// stats => { ok: true, route: "GRU-LIS", currency: "BRL", mediaCentavos, minCentavos, maxCentavos, sampleCount, windowDays }
 // (ok:false com erro claro quando não há amostras suficientes)
 
 listRoutes(); // => ["GIG-EZE", "GRU-LIS", ...] rotas com histórico
@@ -695,21 +696,21 @@ Endpoints:
 | `GET` | `/mapa` | **mapa-múndi** (HTML) — Google Maps com um pin clicável por roteiro |
 | `GET` | `/guias` | **índice de roteiros** (HTML) — os 22 destinos |
 | `GET` | `/guias/:id` | **guia/roteiro editorial** (HTML) — ex.: `/guias/salvador` |
-| `GET` | `/saida/:id` | **interstitial de saída** (HTML) — registra o clique e redireciona ao parceiro |
+| `GET` | `/saida/:id` | **interstitial de saída** (HTML) — registra o clique e redireciona ao parceiro; oferta encerrada (voo já partiu ou tarifa vencida) mostra o aviso, sem link nem clique |
 | `GET` | `/ajuda` | **central de ajuda / FAQ** (HTML) |
 | `GET` | `/cancelamentos` | **trocas e cancelamentos** (HTML) |
 | `GET` | `/alertas` | **gerenciar inscrição** (HTML) — descadastro self-service |
 | `GET` | `/api/health` | `validateConfig()` + contagem de rotas/ofertas armazenadas |
-| `GET` | `/api/offers?status=rascunho` | lista do offersStore (sem `status` = todas) |
-| `GET` | `/api/offers/:id` | oferta ou `404` JSON |
+| `GET` | `/api/offers?status=rascunho` | ofertas publicadas e no ar; com `x-admin-token`, todas ou só as do `status` |
+| `GET` | `/api/offers/:id` | oferta ou `404` JSON (encerrada também é `404`, menos para o admin) |
 | `POST` | `/api/offers/:id/click` | registra o clique e responde `{ redirect: affiliate_url }` |
 
 ```bash
 # health
 curl http://localhost:3333/api/health
 
-# lista de rascunhos
-curl "http://localhost:3333/api/offers?status=rascunho"
+# lista de rascunhos (só com o token de admin)
+curl -H "x-admin-token: $AONDE_ADMIN_TOKEN" "http://localhost:3333/api/offers?status=rascunho"
 
 # uma oferta (404 JSON se não existir)
 curl http://localhost:3333/api/offers/gru-lis
@@ -721,7 +722,8 @@ curl -X POST http://localhost:3333/api/offers/gru-lis/click
 `POST /click` registra o clique em `data/clicks.jsonl` (append: `id`,
 `timestamp`, `user-agent`) e responde `200` com `{ redirect: affiliate_url }`
 — **o front decide redirecionar** (contrato do handoff do produto). Responde
-`404` se a oferta não existe e `409` se a oferta não tem `affiliate_url`.
+`404` se a oferta não existe, `410` com `ok: false` (sem registrar o clique) se
+ela já encerrou e `409` se a oferta não tem `affiliate_url`.
 
 **CORS:** habilitável via `AONDE_CORS_ORIGIN` (ex.: `https://aonde.com.br`).
 Ausente/em branco = **nenhum** header CORS.
@@ -853,7 +855,9 @@ curl -X POST http://localhost:3333/api/newsletter/unsubscribe \
 
 Uma regra de alerta casa uma oferta quando: `origem` igual, `destino` ausente
 **ou** igual, e `precoAlvoCentavos` ausente **ou** `preco_centavos <= alvo` — e
-o assinante está confirmado e não descadastrado. Use `matchAlerts(offer, { rules, subscribers })`
+o assinante está confirmado e não descadastrado. A oferta também precisa estar
+publicada, com ida e validade em dia e preço em BRL (rascunho nunca gera alerta);
+o worker confere isso de novo antes de enviar. Use `matchAlerts(offer, { rules, subscribers })`
 (função **pura**, testável) ou `dispatchAlerts(offers)` (carrega os stores, casa
 tudo e enfileira as notificações).
 

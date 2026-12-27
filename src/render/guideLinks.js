@@ -16,6 +16,7 @@ import { cidadeDoIata } from "./aeroportos.js";
 import { escapeHtml, semAcento } from "./texto.js";
 import { escolhaDoDia, guiaDaOferta, chaveDoDia } from "../daily/dailyPick.js";
 import { viagemAindaVale } from "../offers/elegibilidade.js";
+import { ofertaEncerrada, referenciaDeDatas } from "../offerDeparture.js";
 
 /** "Praia · Alagoas" -> { categoria: "Praia", regiao: "Alagoas" }. */
 export function partesDaTag(tag) {
@@ -80,17 +81,21 @@ function diaReferencia(dia, data) {
 /**
  * Ofertas do MESMO destino do roteiro que ainda podem ser mostradas.
  * Usa o mesmo casamento por cidade de /hoje (guiaDaOferta) e a mesma regra
- * de publicação/ida de viagemAindaVale. O recorte (max) acontece depois do
+ * de publicação/ida do feed (viagemAindaVale + ofertaEncerrada). O recorte (max) acontece depois do
  * filtro: uma ida já passada não ocupa a vaga de uma oferta ainda válida.
  * Quem chama com o catálogo reconciliado (offersParaEscolha) preserva o
  * bloqueio do store; o padrão continua sendo OFFERS quando ninguém passou lista.
  */
 export function ofertasDoRoteiro(guide, { offers = OFFERS, max = 3, dia, data } = {}) {
   if (!guide || !guide.id) return [];
-  const referencia = diaReferencia(dia, data);
+  // So com `dia`, a tarifa vale o dia todo; com `data` (ou agora), vence na hora.
+  const { dia: hoje, referencia } = referenciaDeDatas({
+    hoje: diaReferencia(dia, data),
+    agora: data || (dia ? undefined : new Date()),
+  });
   const so = { [guide.id]: guide };
   return offers
-    .filter((o) => o && o.id && guiaDaOferta(o, so) && viagemAindaVale(o, referencia))
+    .filter((o) => o && o.id && guiaDaOferta(o, so) && viagemAindaVale(o, hoje) && !ofertaEncerrada(o, referencia))
     .slice(0, max);
 }
 
@@ -164,7 +169,7 @@ function roteiroCardHtml({ guide: g, motivo }) {
 export function continuePlanejandoHtml(guide, { data = new Date(), offers = OFFERS, guides = GUIDE_LIST, dia } = {}) {
   if (!guide || !guide.id || !GUIDES[guide.id]) return "";
   const destino = guide.breadcrumb || guide.titulo || "este destino";
-  const ofertas = ofertasDoRoteiro(guide, { offers, dia: diaReferencia(dia, data) });
+  const ofertas = ofertasDoRoteiro(guide, { offers, dia: diaReferencia(dia, data), data });
   const hoje = hojeParaRoteiro(guide, data);
   const relacionados = roteirosRelacionados(guide, { lista: guides });
 
@@ -245,7 +250,7 @@ export function roteiroStickyCtaHtml(guide, opts = {}) {
   const label = o ? "Ver a oferta →" : "Ver todos os achados de passagem →";
   const titulo = `Passagens para ${destino}`;
   return (
-    `<aside class="guia-sticky-cta" aria-labelledby="guia-sticky-titulo">` +
+    `<aside class="guia-sticky-cta" data-barra-fixa=".guia-aside .btn-green" data-barra-depois aria-labelledby="guia-sticky-titulo">` +
     `<p class="guia-sticky-cta-tit" id="guia-sticky-titulo">${escapeHtml(titulo)}</p>` +
     `<a class="guia-sticky-cta-link btn btn-green" href="${escapeHtml(href)}">${escapeHtml(label)}</a>` +
     `</aside>`

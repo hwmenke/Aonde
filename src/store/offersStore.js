@@ -11,6 +11,8 @@ import path from "node:path";
 
 import { idDeOfertaValido } from "../validate.js";
 import { resolveDataDir, readJsonSafe, writeJsonAtomic } from "./dataDir.js";
+import { CAMPOS_IDA } from "../offerDeparture.js";
+import { idDeOfertaReservado } from "../offers/elegibilidade.js";
 
 function offersFile() {
   return path.join(resolveDataDir(), "offers.json");
@@ -19,6 +21,31 @@ function offersFile() {
 function readAll() {
   const data = readJsonSafe(offersFile(), []);
   return Array.isArray(data) ? data : [];
+}
+
+const preenchido = (valor) => valor !== undefined && valor !== null && String(valor).trim() !== "";
+
+/**
+ * Tira da versao gravada os apelidos que a nova versao substitui. O upsert
+ * mescla campos; sem isto, uma `dataIda` ou `currency` antiga continuaria ao
+ * lado do `ida_em` ou da `moeda` nova e poderia valer no lugar dela.
+ */
+function semApelidosVencidos(anterior, nova) {
+  const base = { ...anterior };
+
+  const mudouIda = CAMPOS_IDA.some((c) => nova[c] !== undefined && nova[c] !== anterior[c]);
+  const campoNovo = CAMPOS_IDA.find((c) => preenchido(nova[c]));
+  // `ida: null` tambem substitui: a tarifa nova nao tem data conhecida.
+  if (mudouIda && (campoNovo || nova.ida !== undefined)) {
+    for (const campo of CAMPOS_IDA) delete base[campo];
+    // As telas leem o dia em `ida`: acompanha quando so o horario foi informado.
+    if (campoNovo && nova.ida === undefined) base.ida = String(nova[campoNovo]).trim().slice(0, 10);
+  }
+
+  if (preenchido(nova.moeda)) delete base.currency;
+  else if (preenchido(nova.currency)) delete base.moeda;
+
+  return base;
 }
 
 /**
@@ -42,13 +69,20 @@ export function upsert(offer) {
 
   let stored;
   if (index === -1) {
+    // Só na criação: registro antigo com esse id ainda pode ser atualizado.
+    if (idDeOfertaReservado(offer.id)) {
+      throw new Error(`upsert: o id "${offer.id}" e reservado para uma rota do site`);
+    }
     stored = { ...offer, created_at: now, updated_at: now };
     all.push(stored);
   } else {
     // Mantem o created_at original; o restante e sobrescrito pela nova versao.
-    stored = { ...all[index], ...offer, created_at: all[index].created_at || now, updated_at: now };
+    stored = { ...semApelidosVencidos(all[index], offer), ...offer, created_at: all[index].created_at || now, updated_at: now };
     all[index] = stored;
   }
+  // JSON descarta `undefined`: grava null para o preco retirado continuar
+  // declarado, e nao virar oferta editorial com o texto `preco` antigo.
+  if ("preco_centavos" in stored) stored.preco_centavos ??= null;
 
   writeJsonAtomic(offersFile(), all);
   return stored;
