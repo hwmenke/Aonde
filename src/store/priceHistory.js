@@ -11,11 +11,16 @@
 //
 // Observacao (shape gravado por deal):
 //   { route: "GRU-LIS", observedAt, departDate, price, currency, airline }
+//
+// O arquivo da rota pode ter observacoes em mais de uma moeda. Estatistica e
+// serie usam UMA moeda por vez (options.currency, padrao BRL): R$ 1.000 e
+// US$ 268 na mesma media dariam um desconto que nao existe.
 
 import path from "node:path";
 import { readdirSync, existsSync } from "node:fs";
 
 import { resolveDataDir, readJsonSafe, writeJsonAtomic } from "./dataDir.js";
+import { normalizarMoeda } from "../render/texto.js";
 
 // Minimo de observacoes (dentro da janela) para getRouteStats considerar a
 // estatistica confiavel. Configuravel por chamada via options.minSamples.
@@ -84,7 +89,7 @@ export function recordPrices(deals, options = {}) {
       observedAt,
       departDate: deal.departDate || null,
       price: deal.price,
-      currency: deal.currency || null,
+      currency: normalizarMoeda(deal.currency),
       airline: deal.airline || null,
     };
     if (!byRoute.has(route)) byRoute.set(route, []);
@@ -117,18 +122,21 @@ export function recordPrices(deals, options = {}) {
  * @param {object} [options]
  * @param {number} [options.windowDays=90] janela em dias a partir de agora
  * @param {number} [options.minSamples=5] minimo de observacoes para ok:true
- * @returns {{ ok: boolean, route: string, mediaCentavos?: number, minCentavos?: number,
+ * @param {string} [options.currency="BRL"] so entram observacoes nesta moeda
+ *   (registro antigo sem moeda conta como BRL)
+ * @returns {{ ok: boolean, route: string, currency: string, mediaCentavos?: number, minCentavos?: number,
  *   maxCentavos?: number, sampleCount: number, windowDays: number, error?: string }}
  */
 export function getRouteStats(origin, destination, options = {}) {
   const windowDays = options.windowDays ?? DEFAULT_WINDOW_DAYS;
   const minSamples = options.minSamples ?? DEFAULT_MIN_SAMPLES;
+  const currency = normalizarMoeda(options.currency);
   const route = routeKey(origin, destination);
   const file = routeFile(route);
 
   const lido = lerObservacoes(file);
   if (!lido.ok) {
-    return { ok: false, route, sampleCount: 0, windowDays, error: "dados-ilegíveis" };
+    return { ok: false, route, currency, sampleCount: 0, windowDays, error: "dados-ilegíveis" };
   }
   const observations = lido.lista;
 
@@ -138,6 +146,7 @@ export function getRouteStats(origin, destination, options = {}) {
     if (!obs) continue;
     const ts = Date.parse(obs.observedAt);
     if (Number.isNaN(ts) || ts < cutoff) continue;
+    if (normalizarMoeda(obs.currency) !== currency) continue;
     const c = priceToCentavos(obs.price);
     if (c === null) continue;
     centavos.push(c);
@@ -149,6 +158,7 @@ export function getRouteStats(origin, destination, options = {}) {
     return {
       ok: false,
       route,
+      currency,
       sampleCount,
       windowDays,
       error: `Dados insuficientes para a rota ${route}: ${sampleCount} observacao(oes) na janela de ${windowDays} dias (minimo ${minSamples}).`,
@@ -163,6 +173,7 @@ export function getRouteStats(origin, destination, options = {}) {
   return {
     ok: true,
     route,
+    currency,
     mediaCentavos,
     minCentavos,
     maxCentavos,
@@ -186,8 +197,10 @@ export function getRouteStats(origin, destination, options = {}) {
  * @param {object} [options]
  * @param {number} [options.windowDays=90] janela em dias a partir de agora
  * @param {number} [options.minSamples=5] minimo de observacoes para ok:true
+ * @param {string} [options.currency="BRL"] so entram observacoes nesta moeda
+ *   (registro antigo sem moeda conta como BRL)
  * @returns {{
- *   ok: boolean, route: string, origin: string, destination: string,
+ *   ok: boolean, route: string, currency: string, origin: string, destination: string,
  *   points: Array<{observedAt: string, ts: number, priceCentavos: number}>,
  *   sampleCount: number, windowDays: number, minSamples: number,
  *   mediaCentavos?: number, minCentavos?: number, maxCentavos?: number,
@@ -198,6 +211,7 @@ export function getRouteStats(origin, destination, options = {}) {
 export function getRouteSeries(origin, destination, options = {}) {
   const windowDays = options.windowDays ?? DEFAULT_WINDOW_DAYS;
   const minSamples = options.minSamples ?? DEFAULT_MIN_SAMPLES;
+  const currency = normalizarMoeda(options.currency);
   const originUp = String(origin || "").toUpperCase();
   const destUp = String(destination || "").toUpperCase();
   const route = routeKey(originUp, destUp);
@@ -208,6 +222,7 @@ export function getRouteSeries(origin, destination, options = {}) {
     return {
       ok: false,
       route,
+      currency,
       origin: originUp,
       destination: destUp,
       points: [],
@@ -225,6 +240,7 @@ export function getRouteSeries(origin, destination, options = {}) {
     if (!obs) continue;
     const ts = Date.parse(obs.observedAt);
     if (Number.isNaN(ts) || ts < cutoff) continue;
+    if (normalizarMoeda(obs.currency) !== currency) continue;
     const c = priceToCentavos(obs.price);
     if (c === null) continue;
     points.push({ observedAt: obs.observedAt, ts, priceCentavos: c });
@@ -239,6 +255,7 @@ export function getRouteSeries(origin, destination, options = {}) {
     return {
       ok: false,
       route,
+      currency,
       origin: originUp,
       destination: destUp,
       points,
@@ -260,6 +277,7 @@ export function getRouteSeries(origin, destination, options = {}) {
   return {
     ok: true,
     route,
+    currency,
     origin: originUp,
     destination: destUp,
     points,

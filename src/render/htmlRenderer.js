@@ -37,7 +37,7 @@ import {
   FLIGHT_SORTS,
   FLIGHTS,
 } from "./aondeContent.js";
-import { escapeHtml, formatBRL, semAcento, formatMoedaExibicao } from "./texto.js";
+import { escapeHtml, formatBRL, formatCentavos, semAcento, formatMoedaExibicao } from "./texto.js";
 import { getRouteSeries } from "../store/priceHistory.js";
 import { renderRouteSparkline } from "./sparkline.js";
 import { preparativosDoGuia, FONTES, lembreteDeRevisao } from "./preparativos.js";
@@ -48,11 +48,10 @@ import { createHash } from "node:crypto";
 
 import { getConfig } from "../config.js";
 import { hrefSaidaHotel, alvoHotel } from "./exitHotel.js";
-import { hrefSaidaOferta } from "./saidaOferta.js";
 import { rotuloAeroporto, cidadeDoIata, mesmaCidade, opcoesAeroporto, origemValidaPara } from "./aeroportos.js";
 import { filtrarGuias, hubPorSlug } from "./descoberta.js";
 import { datasSugeridas } from "../flights/consulta.js";
-import { viagemAindaVale } from "../offers/elegibilidade.js";
+import { viagemAindaVale, moedaDaOferta, moedaDeclarada, linkAfiliado, hrefSaidaOferta } from "../offers/elegibilidade.js";
 import { chaveDoDia } from "../daily/dailyPick.js";
 import { destaqueEvergreenDoDia } from "../daily/destaqueEvergreen.js";
 import { isIataCode, normalizeIata } from "../validate.js";
@@ -79,18 +78,19 @@ import {
   buildCollectionPage,
   buildGuiaDestination,
   buildGuiaFaq,
+  moedaDoTexto,
   serializeJsonLd,
   SITE_URL,
 } from "./structuredData.js";
 import {
   datasDeControle,
-  diaDaIdaExplicita,
+  idaExplicita,
   idaPassou,
   ofertaEncerrada,
-  periodoDaOferta,
+  proximoPeriodo,
   referenciaDeDatas,
+  voltaExplicita,
 } from "../offerDeparture.js";
-import { moedaDaOferta } from "../offers/elegibilidade.js";
 import {
   barraDaOfertaHtml,
   barraFixaScript,
@@ -360,6 +360,8 @@ function mapsDirUrl(pontos) {
 // de importacao com sparkline.js). Reexportados para nao quebrar quem
 // ja importava daqui.
 export { escapeHtml, formatBRL };
+// Moldura do site para páginas que moram em módulo próprio (exploradorHtml.js).
+export { htmlDocument, siteFooter, resilientImg };
 
 // ---------------------------------------------------------------------------
 // Placeholder de imagem (SVG "image-slot") + <img> resiliente
@@ -576,21 +578,22 @@ function flexParaExibicao(flex) {
  */
 function linkDeParceiro(o) {
   if (mesmaCidade(o.origem, o.destino)) return "";
-  return o.affiliate_url || o.affiliateUrl || (o.aviasalesUrl ? "pending" : "");
+  return linkAfiliado(o) || (o.aviasalesUrl ? "pending" : "");
 }
 
 function normalizeLiveOffer(offer) {
   if (!offer || typeof offer !== "object") return null;
-  const preco = formatBRL(offer.preco_centavos);
+  const moeda = moedaDaOferta(offer);
+  const preco = formatCentavos(offer.preco_centavos, moeda);
   const media =
     typeof offer.media_centavos === "number" &&
     typeof offer.preco_centavos === "number" &&
     offer.media_centavos > offer.preco_centavos
-      ? formatBRL(offer.media_centavos)
+      ? formatCentavos(offer.media_centavos, moeda)
       : "";
   const economia =
     typeof offer.economia_centavos === "number"
-      ? formatBRL(offer.economia_centavos)
+      ? formatCentavos(offer.economia_centavos, moeda)
       : "";
   const erro = !!offer.is_erro_tarifa;
   const badge = erro
@@ -617,6 +620,9 @@ function normalizeLiveOffer(offer) {
     tipo: offer.tipo || "",
     cia: offer.cia || "",
     preco,
+    // O dado estruturado sai do numero, nao do texto formatado em `preco`.
+    precoCentavos: offer.preco_centavos ?? null,
+    moeda,
     media,
     economia,
     erro,
@@ -641,10 +647,11 @@ function normalizeLiveOffer(offer) {
       (typeof offer.updated_at === "string" ? offer.updated_at.slice(0, 10) : "") ||
       "",
     ...datasDeControle(offer),
-    ida: offer.ida || diaDaIdaExplicita(offer) || "", // depois de datasDeControle, que traz a ida crua
-    volta: offer.volta || offer.dataVolta || "",
-    publicadoEm: offer.publicadoEm || offer.created_at || "",
+    ida: offer.ida || idaExplicita(offer) || "", // depois de datasDeControle, que traz a ida crua
+    volta: voltaExplicita(offer) || "",
+    publicadoEm: offer.publicadoEm || offer.published_at || offer.created_at || "",
     aviasalesBuy: offer.aviasalesBuy !== false,
+    ctaFine: formatMoedaExibicao(offer.ctaFine),
   };
 }
 
@@ -670,6 +677,8 @@ function normalizeContentOffer(o) {
     tipo: o.tipo || "",
     cia: o.cia || "",
     preco: formatMoedaExibicao(o.preco),
+    // So a moeda declarada: sem ela, quem diz e o proprio texto ("USD $268").
+    moeda: moedaDeclarada(o),
     media: formatMoedaExibicao(o.media),
     economia: formatMoedaExibicao(o.economia),
     erro: !!o.erro,
@@ -688,9 +697,9 @@ function normalizeContentOffer(o) {
     fontePreco: o.fontePreco || o.fonte_preco || "",
     fontePrecoEm: o.fontePrecoEm || o.fonte_preco_em || "",
     ...datasDeControle(o),
-    ida: o.ida || diaDaIdaExplicita(o) || "", // depois de datasDeControle, que traz a ida crua
-    volta: o.volta || o.dataVolta || "",
-    publicadoEm: o.publicadoEm || "",
+    ida: o.ida || idaExplicita(o) || "", // depois de datasDeControle, que traz a ida crua
+    volta: voltaExplicita(o) || "",
+    publicadoEm: o.publicadoEm || o.published_at || "",
     origemCidade: o.origemCidade || "",
     paradas: o.paradas || "",
     ogCredit: o.ogCredit || "",
@@ -1058,7 +1067,7 @@ function guideResultsHref(opt, periodo = null) {
 function periodoDaJanela(rotulo, hoje) {
   const dia = chaveDoDia(hoje || new Date());
   const datas = String(rotulo || "").replace(/\s*20\d\d/, "");
-  return datas ? periodoDaOferta({ datas, publicadoEm: `${dia}T12:00:00Z` }, dia) : null;
+  return datas ? proximoPeriodo(datas, dia) : null;
 }
 
 // Seção "Onde ficar" do roteiro — usa a "Base do roteiro" que cada guia já traz
@@ -1363,6 +1372,7 @@ function siteHeader({ hrefHotel = SAIDA_HOTEL_GENERICA } = {}) {
     `<a href="/destinos" title="Quando ir, aeroportos e entrada — sem preço inventado">Destinos</a>` +
     `<a href="/guias">Roteiros de 5 dias</a>` +
     `<a href="/mapa">Mapa</a>` +
+    `<a href="/explorar" title="Escolher o destino por mês e orçamento">Onde ir</a>` +
     `<a href="/salvos">Salvos</a>` +
     `</nav>` +
     `<div class="site-header-right">` +
@@ -1884,6 +1894,7 @@ function searchCardHtml({ valores = {}, erros = [], buscaAoVivo = false, hoje } 
     `<span><i></i>Parcelamento e Pix, quando o parceiro oferece, aparecem no site dele</span>` +
     (waHref("x") ? `<span><i></i>Atendimento humano por WhatsApp</span>` : "") +
     `</div>` +
+    `<p class="search-explorar">Ainda não sabe para onde ir? <a href="/explorar">Escolha pelo mês e pelo orçamento →</a></p>` +
     `</section>`
   );
 }
@@ -2847,7 +2858,9 @@ export function renderOfferPage(offer, { related = [], apiKey = "", noindex = fa
     if (!vm.origem || !vm.destino) return "";
     let serie;
     try {
-      serie = getRouteSeries(vm.origem, vm.destino, { windowDays: 90 });
+      // Editorial sem moeda declarada: quem diz e o texto do preco ("USD $268").
+      const currency = vm.moeda || moedaDoTexto(String(vm.preco || "")) || "BRL";
+      serie = getRouteSeries(vm.origem, vm.destino, { windowDays: 90, currency });
     } catch {
       return ""; // historico e enfeite util, nunca motivo para derrubar a pagina
     }
@@ -3413,7 +3426,7 @@ export function renderGuidesIndexPage({ regiao = "", estilo = "" } = {}) {
     `<section class="wrap map-head"><p class="eyebrow eyebrow--green">Revista Aonde</p>` +
     `<h1 class="map-title">Roteiros prontos, dia a dia</h1>` +
     `<p class="map-sub">${escapeHtml(GUIDE_LIST.length)} destinos com roteiro de 5 dias na ordem certa e um bom restaurante para cada dia. Escolha o seu.</p>` +
-    `<p class="map-sub map-sub--links">Já sabe para onde quer ir? Veja os <a href="/ofertas">achados de passagem</a> ou a <a href="/hoje">escolha do dia</a>.</p>` +
+    `<p class="map-sub map-sub--links">Em dúvida entre dois ou três? <a href="/explorar">Compare por mês e orçamento</a>. Já sabe para onde quer ir? Veja os <a href="/ofertas">achados de passagem</a> ou a <a href="/hoje">escolha do dia</a>.</p>` +
     `<div class="guia-filtros">` +
     `<p class="guia-filtros-k">Estilo</p><div class="chips">${estilos}</div>` +
     `<p class="guia-filtros-k">Região</p><div class="chips">${regioes}</div>` +
@@ -4660,8 +4673,10 @@ export function renderResultsPage(opts = {}) {
  * proprio dentro da pagina (usado pela saida de BUSCA de voo, onde a pessoa
  * ainda vai escolher entre varias opcoes no parceiro antes de pagar) — antes
  * isso era feito com replace("</main>") por quem chamava, o que era fragil.
+ * `alvo` identifica o clique no parceiro quando nao ha oferta com id (na busca,
+ * a rota: "voo:GIG-SSA"); sem ele, vale o id da oferta.
  */
-export function renderExitPage(offer, { affiliateUrl, notaExtra = "", ctaLabel = "" } = {}) {
+export function renderExitPage(offer, { affiliateUrl, notaExtra = "", ctaLabel = "", alvo = "" } = {}) {
   const vm =
     offer && typeof offer === "object" && ("preco_centavos" in offer || "is_erro_tarifa" in offer)
       ? normalizeLiveOffer(offer)
@@ -4690,7 +4705,7 @@ export function renderExitPage(offer, { affiliateUrl, notaExtra = "", ctaLabel =
     `<li>A compra termina no site do parceiro</li>` +
     `<li>Você pode voltar pelo navegador a qualquer momento</li>` +
     `</ul>` +
-    `<a class="btn btn-green exit-cta" href="${escapeHtml(affiliateUrl)}" target="_blank" rel="noopener sponsored" data-evento="parceiro" data-local="saida" data-alvo="${escapeHtml(vm.id || "")}" autofocus>${escapeHtml(ctaLabel || `Continuar para ${parceiro} →`)}</a>` +
+    `<a class="btn btn-green exit-cta" href="${escapeHtml(affiliateUrl)}" target="_blank" rel="noopener sponsored" data-evento="parceiro" data-local="saida" data-alvo="${escapeHtml(alvo || vm.id || "")}" autofocus>${escapeHtml(ctaLabel || `Continuar para ${parceiro} →`)}</a>` +
     `<p class="exit-fine">Preço e disponibilidade podem mudar no site do parceiro — as vagas e as tarifas são controladas por eles, não pelo Aonde.</p>` +
     `</div>` +
     `<div class="exit-grid">` +

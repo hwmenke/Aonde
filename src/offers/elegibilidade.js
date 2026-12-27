@@ -7,6 +7,8 @@
 // src/offerDeparture.js.
 
 import { diaDaIdaExplicita, diaProduto, idaIlegivel, jaPartiuNoHorario, ofertaEncerrada } from "../offerDeparture.js";
+import { hrefSaidaOferta } from "../render/saidaOferta.js";
+import { normalizarMoeda } from "../render/texto.js";
 
 export { tarifaExpirada as ofertaExpirada } from "../offerDeparture.js";
 
@@ -43,10 +45,13 @@ export function offersParaEscolha(storeOffers, editoriais) {
   return [...publicadas, ...resto];
 }
 
-/** Codigo de moeda limpo ("" quando ausente ou so espacos; "R$" vira "BRL"). */
-function codigoMoeda(valor) {
-  const codigo = String(valor ?? "").trim().toUpperCase();
-  return codigo === "R$" ? "BRL" : codigo;
+/**
+ * Moeda que o registro declara (ISO 4217), ou "". Campo so com espacos e campo
+ * vazio: `moeda: " "` nao pode esconder `currency: "USD"`.
+ */
+export function moedaDeclarada(offer) {
+  const escrita = [offer?.moeda, offer?.currency].find((m) => String(m ?? "").trim());
+  return escrita ? normalizarMoeda(escrita) : "";
 }
 
 /**
@@ -55,8 +60,7 @@ function codigoMoeda(valor) {
  * do pipeline e o que ofertas antigas do store, gravadas sem moeda, usam.
  */
 export function moedaDaOferta(offer) {
-  // Limpa ANTES de escolher: `moeda: " "` nao pode esconder `currency: "USD"`.
-  const explicita = codigoMoeda(offer && offer.moeda) || codigoMoeda(offer && offer.currency);
+  const explicita = moedaDeclarada(offer);
   if (explicita) return explicita;
   const preco = offer && typeof offer.preco === "string" ? offer.preco : "";
   if (/R\$|BRL/i.test(preco)) return "BRL";
@@ -92,4 +96,21 @@ export function ofertaPodeSerEnviada(offer, agora = new Date()) {
     !ofertaEncerrada(offer, agora) &&
     moedaDaOferta(offer) === "BRL"
   );
+}
+
+/** Link de afiliado guardado na oferta; o store e o editorial grafam diferente. */
+export function linkAfiliado(offer) {
+  return (offer && (offer.affiliate_url || offer.affiliateUrl)) || "";
+}
+
+// O link de saida (com os ids que usam /saida/oferta/{id}) tem uma regra so, em
+// src/render/saidaOferta.js.
+export { hrefSaidaOferta };
+
+// Ids que o store recusa em oferta nova. "hotel" e "oferta" tambem colidem com
+// rotas de /saida, mas sao aceitos: hrefSaidaOferta ja desvia os dois.
+const IDS_RECUSADOS = new Set(["voo"]);
+
+export function idDeOfertaReservado(id) {
+  return IDS_RECUSADOS.has(String(id));
 }

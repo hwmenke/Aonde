@@ -177,9 +177,8 @@ export async function runMonitor(options = {}) {
 
       // Grava todas as observacoes validas no historico antes de calcular a estatistica
       // (assim a rodada atual ja entra na media).
-      recordPrices(deals);
-
-      const stats = getRouteStats(origin, destination, windowDays !== undefined ? { windowDays } : {});
+      // Deal sem moeda esta na moeda pedida; sem isto o historico o leria como real.
+      recordPrices(deals.map((deal) => (deal.currency ? deal : { ...deal, currency })));
 
       // Vencidos e embarcados saem ANTES da escolha, para o mais barato deles nao
       // tomar a vaga de uma tarifa valida. Se nenhum esta vigente, a rota ainda
@@ -187,6 +186,12 @@ export async function runMonitor(options = {}) {
       // substitui o preco antigo do store e fica fora dos alertas.
       const agora = new Date();
       const best = bestDeal(deals.filter((deal) => dealVigente(deal, agora))) || bestDeal(deals);
+
+      // Media, amostra minima e erro de tarifa so comparam precos na moeda da
+      // propria oferta: o historico da rota pode ter outras.
+      const moeda = moedaDaOferta({ moeda: best && best.currency, currency });
+      const stats = getRouteStats(origin, destination, { windowDays, currency: moeda });
+
       if (!best) {
         perRoute[key] = {
           ok: true,
@@ -218,7 +223,7 @@ export async function runMonitor(options = {}) {
             origin,
             destination,
             departureDate,
-            currency,
+            currency: moeda,
           });
           if (typical.ok && typeof typical.mediaCentavos === "number") {
             mediaCentavos = typical.mediaCentavos;
@@ -233,7 +238,9 @@ export async function runMonitor(options = {}) {
       }
 
       const offer = toOffer(best, { mediaCentavos, status: draftStatus });
-      if (!offer.moeda) offer.moeda = moedaDaOferta({ moeda: currency });
+      // Sempre gravada: o upsert junta com o registro anterior, que pode ter
+      // outra moeda.
+      offer.moeda = moeda;
 
       // Staleness: marca quando a tarifa foi vista (foundAt do deal ou agora).
       const st = camposDeStaleness(best.visto_em || best.foundAt || search.fetchedAt, {

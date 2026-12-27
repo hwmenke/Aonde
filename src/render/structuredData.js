@@ -18,6 +18,7 @@
 // Organization e BreadcrumbList continuavam apontando para producao — o dado
 // estruturado do staging anunciava as URLs do site de verdade.
 import { getConfig } from "../config.js";
+import { idaExplicita, idaIlegivel } from "../offerDeparture.js";
 import { comPreposicao } from "./texto.js";
 
 export const SITE_URL = getConfig().siteUrl;
@@ -221,36 +222,53 @@ export function buildTouristTrip(g) {
 // ---------------------------------------------------------------------------
 // Offer/Product — detalhe de oferta. `vm` e o view model normalizado
 // (normalizeLiveOffer/normalizeContentOffer em htmlRenderer.js): espera
-// { id, origem, destino, cidade, preco, thumbUrl, href }. `preco` chega
-// como string formatada em pt-BR (ex. "R$ 1.847" ou "R$ 1.847,50").
+// { id, origem, destino, cidade, preco, precoCentavos, moeda, thumbUrl, href }.
+// `precoCentavos` e `moeda` (ISO 4217) dao o preco; sem centavos, ele sai de
+// `preco`, string formatada (ex. "R$ 1.847,50", "US$ 1.234,56" ou "USD $242").
 // ---------------------------------------------------------------------------
 
-function looksLikeUsd(str) {
-  if (/USD/i.test(str)) return true;
-  // "$242" is USD. "R$ 242" is reais (the $ sits inside R$).
-  return /\$/.test(str) && !/R\s*\$/.test(str);
+const MARCADORES_MOEDA = [
+  ["BRL", /(?<![A-Za-z])(?:R\s*\$|BRL(?![A-Za-z]))/i],
+  ["USD", /(?<![A-Za-z])(?:USD(?![A-Za-z])|(?:US\s*)?\$)/i],
+  ["EUR", /€|(?<![A-Za-z])EUR(?![A-Za-z])/i],
+];
+
+// Moeda escrita no texto. "" sem marcador nenhum; null quando ha mais de uma ou
+// uma que nao conhecemos ("£ 100"): melhor sem preco do que na moeda errada.
+export function moedaDoTexto(str) {
+  const achadas = MARCADORES_MOEDA.filter(([, re]) => re.test(str)).map(([iso]) => iso);
+  if (achadas.length === 1) return achadas[0];
+  return achadas.length || /\p{Sc}/u.test(str) ? null : "";
 }
 
-// "R$ 1.847,50" -> 1847.5 ; "R$ 587" -> 587. Entrada invalida => null.
-// "USD $242" nao e real: o strip de nao-digitos viraria 242 em BRL.
-function parseBRLToNumber(str) {
-  if (typeof str !== "string" || !str.trim()) return null;
-  if (looksLikeUsd(str)) return null;
-  const cleaned = str.replace(/[^\d,.-]/g, "");
-  if (!cleaned) return null;
-  const normalized = cleaned.replace(/\./g, "").replace(",", ".");
-  const n = Number.parseFloat(normalized);
-  return Number.isFinite(n) ? n : null;
+// "1.234,56" -> 1234.56 ; "1.847" -> 1847 ; "1,234.56" -> 1234.56. So e decimal o
+// ultimo separador seguido de 1 ou 2 digitos; os outros separam milhar.
+// Negativo, ou mais de um numero no texto => null.
+function numeroDoTexto(str) {
+  const numeros = str.match(/\d[\d.,]*/g) || [];
+  if (numeros.length !== 1 || /[-−]\s*(?:[A-Za-z]*\s*[$€]?\s*)\d/.test(str)) return null;
+  const [, inteiro, decimal = ""] = /^(.*?)(?:[.,](\d{1,2}))?$/.exec(numeros[0].replace(/[.,]+$/, ""));
+  return Number(`${inteiro.replace(/[.,]/g, "")}.${decimal || "0"}`);
 }
 
-// "USD $242" / "$242" -> 242. Recusa R$.
-function parseUSDToNumber(str) {
-  if (typeof str !== "string" || !str.trim()) return null;
-  if (!looksLikeUsd(str)) return null;
-  const cleaned = str.replace(/[^\d.]/g, "");
-  if (!cleaned) return null;
-  const n = Number.parseFloat(cleaned);
-  return Number.isFinite(n) ? n : null;
+// Preco em texto -> { price, priceCurrency }, ou null. `moeda` e a declarada na
+// oferta: decide o texto sem marcador e, se contradiz o texto, anula o preco.
+// Sem nenhuma das duas, o texto e em real (convencao do conteudo editorial).
+function precoDoTexto(str, moeda) {
+  if (typeof str !== "string") return null;
+  const escrita = moedaDoTexto(str);
+  const price = numeroDoTexto(str);
+  if (escrita === null || price === null || (escrita && moeda && escrita !== moeda)) return null;
+  return { price, priceCurrency: escrita || moeda || "BRL" };
+}
+
+// Os centavos da oferta mandam; o texto formatado so vale quando ela nao os tem.
+function precoEstruturado(vm) {
+  const moeda = String(vm.moeda || "").trim().toUpperCase();
+  if (moeda && !/^[A-Z]{3}$/.test(moeda)) return null;
+  const centavos = vm.precoCentavos ?? vm.preco_centavos;
+  if (centavos === undefined || centavos === null) return precoDoTexto(vm.preco, moeda);
+  return Number.isSafeInteger(centavos) ? { price: centavos / 100, priceCurrency: moeda || "BRL" } : null;
 }
 
 export function buildOfferProduct(vm) {
@@ -280,15 +298,13 @@ export function buildOfferProduct(vm) {
   // casos, contradizendo o texto visivel da mesma pagina. Isso e desonesto
   // com o usuario que ve o resultado na busca e ainda arrisca penalizacao por
   // dado estruturado enganoso.
-  const usd = parseUSDToNumber(vm.preco);
-  const brl = parseBRLToNumber(vm.preco);
-  const price = usd !== null ? usd : brl;
+  const preco = precoEstruturado(vm);
   // Sem disponibilidade real (a vaga é do parceiro) o JSON-LD não diz InStock.
   // Preço só entra com fonte datada e ainda recente, e com a ida não partida
   // quando a oferta declara a data. Preço zero ou negativo não é oferta.
   const precoGarantido =
-    price !== null &&
-    price > 0 &&
+    preco !== null &&
+    preco.price > 0 &&
     !vm.erro &&
     !!vm.affiliateUrl &&
     vm.aviasalesBuy !== false &&
@@ -297,8 +313,7 @@ export function buildOfferProduct(vm) {
   if (precoGarantido) {
     product.offers = {
       "@type": "Offer",
-      price,
-      priceCurrency: usd !== null ? "USD" : "BRL",
+      ...preco,
       url: absUrl(vm.href || (vm.id ? `/ofertas/${encodeURIComponent(vm.id)}` : "")),
     };
   }
@@ -332,9 +347,9 @@ function precoFonteRecente(vm) {
 }
 
 function idaAindaVale(vm) {
-  const ida = vm && (vm.ida || vm.dataIda);
-  if (typeof ida !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(ida)) return true;
-  return ida >= diaReferencia(vm);
+  if (idaIlegivel(vm)) return false;
+  const ida = idaExplicita(vm); // a do view-model pode vir com horario
+  return !ida || ida >= diaReferencia(vm);
 }
 
 // ---------------------------------------------------------------------------

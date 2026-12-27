@@ -110,7 +110,11 @@ export function deriveTipo(origin, destination) {
 
 function parseDateSafe(value) {
   if (!value) return null;
-  const date = new Date(value);
+  // Data escrita e dia de calendario no aeroporto, nao instante: passar pelo
+  // fuso do processo mostraria "28 fev" para 2027-03-01 em Sao Paulo. O
+  // resultado e sempre lido em UTC (getUTC*).
+  const escrita = typeof value === "string" ? /^\d{4}-\d{2}-\d{2}(?=[T ]|$)/.exec(value.trim()) : null;
+  const date = new Date(escrita ? `${escrita[0]}T00:00:00Z` : value);
   if (Number.isNaN(date.getTime())) return null;
   return date;
 }
@@ -120,8 +124,8 @@ function padDay(day) {
 }
 
 function formatDayMonth(date) {
-  const day = padDay(date.getDate());
-  const month = MONTHS_PT_BR[date.getMonth()];
+  const day = padDay(date.getUTCDate());
+  const month = MONTHS_PT_BR[date.getUTCMonth()];
   return `${day} ${month}`;
 }
 
@@ -141,8 +145,8 @@ export function formatDateRangePtBr(departDate, returnDate) {
 
   if (depart && ret) {
     // Mesmo mes: "12-24 out". Meses diferentes: "28 set-03 out".
-    if (depart.getMonth() === ret.getMonth() && depart.getFullYear() === ret.getFullYear()) {
-      return `${padDay(depart.getDate())}–${formatDayMonth(ret)}`;
+    if (depart.getUTCMonth() === ret.getUTCMonth() && depart.getUTCFullYear() === ret.getUTCFullYear()) {
+      return `${padDay(depart.getUTCDate())}–${formatDayMonth(ret)}`;
     }
     return `${formatDayMonth(depart)}–${formatDayMonth(ret)}`;
   }

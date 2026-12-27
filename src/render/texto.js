@@ -51,6 +51,32 @@ export function formatBRL(centavos) {
   }
 }
 
+const SIMBOLO_PARA_ISO = { R$: "BRL", US$: "USD", "€": "EUR" };
+
+/**
+ * Codigo da moeda em maiusculas ("usd" => "USD"). Vazio e real: e a convencao
+ * dos registros antigos, gravados sem moeda. Codigo desconhecido fica como veio,
+ * para nunca se misturar com real.
+ */
+export function normalizarMoeda(moeda) {
+  const codigo = String(moeda ?? "").trim().toUpperCase();
+  return SIMBOLO_PARA_ISO[codigo] || codigo || "BRL";
+}
+
+/** Centavos na moeda da oferta: "R$ 300", "US$ 300", "€ 300". Nao converte valor. */
+export function formatCentavos(centavos, moeda = "BRL") {
+  if (moeda === "BRL") return formatBRL(centavos);
+  if (typeof centavos !== "number" || Number.isNaN(centavos)) return "";
+  const casas = centavos % 100 === 0 ? 0 : 2;
+  const opcoes = { minimumFractionDigits: casas, maximumFractionDigits: casas };
+  try {
+    const nf = new Intl.NumberFormat("pt-BR", { style: "currency", currency: moeda, ...opcoes });
+    return nf.format(centavos / 100).replace(/\u00a0/g, " ");
+  } catch {
+    return `${moeda} ${(centavos / 100).toFixed(casas).replace(".", ",")}`; // codigo fora da ISO 4217
+  }
+}
+
 /**
  * Formata centavos na moeda da oferta (codigo ISO), com a mesma regra de casas
  * do formatBRL: "USD" => "US$ 268", "EUR" => "€ 450". Sem moeda declarada, e

@@ -2,8 +2,8 @@
 // sem ano, tipo "12–24 out" ou "27 set–3 out". A ida e o primeiro dia.
 //
 // O ano vem, nesta ordem: da ida ISO da oferta (`ida`), da publicacao
-// (`publicadoEm`, senao `created_at`, senao `updated_at`: a primeira ocorrencia
-// do dia/mes a partir dela) ou, sem nenhuma delas, do dia mais proximo de "hoje" no fuso do produto
+// (`publicadoEm`, senao `published_at`, `created_at` ou `updated_at`: ver
+// idaDaOferta) ou, sem nenhuma delas, do dia mais proximo de "hoje" no fuso do produto
 // (America/Sao_Paulo — o mesmo de `chaveDoDia` em src/daily/dailyPick.js).
 // A publicacao importa: so com "o mais proximo de hoje", um achado de agosto de
 // 2026 voltaria ao ar em fevereiro de 2027, como se fosse de agosto de 2027.
@@ -175,14 +175,15 @@ function isoValido(valor) {
   return m ? isoDate(Number(m[1]), Number(m[2]), Number(m[3])) : null;
 }
 
-/** Primeiro instante legivel entre as datas de publicacao da oferta, ou null. */
-function publicacaoDaOferta(offer) {
-  for (const valor of [offer.publicadoEm, offer.created_at, offer.updated_at]) {
-    if (!valor) continue;
-    const d = new Date(valor);
-    if (!Number.isNaN(d.getTime())) return d;
-  }
-  return null;
+/**
+ * Primeira data de publicacao legivel da oferta (editorial ou do store), como
+ * esta gravada, ou null. `created_at` vem antes de `updated_at`: o store regrava
+ * `updated_at` a cada upsert.
+ */
+export function publicacaoDaOferta(offer) {
+  if (!offer || typeof offer !== "object") return null;
+  const candidatas = [offer.publicadoEm, offer.published_at, offer.created_at, offer.updated_at];
+  return candidatas.find((v) => v && !Number.isNaN(new Date(v).getTime())) || null;
 }
 
 /** Partes de um horario ISO, ou null quando o valor nao traz hora legivel. */
@@ -213,6 +214,15 @@ export function diaDaIdaExplicita(offer) {
     if (dia) return dia;
   }
   return null;
+}
+
+/** Nome da mesma regra em /explorar e /calendario. */
+export { diaDaIdaExplicita as idaExplicita };
+
+/** Volta informada com ano (`volta` ou `dataVolta`), com a mesma regra da ida. */
+export function voltaExplicita(offer) {
+  if (!offer || typeof offer !== "object") return null;
+  return diaDe(offer.volta) || diaDe(offer.dataVolta);
 }
 
 /**
@@ -271,19 +281,47 @@ export function jaPartiuNoHorario(offer, agora = new Date()) {
   return Date.parse(`${partes.local}${partes.fuso}`) <= instante.getTime();
 }
 
-/** Ida da oferta em AAAA-MM-DD (ver a ordem no topo do arquivo), ou null. */
+/**
+ * Instante (ms) da partida, ou null quando a oferta nao diz um horario legivel.
+ * Nunca NaN. Horario sem fuso e do fuso do produto, como em jaPartiuNoHorario.
+ */
+export function instanteDaPartida(offer) {
+  const partes = horarioDaIda(offer);
+  if (!partes) return null;
+  if (partes.fuso) return Date.parse(`${partes.local}${partes.fuso}`);
+  const alvo = Date.parse(`${partes.local}Z`);
+  let ms = alvo;
+  // Duas passadas: a segunda corrige quando o primeiro palpite cai do outro lado
+  // de uma mudanca de horario de verao.
+  for (let i = 0; i < 2; i++) ms += alvo - Date.parse(`${horaLocalProduto(new Date(ms))}Z`);
+  return ms;
+}
+
+const FOLGA_PUBLICACAO_DIAS = 90;
+
+/**
+ * Ida da oferta em AAAA-MM-DD (ver a ordem no topo do arquivo), ou null. Regra
+ * unica: quem decide se a oferta vale, em que mes ela cai e o que mostrar usa
+ * esta data.
+ *
+ * Sem ida com ano, ele sai da publicacao, no fuso do produto, com uma folga:
+ * `updated_at` pode ser de semanas depois da viagem, e a oferta velha nao pode
+ * virar a do ano seguinte. Com a folga, a ida cai entre uns 3 meses antes e uns
+ * 9 meses depois da publicacao.
+ */
 export function idaDaOferta(offer, hoje = new Date()) {
   const daOferta = offer && typeof offer === "object" ? offer : {};
   const explicita = diaDaIdaExplicita(daOferta);
   if (explicita) return explicita;
-  const partes = partesDoIntervalo(textoDatas(offer));
-  if (!partes) return null;
   const publicada = publicacaoDaOferta(daOferta);
-  if (publicada) {
-    return primeiraOcorrencia(partes.mes, partes.dia, diaProduto(publicada));
-  }
-  return anoMaisProximo(partes.mes, partes.dia, diaProduto(hoje));
+  if (!publicada) return dataIdaIso(textoDatas(offer), hoje);
+  const referencia = new Date(`${diaProduto(publicada)}T12:00:00Z`);
+  referencia.setUTCDate(referencia.getUTCDate() + FOLGA_PUBLICACAO_DIAS);
+  return dataIdaIso(textoDatas(offer), referencia.toISOString().slice(0, 10));
 }
+
+/** Nome da mesma regra em /explorar e /calendario. */
+export { idaDaOferta as diaDaIda };
 
 /**
  * Ida e volta em ISO, so quando as duas saem dos dados da oferta. Serve para
@@ -292,12 +330,22 @@ export function idaDaOferta(offer, hoje = new Date()) {
 export function periodoDaOferta(offer, hoje = new Date()) {
   const ida = idaDaOferta(offer, hoje);
   if (!ida) return null;
-  const explicita = diaDe(offer.volta) || diaDe(offer.dataVolta);
+  const explicita = voltaExplicita(offer);
   if (explicita) return explicita > ida ? { ida, volta: explicita } : null;
   const partes = partesDoIntervalo(textoDatas(offer));
   if (!partes || !partes.volta) return null;
   const volta = primeiraOcorrencia(partes.volta.mes, partes.volta.dia, ida);
   return volta && volta > ida ? { ida, volta } : null;
+}
+
+/**
+ * Ida e volta de "12–24 out" na proxima vez que o intervalo acontece, a partir de
+ * `desde` (inclusive). Para janelas de roteiro, que nao tem publicacao.
+ */
+export function proximoPeriodo(datas, desde = new Date()) {
+  const partes = partesDoIntervalo(datas);
+  const ida = partes && primeiraOcorrencia(partes.mes, partes.dia, diaProduto(desde));
+  return ida ? periodoDaOferta({ datas, ida }) : null;
 }
 
 /**
@@ -342,7 +390,7 @@ const CAMPOS_VALIDADE = [
  */
 export function datasDeControle(offer) {
   return Object.fromEntries(
-    ["created_at", "updated_at", ...CAMPOS_IDA, ...CAMPOS_VALIDADE].map((campo) => [campo, offer[campo]])
+    ["published_at", "created_at", "updated_at", ...CAMPOS_IDA, ...CAMPOS_VALIDADE].map((campo) => [campo, offer[campo]])
   );
 }
 
@@ -402,6 +450,16 @@ function prazosDaTarifa(offer) {
   return CAMPOS_VALIDADE.map((campo) => offer[campo])
     .filter((v) => v !== undefined && v !== null && String(v).trim() !== "")
     .map(lerPrazo);
+}
+
+/**
+ * Instante (ms) em que a oferta sai do ar pelo relogio: o primeiro prazo ou a
+ * partida com horario. Infinity quando so ha dias (ai quem manda e a virada do
+ * dia) e NaN com prazo ilegivel. E o teto de cache de quem lista ofertas.
+ */
+export function instanteDeSaidaDoAr(offer) {
+  const prazos = prazosDaTarifa(offer).map((prazo) => (prazo ? prazo.ms : NaN));
+  return Math.min(instanteDaPartida(offer) ?? Infinity, ...prazos);
 }
 
 /** O prazo legivel que vence primeiro, ou null sem nenhum. */
