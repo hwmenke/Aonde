@@ -15,7 +15,8 @@ import { diaProduto } from "../offerDeparture.js";
  * Catalogo fixo de rotas Brasil/America do Sul (e um pouco alem) com demanda
  * de busca alta. Sem `preco`, `media` nem urgencia. `meses` e orientacao
  * editorial generica ("quando o brasileiro costuma ir"), nao uma janela de
- * tarifa medida.
+ * tarifa medida. `hospedagem` (opcional) e a cidade onde se dorme quando ela
+ * nao e a do aeroporto (CJC/Calama -> San Pedro de Atacama).
  */
 export const ROTAS_EVERGREEN = Object.freeze([
   {
@@ -319,6 +320,9 @@ export const ROTAS_EVERGREEN = Object.freeze([
     destino: "CJC",
     intencao: "america-sul",
     guiaId: "atacama",
+    // Calama e so o aeroporto: ninguem se hospeda la para o Atacama. O CTA de
+    // hospedagem (e o ?destino= do Hotellook) usa a base do roteiro.
+    hospedagem: "San Pedro de Atacama",
     meses: "abril a novembro (deserto mais seco)",
     resumo:
       "Calama (CJC) é a porta aérea do Atacama. Há roteiro; compare também via Santiago (SCL) no parceiro.",
