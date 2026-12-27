@@ -19,7 +19,7 @@
 
 import { OFFERS, GUIDES, melhorMesDoGuia } from "../render/aondeContent.js";
 import { cidadeDoIata } from "../render/aeroportos.js";
-import { viagemAindaVale } from "../offers/elegibilidade.js";
+import { moedaDeclarada, viagemAindaVale } from "../offers/elegibilidade.js";
 import { datasDeControle, ofertaEncerrada } from "../offerDeparture.js";
 import { hrefSaidaOferta } from "../render/saidaOferta.js";
 import { formatMoeda, formatMoedaExibicao } from "../render/texto.js";
@@ -226,17 +226,22 @@ const textoOuVazio = (v) => (typeof v === "string" ? formatMoedaExibicao(v).trim
  * Preco, media, selo, datas e fonte num formato so. A oferta do store traz
  * centavos (`preco_centavos`, `media_centavos`, `datas_sugeridas`); a editorial
  * ja vem com o texto pronto. Campo sem dado vira "" — nunca undefined, que
- * acabava impresso no card e na mensagem do WhatsApp.
+ * acabava impresso no card e na mensagem do WhatsApp. Quem tem o campo
+ * `preco_centavos`, mesmo vazio, vale so por ele: o texto antigo nao traz de
+ * volta um preco retirado, nem a media que o acompanhava.
  */
 function camposDeExibicao(offer) {
   const temPreco = centavosValidos(offer.preco_centavos);
+  const precoRetirado = "preco_centavos" in offer && !temPreco;
   // Preco e media do store estao na mesma moeda, a do deal; sem ela, e real.
-  const moeda = offer.moeda || offer.currency;
+  const moeda = moedaDeclarada(offer);
   const media = centavosValidos(offer.media_centavos)
     ? temPreco && offer.media_centavos > offer.preco_centavos
       ? formatMoeda(offer.media_centavos, moeda)
       : ""
-    : textoOuVazio(offer.media);
+    : precoRetirado
+      ? ""
+      : textoOuVazio(offer.media);
   const badge =
     textoOuVazio(offer.badge) ||
     (offer.is_erro_tarifa
@@ -246,7 +251,7 @@ function camposDeExibicao(offer) {
         : "");
   const vistoEm = typeof offer.visto_em === "string" ? offer.visto_em.slice(0, 10) : "";
   return {
-    preco: temPreco ? formatMoeda(offer.preco_centavos, moeda) : textoOuVazio(offer.preco),
+    preco: temPreco ? formatMoeda(offer.preco_centavos, moeda) : precoRetirado ? "" : textoOuVazio(offer.preco),
     media,
     badge,
     datas: offer.datas || offer.datas_sugeridas || "",
