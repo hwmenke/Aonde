@@ -12,7 +12,7 @@
 
 import { searchCachedFares, typicalFareFallback, providerStatus } from "./flights/fareProviders.js";
 import { hasAmadeusCredentials } from "./partners/amadeus.js";
-import { toOffer } from "./offerAdapter.js";
+import { centavosFromPrice, toOffer } from "./offerAdapter.js";
 import { recordPrices, getRouteStats, routeKey } from "./store/priceHistory.js";
 import { detectFareError } from "./fareError.js";
 import { upsert } from "./store/offersStore.js";
@@ -33,29 +33,31 @@ function logMonitor(level, msg, extra) {
   else console.log(text);
 }
 
-/** Escolhe o deal de menor preco (ignora precos nao numericos). */
+/**
+ * A observacao serve de preco? Valor finito e maior que zero, na moeda pedida
+ * (numeros de moedas diferentes nao se comparam nem entram na mesma media).
+ */
+function precoUtilizavel(deal, currency) {
+  if (!deal || !Number.isFinite(deal.price) || !(centavosFromPrice(deal.price) > 0)) return false;
+  return moedaDaOferta({ moeda: deal.currency || currency }) === moedaDaOferta({ moeda: currency });
+}
+
+/** Escolhe o deal de menor preco. */
 function bestDeal(deals) {
   let best = null;
   for (const deal of deals) {
-    if (!deal || typeof deal.price !== "number" || Number.isNaN(deal.price)) continue;
     if (best === null || deal.price < best.price) best = deal;
   }
   return best;
 }
 
 /**
- * O deal ainda pode ser comprado? Voo nao partiu, tarifa nao venceu e preco na
- * moeda pedida (numeros de moedas diferentes nao se comparam). Usa o proprio
- * toOffer para aplicar as mesmas regras de quando a oferta for enviada.
+ * O deal ainda pode ser comprado? Voo nao partiu e tarifa nao venceu. Usa o
+ * proprio toOffer para aplicar as mesmas regras de quando a oferta for enviada.
  */
-function dealVigente(deal, currency, agora) {
-  if (!deal) return false;
+function dealVigente(deal, agora) {
   const offer = toOffer(deal);
-  return (
-    viagemAindaVale({ ...offer, status: "publicada" }, agora) &&
-    !ofertaExpirada(offer, agora) &&
-    (!offer.moeda || moedaDaOferta(offer) === moedaDaOferta({ moeda: currency }))
-  );
+  return viagemAindaVale({ ...offer, status: "publicada" }, agora) && !ofertaExpirada(offer, agora);
 }
 
 // Deriva uma data de ida no formato YYYY-MM-DD para consultar a Amadeus (que
@@ -161,9 +163,19 @@ export async function runMonitor(options = {}) {
         continue;
       }
 
-      const deals = Array.isArray(search.deals) ? search.deals : [];
+      // Preco zerado, negativo ou em outra moeda sai antes de tudo: nao entra no
+      // historico, nao vira oferta e nao gera alerta.
+      const recebidos = Array.isArray(search.deals) ? search.deals : [];
+      const deals = recebidos.filter((deal) => precoUtilizavel(deal, currency));
+      if (deals.length < recebidos.length) {
+        logMonitor("warn", "monitor.deals-descartados", {
+          route: key,
+          descartados: recebidos.length - deals.length,
+          currency,
+        });
+      }
 
-      // Grava todas as observacoes no historico antes de calcular a estatistica
+      // Grava todas as observacoes validas no historico antes de calcular a estatistica
       // (assim a rodada atual ja entra na media).
       recordPrices(deals);
 
@@ -174,7 +186,7 @@ export async function runMonitor(options = {}) {
       // registra o melhor deal, com a validade vencida gravada: assim ele
       // substitui o preco antigo do store e fica fora dos alertas.
       const agora = new Date();
-      const best = bestDeal(deals.filter((deal) => dealVigente(deal, currency, agora))) || bestDeal(deals);
+      const best = bestDeal(deals.filter((deal) => dealVigente(deal, agora))) || bestDeal(deals);
       if (!best) {
         perRoute[key] = {
           ok: true,

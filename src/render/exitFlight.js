@@ -30,6 +30,7 @@
 
 import { getConfig } from "../config.js";
 import { periodoDaOferta } from "../offerDeparture.js";
+import { mesmaCidade } from "./aeroportos.js";
 import { renderExitPage } from "./htmlRenderer.js";
 
 function withMarker(url) {
@@ -169,8 +170,11 @@ const BUSCA_AVIASALES = /^(\/search\/)[A-Z]{3}(\d{4}[A-Z]{3}(?:\d{4})?[A-Z]?\d{0
  * O codigo que esta na URL nao precisa ser o da oferta: pode ser o da cidade
  * (SAO para GRU, RIO para GIG, BUE para EZE). URL ausente ou em outro formato
  * vira uma busca nova da rota, nas datas da oferta. Sem destino IATA, "".
+ * Origem na mesma cidade do destino (GRU para REC->SAO) tambem devolve "": nao
+ * existe esse voo. Vale o destino da oferta e o que esta escrito na URL.
  */
 export function aviasalesComOrigem(offer, origem) {
+  if (mesmaCidade(origem, offer.destino)) return "";
   let url = null;
   try {
     url = new URL(offer.aviasalesUrl);
@@ -179,6 +183,7 @@ export function aviasalesComOrigem(offer, origem) {
   }
   const trecho = url && /(^|\.)aviasales\.[a-z.]+$/i.test(url.hostname) && BUSCA_AVIASALES.exec(url.pathname);
   if (trecho) {
+    if (mesmaCidade(origem, trecho[2].slice(4, 7))) return "";
     // A query pode apontar para o bilhete/preco da origem antiga: fica de fora.
     return `${url.origin}${trecho[1]}${origem}${trecho[2]}`;
   }

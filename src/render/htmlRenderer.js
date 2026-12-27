@@ -49,7 +49,7 @@ import { createHash } from "node:crypto";
 import { getConfig } from "../config.js";
 import { hrefSaidaHotel, alvoHotel } from "./exitHotel.js";
 import { hrefSaidaOferta } from "./saidaOferta.js";
-import { rotuloAeroporto, cidadeDoIata, opcoesAeroporto, origemValidaPara } from "./aeroportos.js";
+import { rotuloAeroporto, cidadeDoIata, mesmaCidade, opcoesAeroporto, origemValidaPara } from "./aeroportos.js";
 import { filtrarGuias, hubPorSlug } from "./descoberta.js";
 import { datasSugeridas } from "../flights/consulta.js";
 import { ofertaExpirada, viagemAindaVale } from "../offers/elegibilidade.js";
@@ -76,7 +76,7 @@ import {
   buildDestinoFaq,
   buildDestinoWebPage,
 } from "./structuredData.js";
-import { ofertaEncerrada, periodoDaOferta } from "../offerDeparture.js";
+import { CAMPOS_IDA, diaDaIdaExplicita, ofertaEncerrada, periodoDaOferta } from "../offerDeparture.js";
 import { moedaDaOferta } from "../offers/elegibilidade.js";
 import {
   barraDaOfertaHtml,
@@ -553,9 +553,11 @@ function flexParaExibicao(flex) {
  * Link de parceiro da oferta, ao vivo ou editorial. Pode vir pre-montado
  * (affiliate_url/affiliateUrl) ou so como aviasalesUrl, que vira tp.media na
  * hora em /saida/{id}: ai devolve "pending", que basta para o CTA saber que a
- * oferta e reservavel.
+ * oferta e reservavel. Rota dentro da mesma cidade (GRU->SAO) nao tem link: a
+ * saida responde 400 e o botao levaria a um erro.
  */
 function linkDeParceiro(o) {
+  if (mesmaCidade(o.origem, o.destino)) return "";
   return o.affiliate_url || o.affiliateUrl || (o.aviasalesUrl ? "pending" : "");
 }
 
@@ -620,11 +622,18 @@ function normalizeLiveOffer(offer) {
       (typeof offer.visto_em === "string" ? offer.visto_em.slice(0, 10) : "") ||
       (typeof offer.updated_at === "string" ? offer.updated_at.slice(0, 10) : "") ||
       "",
-    ida: offer.ida || offer.dataIda || "",
+    ...camposDaIda(offer),
     volta: offer.volta || offer.dataVolta || "",
     publicadoEm: offer.publicadoEm || offer.created_at || "",
     aviasalesBuy: offer.aviasalesBuy !== false,
   };
+}
+
+// Leva todos os campos de partida para o view model: o detalhe decide se a oferta
+// encerrou a partir dele, e tem de chegar ao mesmo resultado que o servidor.
+function camposDaIda(offer) {
+  const campos = Object.fromEntries(CAMPOS_IDA.map((campo) => [campo, offer[campo] || ""]));
+  return { ...campos, ida: offer.ida || diaDaIdaExplicita(offer) || "" };
 }
 
 // Oferta editorial (aondeContent) — precos ja em string.
@@ -666,7 +675,7 @@ function normalizeContentOffer(o) {
     href,
     fontePreco: o.fontePreco || o.fonte_preco || "",
     fontePrecoEm: o.fontePrecoEm || o.fonte_preco_em || "",
-    ida: o.ida || o.dataIda || "",
+    ...camposDaIda(o),
     volta: o.volta || o.dataVolta || "",
     publicadoEm: o.publicadoEm || "",
     origemCidade: o.origemCidade || "",

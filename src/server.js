@@ -90,7 +90,7 @@ import { OFFERS as CONTENT_OFFERS, GUIDES } from "./render/aondeContent.js";
 import { ROTAS_EVERGREEN, hrefRota } from "./render/rotasEvergreen.js";
 import { DESTINOS_EVERGREEN, hrefDestino } from "./render/destinosEvergreen.js";
 import { ofertaEncerrada, ofertasAtivas } from "./offerDeparture.js";
-import { aeroportoConhecido, origemValidaPara } from "./render/aeroportos.js";
+import { aeroportoConhecido, mesmaCidade, origemValidaPara } from "./render/aeroportos.js";
 import { buscarVoosAoVivo } from "./flights/buscarVoos.js";
 import { escolhaDoDia, pacoteDoDia, chaveDoDia } from "./daily/dailyPick.js";
 import { listRoutes } from "./store/priceHistory.js";
@@ -527,12 +527,29 @@ function handleGetOffer(req, res, id) {
   sendJson(res, 200, { ok: true, offer });
 }
 
-function handleClick(req, res, id) {
+const ERRO_MESMA_CIDADE = "Origem e destino precisam ser aeroportos (IATA) de cidades diferentes.";
+
+/**
+ * `?origem=` traz outro codigo da cidade do destino (GRU numa oferta REC->SAO)?
+ * O proprio codigo do destino fica de fora: como a origem desconhecida, ele e
+ * ignorado e vale a origem da oferta.
+ */
+function pedeOrigemNaCidadeDoDestino(url, offer) {
+  const origem = (url.searchParams.get("origem") || "").trim().toUpperCase();
+  return origem !== String(offer.destino || "").trim().toUpperCase() && mesmaCidade(origem, offer.destino);
+}
+
+function handleClick(req, res, id, url) {
   const offer = getOffer(id);
   // Rascunho e retirada respondem o mesmo 404 de id desconhecido: sem corpo
   // da oferta, sem affiliate_url e sem linha em clicks.jsonl.
   if (!offer || (offer.status !== "publicada" && !isAdminRequest(req))) {
     sendJson(res, 404, { error: `Oferta não encontrada: ${id}` });
+    return;
+  }
+  // Rota dentro da mesma cidade nao existe: recusa antes de contar o clique.
+  if (pedeOrigemNaCidadeDoDestino(url, offer) || mesmaCidade(offer.origem, offer.destino)) {
+    sendJson(res, 400, { error: ERRO_MESMA_CIDADE });
     return;
   }
   if (!offer.affiliate_url) {
@@ -556,7 +573,7 @@ function handleClick(req, res, id) {
     destino: offer.destino,
     kind: "oferta",
     req,
-    url: new URL(req.url || "/", "http://localhost"),
+    url,
   });
   // O front decide redirecionar (contrato do handoff do produto): devolvemos a
   // URL de destino com status 200, sem emitir um 302 aqui.
@@ -1367,8 +1384,12 @@ function handleExitHtml(req, res, id, url) {
   const utmSource = CANAIS_UTM.has(utmPedido) ? utmPedido : "";
   
   // Origem alteravel: permite que quem nao e de GRU reserve a mesma rota.
-  // Origem desconhecida (ZZZ), igual ao destino ou da mesma cidade e ignorada:
-  // fica a da oferta.
+  // Origem desconhecida (ZZZ) ou igual ao destino e ignorada: fica a da oferta.
+  // Outro codigo da cidade do destino (GRU em REC->SAO) e recusado, sem clique.
+  if (pedeOrigemNaCidadeDoDestino(url, offer)) {
+    sendJson(res, 400, { error: ERRO_MESMA_CIDADE }, NOINDEX_HEADERS);
+    return;
+  }
   const origemQuery = url.searchParams.get("origem") || "";
   const origemPedida =
     IATA_RE.test(origemQuery) && origemValidaPara(origemQuery, offer.destino) ? origemQuery.toUpperCase() : "";
@@ -1388,6 +1409,12 @@ function handleExitHtml(req, res, id, url) {
     aviasalesUrl = aviasalesComOrigem(offer, origemPedida);
     affiliateUrl = "";
     if (aviasalesUrl) origemTrocada = origemPedida;
+  }
+
+  // A propria oferta pode estar cadastrada dentro de uma cidade so (GRU->SAO).
+  if (mesmaCidade(origemTrocada || offer.origem, offer.destino)) {
+    sendJson(res, 400, { error: ERRO_MESMA_CIDADE }, NOINDEX_HEADERS);
+    return;
   }
   
   if (aviasalesUrl) {
@@ -1459,7 +1486,7 @@ function handleExitFlightHtml(req, res, url) {
     sendJson(res, 400, {
       error:
         aeroportoConhecido(origem) || origem === destino
-          ? "Origem e destino precisam ser aeroportos (IATA) de cidades diferentes."
+          ? ERRO_MESMA_CIDADE
           : `Origem desconhecida: "${origem}". Use o código IATA de um aeroporto, ex.: GRU.`,
     });
     return;
@@ -1847,7 +1874,7 @@ export function createServer() {
           return;
         }
         if (enforceInboundRateLimit(req, res, "offers-click")) return;
-        handleClick(req, res, decodeURIComponent(clickMatch[1]));
+        handleClick(req, res, decodeURIComponent(clickMatch[1]), url);
         return;
       }
 

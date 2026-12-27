@@ -32,7 +32,7 @@ import { formatBRL } from "../render/texto.js";
 import { getOffer } from "../store/offersStore.js";
 import { OFFERS as CONTENT_OFFERS } from "../render/aondeContent.js";
 import { ofertaPodeSerEnviada, precoCentavosDaOferta } from "../offers/elegibilidade.js";
-import { matchAlerts } from "./alertMatcher.js";
+import { arquivoEstados, chaveDaLinha, lerEstados, matchAlerts } from "./alertMatcher.js";
 import { listAlertRules } from "./alertRules.js";
 
 function arquivoFila() {
@@ -41,20 +41,8 @@ function arquivoFila() {
 function arquivoCheckpoint() {
   return path.join(resolveDataDir(), "alert_queue.checkpoint");
 }
-function arquivoEstados() {
-  return path.join(resolveDataDir(), "alert_queue.states.json");
-}
 function arquivoLock() {
   return path.join(resolveDataDir(), "alert_queue.lock");
-}
-
-function lerEstados() {
-  try {
-    const data = JSON.parse(readFileSync(arquivoEstados(), "utf-8"));
-    return data && typeof data === "object" && !Array.isArray(data) ? data : {};
-  } catch {
-    return {};
-  }
 }
 
 function gravarEstados(estados) {
@@ -129,7 +117,8 @@ function assinantePorHash(hash, assinantes) {
  * pode ter vencido, saido do ar ou mudado de moeda ou de preco enquanto esperava
  * na fila; quem envia usa sempre o preco devolvido aqui, nunca o da linha.
  * Mesma precedencia da pagina /ofertas/:id: o store manda, e o editorial so vale
- * para id fora do store.
+ * para id fora do store. Oferta do store precisa de preco numerico, como no resumo
+ * semanal; o texto `preco` so conta no editorial.
  * Oferta que nao existe mais tambem nao sai (o link daria 404).
  */
 function ofertaAtual(offerId, agora) {
@@ -138,7 +127,7 @@ function ofertaAtual(offerId, agora) {
   if (doStore && doStore.status !== "publicada") return null;
   const oferta = doStore || CONTENT_OFFERS.find((o) => o.id === offerId);
   if (!ofertaPodeSerEnviada(oferta, agora)) return null;
-  const preco = precoCentavosDaOferta(oferta);
+  const preco = precoCentavosDaOferta(doStore ? { preco_centavos: doStore.preco_centavos } : oferta);
   return preco === null ? null : { ...oferta, preco_centavos: preco };
 }
 
@@ -210,7 +199,7 @@ async function processarFilaInterna({ limite, now }) {
       continue; // linha corrompida nao trava a fila
     }
 
-    const chave = item && item.id ? String(item.id) : `linha:${jaFeitos + i}`;
+    const chave = chaveDaLinha(item, jaFeitos + i);
     if (estados[chave] === "enviado") {
       pulados++;
       continue;
@@ -224,6 +213,8 @@ async function processarFilaInterna({ limite, now }) {
     // mandar, e isso NAO e falha — e o sistema respeitando o descadastro.
     if (!sub || !sub.double_optin_confirmed || sub.unsubscribed_at) {
       pulados++;
+      estados[chave] = "pulado";
+      gravarEstados(estados);
       continue;
     }
 
