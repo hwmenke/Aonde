@@ -846,8 +846,7 @@ function consultaExplorar(url, agora = new Date()) {
 function handleExplorarApi(res, url) {
   const agora = new Date();
   const { filtros, total, resultados, comparacao, aviso, origens, validoAte } = consultaExplorar(url, agora);
-  // O cache nunca passa do primeiro prazo de oferta nem da virada do dia. Com
-  // prazo ilegível `validoAte` é NaN, a comparação dá falso e não há cache.
+  // O cache nunca passa do primeiro prazo de oferta nem da virada do dia.
   const segundos = Math.min(300, Math.floor((validoAte - agora.getTime()) / 1000));
   // Pedido de admin já chega com "private, no-store", e o cabeçalho passado ao
   // writeHead venceria o do setHeader.

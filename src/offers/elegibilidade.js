@@ -4,6 +4,7 @@
 // não inventa o ano. Com ida AAAA-MM-DD anterior ao dia pedido, fica de fora.
 
 import { idaExplicita } from "../offerDeparture.js";
+import { normalizarMoeda } from "../render/texto.js";
 
 const ISO_DIA = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -32,9 +33,15 @@ export function offersParaEscolha(storeOffers, editoriais) {
   return [...publicadas, ...resto];
 }
 
+/** Moeda que o registro declara (ISO 4217), ou "". Campo só com espaços é campo vazio. */
+export function moedaDeclarada(offer) {
+  const escrita = [offer?.moeda, offer?.currency].find((m) => String(m ?? "").trim());
+  return escrita ? normalizarMoeda(escrita) : "";
+}
+
 /** Moeda do preço (ISO 4217). Registro antigo, sem o campo, é em real. */
 export function moedaDaOferta(offer) {
-  return String((offer && (offer.moeda || offer.currency)) || "BRL").trim().toUpperCase();
+  return moedaDeclarada(offer) || "BRL";
 }
 
 /** Link de afiliado guardado na oferta; o store e o editorial grafam diferente. */

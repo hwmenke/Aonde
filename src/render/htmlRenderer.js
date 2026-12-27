@@ -50,7 +50,7 @@ import { getConfig } from "../config.js";
 import { rotuloAeroporto, cidadeDoIata, opcoesAeroporto } from "./aeroportos.js";
 import { filtrarGuias, hubPorSlug } from "./descoberta.js";
 import { datasSugeridas } from "../flights/consulta.js";
-import { viagemAindaVale, moedaDaOferta, linkAfiliado, hrefSaidaOferta } from "../offers/elegibilidade.js";
+import { viagemAindaVale, moedaDaOferta, moedaDeclarada, linkAfiliado, hrefSaidaOferta } from "../offers/elegibilidade.js";
 import { chaveDoDia } from "../daily/dailyPick.js";
 import { isIataCode, normalizeIata } from "../validate.js";
 import { ogSharePathForOffer, hojeOgSharePath } from "./ogShare.js";
@@ -599,7 +599,7 @@ function normalizeContentOffer(o) {
     cia: o.cia || "",
     preco: formatMoedaExibicao(o.preco),
     // So a moeda declarada: sem ela, quem diz e o proprio texto ("USD $268").
-    moeda: o.moeda || o.currency ? moedaDaOferta(o) : "",
+    moeda: moedaDeclarada(o),
     media: formatMoedaExibicao(o.media),
     economia: formatMoedaExibicao(o.economia),
     erro: !!o.erro,

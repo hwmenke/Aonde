@@ -347,7 +347,8 @@ function viradaDoDia(dia) {
  * é horário de Brasília, e não o do servidor. Ilegível ou impossível dá NaN.
  */
 function fimDoPrazo(valor) {
-  if (typeof valor !== "string") return new Date(valor).getTime();
+  if (typeof valor === "number" || valor instanceof Date) return new Date(valor).getTime();
+  if (typeof valor !== "string") return NaN;
   const m = /^(\d{4}-\d{2}-\d{2})(?:[T ](\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?)(?:(Z)|([+-]\d{2}):?(\d{2}))?)?$/i.exec(valor.trim());
   // Ida e volta por somarDiasIso: 30 de fevereiro viraria 2 de março.
   if (!m || somarDiasIso(m[1], 0) !== m[1]) return NaN;
@@ -360,6 +361,14 @@ function prazosDaOferta(oferta) {
   return CAMPOS_DE_PRAZO.map((campo) => oferta[campo])
     .filter((v) => v !== undefined && v !== null && String(v).trim() !== "")
     .map(fimDoPrazo);
+}
+
+/**
+ * True quando todos os prazos preenchidos ainda estão por vencer. Prazo ilegível
+ * (NaN) tira a oferta do ar: não dá para confirmar a tarifa.
+ */
+function dentroDoPrazo(oferta, agora) {
+  return prazosDaOferta(oferta).every((fim) => fim > agora);
 }
 
 /** `hoje` como instante (ms). Só o dia, sem hora, conta desde o começo dele. */
@@ -580,8 +589,7 @@ const COMPARADORES = {
  *   com o que está guardado (offersParaEscolha); o padrão é o catálogo editorial
  *
  * `validoAte` (ms) é até quando a resposta vale: o primeiro prazo entre as ofertas
- * no ar ou a virada do dia. É NaN se alguma tem prazo ilegível: ela continua no ar,
- * mas a resposta não pode ir para cache.
+ * no ar ou a virada do dia. Oferta com prazo ilegível não entra na resposta.
  */
 export function consultarExplorador(params = {}, { hoje = new Date(), offers = OFFERS } = {}) {
   const dia = chaveDoDia(hoje);
@@ -589,7 +597,7 @@ export function consultarExplorador(params = {}, { hoje = new Date(), offers = O
   const agora = instanteDoPedido(hoje, dia);
   const ofertasNoAr = (Array.isArray(offers) ? offers : [])
     .filter((o) => ofertaNoAr(o, dia))
-    .filter((o) => !prazosDaOferta(o).some((fim) => fim <= agora));
+    .filter((o) => dentroDoPrazo(o, agora));
   const validoAte = Math.min(viradaDoDia(dia), ...ofertasNoAr.flatMap(prazosDaOferta));
   const todos = CATALOGO.map((d) => montarResultado(d, filtros, dia, ofertasNoAr));
 

@@ -31,8 +31,9 @@ import { cidadeDoIata } from "../src/render/aeroportos.js";
 import { eventoPermitido, resetarEventosMemoria } from "../src/analytics/events.js";
 import { ofertaEncerrada } from "../src/offerDeparture.js";
 import { toOffer } from "../src/offerAdapter.js";
-import { viagemAindaVale } from "../src/offers/elegibilidade.js";
+import { moedaDaOferta, viagemAindaVale } from "../src/offers/elegibilidade.js";
 import { upsert } from "../src/store/offersStore.js";
+import { recordPrices } from "../src/store/priceHistory.js";
 import { pageStyles } from "../src/render/estilos.js";
 import { createServer } from "../src/server.js";
 
@@ -726,6 +727,8 @@ const guardada = (extra = {}) => ({
 const MARCO_350 = { mes: "3", orcamento: "350" };
 const idsCom = (offer, params = MARCO_350, opts = {}) => ids(consultar(params, { offers: [offer], ...opts })).sort();
 const SO_SALVADOR_E_CHAPADA = ["chapada", "salvador"];
+const CAMPOS_DE_PRAZO = ["expires_at", "expiresAt", "valid_until", "validUntil", "supplier_expires_at", "supplierExpiresAt"];
+const PRAZOS_ILEGIVEIS = ["garbage", "sem data", "2027-02-30", "2027-02-30T10:00:00Z", "2027-01-10T99:00:00Z", ["2027-02-30"], {}, true];
 
 test("achado 1: aeroporto de acesso (JJD, LEC, BYO) não vale como cidade de saída nem para outro roteiro", () => {
   // Saída por Jericoacoara não é saída por Fortaleza.
@@ -767,8 +770,43 @@ test("achado 2: tarifa em dólar guarda a moeda, aparece como dólar e não entr
     assert.deepEqual(idsCom(guardada(extra)), [], JSON.stringify(extra));
   }
   // Real explícito e registro antigo sem moeda seguem valendo.
-  for (const extra of [{}, { moeda: "BRL" }]) assert.deepEqual(idsCom(guardada(extra)), SO_SALVADOR_E_CHAPADA);
+  for (const extra of [{}, { moeda: "BRL" }, { moeda: " ", currency: " " }, { moeda: " ", currency: "brl" }]) assert.deepEqual(idsCom(guardada(extra)), SO_SALVADOR_E_CHAPADA);
   assert.deepEqual(idsCom(toOffer({ ...deal, currency: "BRL" }, { status: "publicada" })), SO_SALVADOR_E_CHAPADA);
+});
+
+test("H6: moeda só com espaços não esconde a de currency, no explorador e no histórico da página da oferta", () => {
+  for (const moeda of [" ", "\t", "", null]) {
+    const emDolar = guardada({ moeda, currency: " usd " });
+    const caso = JSON.stringify(moeda);
+    assert.equal(moedaDaOferta(emDolar), "USD", caso);
+    assert.deepEqual(idsCom(emDolar), [], caso);
+    const { oferta: o, precoConsiderado } = achar(consultar({ mes: "3" }, { offers: [emDolar] }), "salvador");
+    assert.equal(o.precoCentavos, null, caso);
+    assert.equal(o.precoTexto, "US$ 300", caso);
+    assert.notEqual(precoConsiderado.fonte, "oferta", caso);
+  }
+
+  // Cinco preços em dólar e cinco em real na rota: o gráfico é só o da moeda da oferta.
+  const arquivo = path.join(dir, "history", "GRU-SSA.json");
+  const preco = (price, currency) => ({ origin: "GRU", destination: "SSA", price, currency });
+  recordPrices(Array.from({ length: 5 }, () => [preco(268, "USD"), preco(1999, "BRL")]).flat());
+  try {
+    const historico = (offer) => {
+      const html = renderOfferPage(offer);
+      return html.slice(html.indexOf('class="det-hist"'), html.indexOf('class="det-hist-fine"'));
+    };
+    // Do store (centavos) e editorial (texto), cada um pelo próprio caminho.
+    for (const fazer of [guardada, oferta]) {
+      const bloco = historico(fazer({ moeda: " ", currency: "USD" }));
+      assert.match(bloco, /US\$ 268/);
+      assert.doesNotMatch(bloco, /1\.999/);
+    }
+    // Só espaços não é declarar real: quem diz a moeda é o texto do preço.
+    assert.match(historico(oferta({ preco: "USD $300", moeda: " " })), /US\$ 268/);
+    assert.match(historico(guardada({ moeda: " " })), /1\.999/);
+  } finally {
+    rmSync(arquivo, { force: true });
+  }
 });
 
 test("achado 3: expires_at vence no instante do pedido, não no fim do dia", () => {
@@ -782,7 +820,30 @@ test("achado 3: expires_at vence no instante do pedido, não no fim do dia", () 
   // Só o dia: vale até o fim dele, no fuso do produto.
   assert.deepEqual(as(new Date("2026-12-27T01:00:00Z"), { expires_at: "2026-12-26" }), SO_SALVADOR_E_CHAPADA);
   assert.deepEqual(as(new Date("2026-12-27T04:00:00Z"), { expires_at: "2026-12-26" }), []);
-  for (const expires_at of [null, "", "sem data"]) assert.deepEqual(as(new Date("2026-12-26T15:00:00Z"), { expires_at }), SO_SALVADOR_E_CHAPADA);
+  // Sem prazo a oferta fica; com prazo preenchido e ilegível ela sai.
+  for (const expires_at of [undefined, null, "", " "]) assert.deepEqual(as(new Date("2026-12-26T15:00:00Z"), { expires_at }), SO_SALVADOR_E_CHAPADA);
+  for (const expires_at of PRAZOS_ILEGIVEIS) assert.deepEqual(as(new Date("2026-12-26T15:00:00Z"), { expires_at }), [], JSON.stringify(expires_at));
+});
+
+test("achado 3: prazo ilegível em qualquer campo tira a oferta dos resultados, do orçamento e da página", () => {
+  for (const campo of [...CAMPOS_DE_PRAZO, "expira_em", "expiraEm"]) {
+    for (const prazo of PRAZOS_ILEGIVEIS) {
+      const caso = `${campo}: ${JSON.stringify(prazo)}`;
+      const offer = guardada({ [campo]: prazo });
+      assert.deepEqual(idsCom(offer), [], caso);
+      assert.ok(consultar({ mes: "3" }, { offers: [offer] }).resultados.every((r) => !r.oferta && r.precoConsiderado.fonte !== "oferta"), caso);
+    }
+  }
+  // Um prazo bom em outro campo não salva o ilegível, e a oferta vizinha não é afetada.
+  const ruim = guardada({ expires_at: "2027-02-28", valid_until: "2027-02-30" });
+  assert.deepEqual(idsCom(ruim), []);
+  const boa = guardada({ id: "gru-ssa-boa", preco_centavos: 32000, expires_at: "2027-02-28" });
+  const consulta = consultar(MARCO_350, { offers: [ruim, boa] });
+  assert.deepEqual(ids(consulta).sort(), SO_SALVADOR_E_CHAPADA);
+  assert.equal(achar(consulta, "salvador").oferta.id, "gru-ssa-boa");
+  assert.ok(Number.isFinite(consulta.validoAte));
+  assert.doesNotMatch(textoVisivel(pagina({ mes: "3" }, { offers: [guardada({ expires_at: "garbage" })] })), /Oferta no ar/);
+  assert.match(textoVisivel(pagina({ mes: "3" }, { offers: [boa] })), /Oferta no ar/);
 });
 
 test("achado 4: published_at (e depois updated_at) dá o ano; vale a primeira data legível", () => {
@@ -1285,8 +1346,6 @@ test('achado 17: id "voo" é recusado em oferta nova, e o registro antigo tem sa
 
 // ---- M6: o cache da API não passa do prazo da oferta nem da virada do dia ----
 
-const CAMPOS_DE_PRAZO = ["expires_at", "expiresAt", "valid_until", "validUntil", "supplier_expires_at", "supplierExpiresAt"];
-
 /** Cache-Control e oferta de Salvador da API, com `extra` na oferta guardada e o relógio em `iso`. */
 async function apiEm(iso, extra) {
   const arquivo = path.join(dir, "offers.json");
@@ -1318,12 +1377,13 @@ test("M6: oferta que vence em 10 s limita o cache, em qualquer grafia do prazo",
   assert.equal((await apiEm(MEIO_DIA, { expires_at: "2026-12-26T18:00:00Z" })).cache, "public, max-age=300");
 });
 
-test("M6: prazo sem fuso é horário de Brasília; ilegível deixa a resposta sem cache", async () => {
+test("M6: prazo sem fuso é horário de Brasília; ilegível tira a oferta da resposta", async () => {
   for (const prazo of ["2026-12-26T12:00:10", "2026-12-26 12:00:10", "2026-12-26T12:00:10-03:00"]) {
     assert.deepEqual(await apiEm(MEIO_DIA, { expires_at: prazo }), { cache: "public, max-age=10", noAr: true }, prazo);
   }
-  for (const prazo of ["sem data", "2027-02-30T10:00:00Z", "2027-02-30", "2027-01-10T99:00:00Z"]) {
-    assert.deepEqual(await apiEm(MEIO_DIA, { valid_until: prazo }), { cache: "no-store", noAr: true }, prazo);
+  // Sem a oferta, a resposta volta a poder ir para cache até o teto.
+  for (const prazo of PRAZOS_ILEGIVEIS) {
+    assert.deepEqual(await apiEm(MEIO_DIA, { valid_until: prazo }), { cache: "public, max-age=300", noAr: false }, JSON.stringify(prazo));
   }
 });
 
