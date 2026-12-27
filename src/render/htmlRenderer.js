@@ -69,7 +69,7 @@ import {
   buildTouristTrip,
   buildOfferProduct,
 } from "./structuredData.js";
-import { ofertaEncerrada, idaExplicita, publicacaoDaOferta } from "../offerDeparture.js";
+import { CAMPOS_IDA, ofertaEncerrada, idaExplicita, idaIlegivel, publicacaoDaOferta } from "../offerDeparture.js";
 
 // ---------------------------------------------------------------------------
 // Atendimento — WhatsApp so quando ha um numero REAL configurado
@@ -560,10 +560,19 @@ function normalizeLiveOffer(offer) {
     href,
     fontePreco: offer.fontePreco || offer.fonte_preco || "",
     fontePrecoEm: offer.fontePrecoEm || offer.fonte_preco_em || "",
-    ida: idaExplicita(offer) || "",
+    ...camposDaIda(offer),
     publicadoEm: publicacaoDaOferta(offer) || "",
     aviasalesBuy: offer.aviasalesBuy !== false,
   };
+}
+
+// Leva todos os campos de partida para o view model: o detalhe decide se a oferta
+// encerrou a partir dele, e tem de chegar ao mesmo resultado que o servidor.
+// `ida` e so o dia, a nao ser que a partida seja ilegivel: ai vai crua, senao o
+// erro sumiria e a oferta voltaria ao ar.
+function camposDaIda(offer) {
+  const campos = Object.fromEntries(CAMPOS_IDA.map((campo) => [campo, offer[campo] || ""]));
+  return idaIlegivel(offer) ? campos : { ...campos, ida: idaExplicita(offer) || "" };
 }
 
 // Oferta editorial (aondeContent) — precos ja em string.
@@ -607,7 +616,7 @@ function normalizeContentOffer(o) {
     href,
     fontePreco: o.fontePreco || o.fonte_preco || "",
     fontePrecoEm: o.fontePrecoEm || o.fonte_preco_em || "",
-    ida: idaExplicita(o) || "",
+    ...camposDaIda(o),
     publicadoEm: publicacaoDaOferta(o) || "",
     origemCidade: o.origemCidade || "",
     ogCredit: o.ogCredit || "",

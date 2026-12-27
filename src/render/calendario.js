@@ -15,7 +15,17 @@
 import { GUIDE_LIST, MONTH_NAMES } from "./aondeContent.js";
 import { cidadeDoIata } from "./aeroportos.js";
 import { formatBRL } from "./texto.js";
-import { dataIdaIso, diaDaIda, diaProduto, idaExplicita, publicacaoDaOferta, voltaExplicita } from "../offerDeparture.js";
+import {
+  dataIdaIso,
+  diaDaIda,
+  diaDe,
+  diaProduto,
+  idaExplicita,
+  instanteDaPartida,
+  ofertaEncerrada,
+  publicacaoDaOferta,
+  voltaExplicita,
+} from "../offerDeparture.js";
 import { offersParaEscolha } from "../offers/elegibilidade.js";
 import { somarDiasIso } from "../flights/consulta.js";
 import { idDeOfertaValido } from "../validate.js";
@@ -203,11 +213,19 @@ const pad = (n) => String(n).padStart(2, "0");
 const diaDaSemana = (iso) => new Date(`${iso}T12:00:00Z`).getUTCDay();
 const diasEntre = (a, b) => Math.round((Date.parse(`${b}T12:00:00Z`) - Date.parse(`${a}T12:00:00Z`)) / 86400000);
 
-/** Primeiro dia a partir de `iso` que cai num dos `dias` da semana (0 = domingo). */
+/**
+ * Primeiro dia a partir de `iso` que cai num dos `dias` da semana (0 = domingo),
+ * ou null se a data não existe ou passa de 9999: sem isso o laço não teria fim.
+ */
 function proximoDia(iso, dias) {
   let d = iso;
-  while (!dias.includes(diaDaSemana(d))) d = somarDiasIso(d, 1);
-  return d;
+  for (let i = 0; i < 7; i++) {
+    const semana = diaDaSemana(d);
+    if (Number.isNaN(semana)) return null;
+    if (dias.includes(semana)) return d;
+    d = somarDiasIso(d, 1);
+  }
+  return null;
 }
 
 // Ida que ainda pega a noite de sábado para domingo com duas noites de viagem.
@@ -260,8 +278,9 @@ export function sugerirDatas(chave, duracao, hojeIso) {
   return { ida, volta: somarDiasIso(ida, noites) };
 }
 
-/** "14 a 21 jan 2027", "29 jan a 5 fev 2027", "30 dez 2027 a 6 jan 2028". */
+/** "14 a 21 jan 2027", "29 jan a 5 fev 2027", "30 dez 2027 a 6 jan 2028". Data ilegível: "". */
 export function rotuloDatas(ida, volta) {
+  if (!soDiaValido(ida) || !soDiaValido(volta)) return "";
   const partes = (iso) => {
     const [a, m, d] = iso.split("-").map(Number);
     return { a, d, m: MONTH_NAMES[m - 1].toLowerCase() };
@@ -272,8 +291,9 @@ export function rotuloDatas(ida, volta) {
   return `${comeco} a ${v.d} ${v.m} ${v.a}`;
 }
 
-/** "14 jan 2027". */
+/** "14 jan 2027". Data ilegível: "". */
 export function rotuloDia(iso) {
+  if (!soDiaValido(iso)) return "";
   const [a, m, d] = iso.split("-").map(Number);
   return `${d} ${MONTH_NAMES[m - 1].toLowerCase()} ${a}`;
 }
@@ -296,6 +316,7 @@ function diaEscrito(valor) {
 
 const preenchido = (v) => v !== undefined && v !== null && String(v).trim() !== "";
 const soDia = (v) => typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v.trim());
+const soDiaValido = (v) => soDia(v) && diaDe(v) !== null;
 
 /**
  * Instante em milissegundos. Hora sem fuso é horário de Brasília. Texto ilegível
@@ -311,10 +332,7 @@ function instante(valor) {
 /** As grafias de um mesmo campo de data têm de existir no calendário e concordar. */
 function datasCoerentes(...valores) {
   const cheios = valores.filter(preenchido);
-  return (
-    cheios.every((v) => diaEscrito(v) && (soDia(v) || !Number.isNaN(instante(v)))) &&
-    new Set(cheios.map(diaEscrito)).size <= 1
-  );
+  return cheios.every(diaDe) && new Set(cheios.map(diaDe)).size <= 1;
 }
 
 /**
@@ -340,15 +358,9 @@ function itinerarioDaOferta(oferta) {
   return volta && volta >= ida ? { ida, volta } : null;
 }
 
-/** Hora da partida, quando o registro diz; null quando só há o dia. */
-function partidaComHora(oferta) {
-  const valor = [oferta.ida, oferta.dataIda].find((v) => preenchido(v) && !soDia(v));
-  return valor === undefined ? null : instante(valor);
-}
-
 /** Só com o dia, a ida tem de ser depois de hoje; com hora, depois de agora. */
 function aindaVaiPartir(oferta, ida, agora, hojeIso) {
-  const partida = partidaComHora(oferta);
+  const partida = instanteDaPartida(oferta);
   return partida === null ? ida > hojeIso : ida >= hojeIso && partida > agora.getTime();
 }
 
@@ -390,6 +402,8 @@ function emReal(oferta) {
 function lerOferta(oferta, agora, hojeIso) {
   if (!oferta || !idDeOfertaValido(oferta.id) || oferta.status !== "publicada" || oferta.aviasalesBuy === false) return null;
   if (!emReal(oferta) || !Number.isSafeInteger(oferta.preco_centavos) || oferta.preco_centavos <= 0) return null;
+  // Partida ilegível em qualquer campo (fuso +25:00, hora 25) também encerra.
+  if (ofertaEncerrada(oferta, agora)) return null;
   const origem = lerIata(String(oferta.origem || "").trim());
   const destino = lerIata(String(oferta.destino || "").trim());
   if (!origem || !destino) return null;
@@ -417,7 +431,9 @@ function cabeNaDuracao(oferta, duracao) {
   if (typeof duracao === "number") return noites === duracao - 1;
   const faixa = DURACOES.find((d) => d.id === duracao);
   if (noites < faixa.min || noites > faixa.max) return false;
-  return duracao !== FIM_DE_SEMANA || somarDiasIso(proximoDia(oferta.ida, [6]), 1) <= oferta.volta;
+  if (duracao !== FIM_DE_SEMANA) return true;
+  const domingo = somarDiasIso(proximoDia(oferta.ida, [6]), 1);
+  return domingo !== null && domingo <= oferta.volta;
 }
 
 // ---- Matriz -------------------------------------------------------------------
@@ -532,7 +548,8 @@ function registrosVisiveis(offers) {
  * @param {{agora?: Date, offers?: object[]}} [opts] `offers`: registros do store,
  *   de preferência todos: o não publicado bloqueia o publicado de mesmo id
  */
-export function montarCalendario(filtros, { agora = new Date(), offers = [] } = {}) {
+export function montarCalendario(filtros, { agora: relogio, offers = [] } = {}) {
+  const agora = relogio instanceof Date && !Number.isNaN(relogio.getTime()) ? relogio : new Date();
   const hojeIso = diaProduto(agora);
   const janela = janelaDeMeses(hojeIso, filtros.duracao);
   const noAr = [];
@@ -542,8 +559,10 @@ export function montarCalendario(filtros, { agora = new Date(), offers = [] } = 
     if (!o || !mesmaCidade(o.origem, filtros.origem) || !cabeNaDuracao(o, filtros.duracao)) continue;
     noAr.push(o);
     // Prazo só com o dia acaba na virada, que já é o teto.
-    const instantes = prazosDaOferta(registro).filter((p) => !soDia(p)).map(instante);
-    validoAte = Math.min(validoAte, partidaComHora(registro) ?? Infinity, ...instantes);
+    const prazos = prazosDaOferta(registro).filter((p) => !soDia(p)).map(instante);
+    // Um NaN aqui derrubaria a resposta inteira em `toISOString`.
+    const instantes = [instanteDaPartida(registro) ?? Infinity, ...prazos].filter((ms) => !Number.isNaN(ms));
+    validoAte = Math.min(validoAte, ...instantes);
   }
 
   const foraDaMatriz = [];

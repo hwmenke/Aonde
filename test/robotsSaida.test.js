@@ -12,6 +12,10 @@ import path from "node:path";
 import { createServer } from "../src/server.js";
 import { renderOfferPage } from "../src/render/htmlRenderer.js";
 import { OFFERS as CONTENT_OFFERS } from "../src/render/aondeContent.js";
+import { fixaRelogio } from "../scripts/test-support/relogio.js";
+
+// 3 out 2026: as ofertas citadas aqui (gig-ssa, ida 7 nov) ainda nao embarcaram.
+const COM_OFERTAS_NO_AR = "2026-10-03";
 
 const META_NOINDEX = /<meta name="robots" content="noindex, nofollow">/;
 
@@ -66,6 +70,7 @@ test("GET /saida/gru-fln COM marker continua noindex e com o mesmo link tp.media
 });
 
 test("GET /ofertas/gig-ssa continua indexavel com e sem marker", async (t) => {
+  fixaRelogio(t, COM_OFERTAS_NO_AR);
   for (const marker of [undefined, "test-marker-robots"]) {
     const { baseUrl } = await withServer(t, { marker });
     const res = await fetch(`${baseUrl}/ofertas/gig-ssa`);
