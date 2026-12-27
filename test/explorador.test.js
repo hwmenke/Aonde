@@ -865,11 +865,22 @@ test("achado 8: sem TRAVELPAYOUTS_MARKER, a página de saída não aponta para e
     for (const [id, destino] of [["gru-eze", "EZE"], ["gru-fln", "FLN"]]) {
       const r = await fetch(`${base}/saida/${id}`);
       assert.equal(r.status, 200);
-      const html = principal(await r.text());
+      const completo = await r.text();
+      assert.doesNotMatch(completo, new RegExp(`href="/saida/(oferta/)?${id}["?]`), id);
+      const html = principal(completo);
       assert.doesNotMatch(html, /href="\/saida\//, id);
       assert.doesNotMatch(html, /Reservar no Aviasales|Ver busca no Aviasales/, id);
-      assert.match(html, new RegExp(`det-buy-cta" href="/resultados\\?origem=GRU&destino=${destino}"`), id);
-      assert.match(html, /link do parceiro para esta oferta está indisponível/, id);
+      // A saída é a busca da rota no Aonde: no próprio botão ou no aviso que o substitui.
+      const rota = `/resultados?origem=GRU&destino=${destino}`;
+      const botoes = [...html.matchAll(/det-buy-cta" href="([^"]*)"/g)].map((m) => m[1]);
+      const aviso = /<p[^>]* data-link-indisponivel[^>]*>.*?<\/p>/s.exec(html)?.[0];
+      if (aviso) {
+        assert.deepEqual(botoes, [], `${id}: aviso e botão de compra juntos`);
+        assert.ok(aviso.includes(`href="${rota}"`), id);
+      } else {
+        assert.deepEqual(botoes, [rota], id);
+      }
+      assert.match(aviso || html, /link do parceiro para esta oferta (está indisponível|não está disponível)/, id);
     }
     process.env.TRAVELPAYOUTS_MARKER = "marcador";
     assert.match(await (await fetch(`${base}/saida/gru-eze`)).text(), /tp\.media\/r\?marker=marcador\.gru-eze/);
@@ -1175,9 +1186,15 @@ test("achado 15: botão verde e menu continuam legíveis com o mouse em cima, no
     const [claro, escuro] = [luminancia(a), luminancia(b)].sort((x, y) => y - x);
     return (claro + 0.05) / (escuro + 0.05);
   };
-  const temas = [...css.matchAll(/:root[^{]*\{([^}]*--on-green[^}]*)\}/g)];
-  assert.equal(temas.length, 4, "claro e escuro, pelo sistema e pelo botão");
-  for (const [, bloco] of temas) {
+  // Só os blocos que definem a cor; apelidos como --x-on-green:var(--on-green) não são tema.
+  const temas = [...css.replace(/\/\*[\s\S]*?\*\//g, "").matchAll(/(:root[^{]*)\{([^}]*)\}/g)]
+    .filter(([, , bloco]) => /(^|[;\s])--on-green:/.test(bloco));
+  assert.deepEqual(
+    temas.map(([, seletor]) => seletor.trim()).sort(),
+    [":root", ":root", ':root[data-tema="claro"]', ':root[data-tema="escuro"]'],
+    "claro e escuro, pelo sistema e pelo botão"
+  );
+  for (const [, , bloco] of temas) {
     const cor = (nome) => new RegExp(`--${nome}:(#[0-9a-f]+)`, "i").exec(bloco)[1];
     assert.ok(contraste(cor("on-green"), cor("green-2")) >= 4.5);
     assert.ok(contraste(cor("text"), cor("bg")) >= 4.5);
@@ -1197,6 +1214,15 @@ async function comStore(offers, fn) {
 const FUTURA = "2099-03-10";
 const hrefDaOferta = async () =>
   (await (await fetch(`${base}/api/explorar?mes=3`)).json()).resultados.find((r) => r.id === "salvador").oferta.href;
+/** O botão da página da oferta vai para `saida`; o único parâmetro aceito é a própria página como origem do clique. */
+async function conferirBotaoDaOferta(id, saida) {
+  const html = principal(await (await fetch(`${base}/ofertas/${id}`)).text());
+  const botoes = [...html.matchAll(/det-buy-cta" href="([^"]*)"/g)].map((m) => m[1]);
+  assert.equal(botoes.length, 1, id);
+  const url = new URL(botoes[0], base);
+  assert.equal(url.origin + url.pathname, base + saida);
+  if (url.search) assert.deepEqual([...url.searchParams], [["pagina", `/ofertas/${id}`]]);
+}
 
 test("achado 16: affiliateUrl leva ao parceiro como affiliate_url", async () => {
   for (const campo of ["affiliateUrl", "affiliate_url"]) {
@@ -1206,7 +1232,7 @@ test("achado 16: affiliateUrl leva ao parceiro como affiliate_url", async () => 
       const saida = await fetch(base + href);
       assert.equal(saida.status, 200, campo);
       assert.match(await saida.text(), /class="btn btn-green exit-cta" href="https:\/\/example\.org\/"/);
-      assert.match(await (await fetch(`${base}/ofertas/gru-ssa`)).text(), /det-buy-cta" href="\/saida\/gru-ssa"/);
+      await conferirBotaoDaOferta("gru-ssa", "/saida/gru-ssa");
       const clique = await fetch(`${base}/api/offers/gru-ssa/click`, { method: "POST" });
       assert.deepEqual([clique.status, await clique.json()], [200, { redirect: "https://example.org/" }]);
     });
@@ -1228,7 +1254,7 @@ test('achado 17: id "voo" é recusado em oferta nova, e o registro antigo tem sa
     const saida = await fetch(base + href);
     assert.equal(saida.status, 200);
     assert.match(await saida.text(), /exit-cta" href="https:\/\/example\.org\/"/);
-    assert.match(await (await fetch(`${base}/ofertas/voo`)).text(), /det-buy-cta" href="\/saida\/oferta\/voo"/);
+    await conferirBotaoDaOferta("voo", "/saida/oferta/voo");
     assert.equal(upsert({ id: "voo", status: "expirada" }).status, "expirada", "dá para retirar o registro antigo");
   });
   // A busca por rota continua dona de /saida/voo.
