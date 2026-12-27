@@ -105,15 +105,15 @@ test("/hoje: idade do preco e calculada, nunca inventada", () => {
 // /hoje — estados vazio, erro, aviso
 // ---------------------------------------------------------------------------
 
-test("/hoje: sem escolha do dia mostra estado vazio com saidas e o alerta", () => {
+test("/hoje: sem escolha do dia mostra o destaque evergreen (sem preco) e o alerta", () => {
   const html = renderTodayPage({ dia: "2026-08-21", itens: [] });
-  assert.match(html, /class="hoje-vazio"/);
-  assert.match(html, /Hoje não há uma escolha do dia publicada/);
-  assert.match(html, /href="\/ofertas"/);
-  assert.match(html, /href="\/guias"/);
-  assert.match(html, /href="\/resultados"/);
+  assert.doesNotMatch(html, /class="hoje-vazio"/);
+  assert.doesNotMatch(html, /Hoje não há uma escolha do dia publicada/);
+  assert.match(html, /class="hoje-card hoje-destaque"/);
+  assert.match(html, /Destaque do dia — pesquisa ao vivo no parceiro/);
+  assert.match(html, /href="\/saida\/voo\?[^"]*pagina=%2Fhoje"/);
+  assert.match(html, /href="\/alertas"/);
   assert.match(html, /data-newsletter/);
-  assert.doesNotMatch(html, /class="hoje-card"/);
 });
 
 test("/hoje: estado de erro e amigavel, com tentar de novo e saidas", () => {

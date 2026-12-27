@@ -110,8 +110,9 @@ test("/hoje nao gira lock cuja ida ja passou; pagina vazia usa o estado existent
   });
   assert.equal(semNinguem.length, 0);
   const vazio = renderTodayPage({ dia: HOJE, itens: [] });
-  assert.match(vazio, /class="hoje-vazio"/);
-  assert.match(vazio, /Hoje não há uma escolha do dia publicada/);
+  assert.doesNotMatch(vazio, /class="hoje-vazio"/);
+  assert.match(vazio, /class="hoje-card hoje-destaque"/, "sem oferta no ar: destaque evergreen, sem preço");
+  assert.doesNotMatch(vazio, /gru-eze|gru-fln/);
 });
 
 test("detalhe de encerrada: banner pt-BR, noindex, sem CTA e sem Product JSON-LD", () => {

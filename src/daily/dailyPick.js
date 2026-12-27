@@ -22,6 +22,7 @@ import { cidadeDoIata } from "../render/aeroportos.js";
 import { viagemAindaVale } from "../offers/elegibilidade.js";
 import { datasDeControle, ofertaEncerrada } from "../offerDeparture.js";
 import { hrefSaidaOferta } from "../render/saidaOferta.js";
+import { formatMoeda, formatMoedaExibicao } from "../render/texto.js";
 
 /**
  * Data como "AAAA-MM-DD" no fuso local.
@@ -218,6 +219,45 @@ export function roteiroEmBullets(guide, { maxDias = 5, maxPontosPorDia = 2 } = {
   };
 }
 
+const centavosValidos = (v) => typeof v === "number" && Number.isFinite(v) && v > 0;
+const textoOuVazio = (v) => (typeof v === "string" ? formatMoedaExibicao(v).trim() : "");
+
+/**
+ * Preco, media, selo, datas e fonte num formato so. A oferta do store traz
+ * centavos (`preco_centavos`, `media_centavos`, `datas_sugeridas`); a editorial
+ * ja vem com o texto pronto. Campo sem dado vira "" — nunca undefined, que
+ * acabava impresso no card e na mensagem do WhatsApp.
+ */
+function camposDeExibicao(offer) {
+  const temPreco = centavosValidos(offer.preco_centavos);
+  // Preco e media do store estao na mesma moeda, a do deal; sem ela, e real.
+  const moeda = offer.moeda || offer.currency;
+  const media = centavosValidos(offer.media_centavos)
+    ? temPreco && offer.media_centavos > offer.preco_centavos
+      ? formatMoeda(offer.media_centavos, moeda)
+      : ""
+    : textoOuVazio(offer.media);
+  const badge =
+    textoOuVazio(offer.badge) ||
+    (offer.is_erro_tarifa
+      ? "Erro de tarifa"
+      : centavosValidos(offer.desconto_pct)
+        ? `${offer.desconto_pct}% abaixo da média`
+        : "");
+  const vistoEm = typeof offer.visto_em === "string" ? offer.visto_em.slice(0, 10) : "";
+  return {
+    preco: temPreco ? formatMoeda(offer.preco_centavos, moeda) : textoOuVazio(offer.preco),
+    media,
+    badge,
+    datas: offer.datas || offer.datas_sugeridas || "",
+    cia: offer.cia || "",
+    fontePreco: offer.fontePreco || offer.fonte_preco || "",
+    // So data em que o preco foi VISTO. updated_at nao entra: editar o texto da
+    // oferta nao confere a tarifa de novo.
+    fontePrecoEm: offer.fontePrecoEm || offer.fonte_preco_em || vistoEm,
+  };
+}
+
 /**
  * Pacote completo do dia: ofertas + roteiro em bullets + rota por extenso.
  * E o que a pagina /hoje, o script de cron e (no futuro) o e-mail consomem.
@@ -238,14 +278,10 @@ export function pacoteDoDia(data = new Date(), opts = {}) {
           id: offer.id,
           origem: offer.origem,
           destino: offer.destino,
-          origemCidade: cidadeDoIata(offer.origem) || offer.origem,
+          origemCidade: cidadeDoIata(offer.origem) || offer.origem || "",
           cidade: offer.cidade,
-          preco: offer.preco,
-          media: offer.media,
-          badge: offer.badge,
-          datas: offer.datas,
-          cia: offer.cia,
           ...datasDeControle(offer),
+          ...camposDeExibicao(offer),
           href,
           __source: offer, // para o renderer acessar aviasalesUrl e outros campos
         },

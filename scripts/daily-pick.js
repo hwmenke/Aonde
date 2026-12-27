@@ -85,7 +85,8 @@ async function main() {
   for (const it of pacote.itens) {
     const o = it.oferta;
     const r = it.roteiro;
-    console.log(`\n${o.origemCidade} → ${o.cidade} · ${o.preco} ida e volta (${o.datas}) · ${o.badge}`);
+    const tarifa = `${o.preco ? `${o.preco} ` : ""}ida e volta${o.datas ? ` (${o.datas})` : ""}`;
+    console.log(`\n${[`${o.origemCidade} → ${o.cidade}`, tarifa, o.badge].filter(Boolean).join(" · ")}`);
     console.log(`${r.titulo}`);
     if (r.resumo) console.log(`${r.resumo}`);
     console.log("");

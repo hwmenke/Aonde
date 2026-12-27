@@ -12,7 +12,8 @@ import vm from "node:vm";
 import { createServer } from "../src/server.js";
 import { paginaDoPedido, paginaPublica, resumoSemanal } from "../src/analytics/affiliateClicks.js";
 import { eventoPermitido, resetarEventosMemoria } from "../src/analytics/events.js";
-import { renderOfferPage, sharedEnhancementScript } from "../src/render/htmlRenderer.js";
+import { renderOfferPage, renderTodayPage, sharedEnhancementScript } from "../src/render/htmlRenderer.js";
+import { pacoteDoDia } from "../src/daily/dailyPick.js";
 import { OFFERS } from "../src/render/aondeContent.js";
 import { catalogoDescoberta } from "../src/render/descoberta.js";
 import { upsert } from "../src/store/offersStore.js";
@@ -152,7 +153,7 @@ test("A02: registros antigos sao revalidados na agregacao", async (t) => {
 // ---- A06 -----------------------------------------------------------------
 
 /** Roda o trecho real do seletor de origem sobre os <a> da pagina renderizada. */
-function paginaComSeletor(html) {
+function paginaComSeletor(html, endereco = "https://aonde.com.br/") {
   const js = sharedEnhancementScript();
   const ini = js.indexOf("document.querySelectorAll('[data-origin-selector]')");
   assert.ok(ini > -1);
@@ -174,9 +175,10 @@ function paginaComSeletor(html) {
   };
   let mudou;
   const id = html.match(/data-origin-selector data-offer-id="([^"]+)"/)[1];
+  const opcoes = html.match(/<select[^>]*data-origin-selector[^>]*>([\s\S]*?)<\/select>/)[1];
   const select = {
-    value: "GRU",
-    options: [],
+    value: opcoes.match(/value="([A-Z]{3})"[^>]* selected/)[1],
+    options: [...opcoes.matchAll(/<option value="([A-Z]{3})"/g)].map((m) => ({ value: m[1], getAttribute: () => "" })),
     selectedIndex: -1,
     getAttribute: () => id,
     closest: (s) => (s === "main" ? { querySelectorAll: consulta } : null),
@@ -185,8 +187,8 @@ function paginaComSeletor(html) {
   const document = {
     querySelectorAll: (s) => (s === "[data-origin-selector]" ? [select] : consulta(s)),
   };
-  vm.runInNewContext(trecho, { document, URL });
-  return { links, escolher(iata) { select.value = iata; mudou(); } };
+  vm.runInNewContext(trecho, { document, URL, window: { location: { href: endereco } } });
+  return { links, select, escolher(iata) { select.value = iata; mudou(); } };
 }
 
 test("A06: trocar a origem varias vezes atualiza so os botoes da oferta", () => {
@@ -206,6 +208,45 @@ test("A06: trocar a origem varias vezes atualiza so os botoes da oferta", () => 
     }
     assert.deepEqual(outros.map((l) => l.attr), antes, "nenhum outro link muda");
   }
+});
+
+test("A06: em /hoje a origem escolhida vai no botao e a pagina da oferta abre nela", async (t) => {
+  const { base } = await comServidor(t);
+  const hoje = await (await fetch(`${base}/hoje?dia=2026-08-21`)).text();
+  assert.match(hoje, /<a data-oferta-cta="1" class="btn btn-green" href="\/ofertas\/gru-eze">Ver esta oferta/);
+  const pagina = paginaComSeletor(hoje);
+  const ctas = pagina.links.filter((l) => l.cta);
+  assert.equal(ctas.length, 1);
+  const outros = pagina.links.filter((l) => !l.cta);
+  const antes = outros.map((l) => l.attr);
+  for (const iata of ["GIG", "GRU", "REC"]) {
+    pagina.escolher(iata);
+    assert.equal(ctas[0].attr, `/ofertas/gru-eze?origem=${iata}`);
+  }
+  assert.deepEqual(outros.map((l) => l.attr), antes, "nenhum outro link muda");
+
+  // Segue o clique: o botao do parceiro na pagina da oferta sai com REC.
+  const html = renderOfferPage(OFFERS.find((o) => o.id === "gru-eze"), { hoje: "2026-08-21" });
+  const oferta = paginaComSeletor(html, ctas[0].href);
+  assert.equal(oferta.select.value, "REC");
+  const compra = oferta.links.filter((l) => l.cta);
+  assert.ok(compra.length > 0);
+  for (const l of compra) assert.equal(l.attr, "/saida/gru-eze?pagina=%2Fofertas%2Fgru-eze&origem=REC");
+
+  // Origem fora do seletor (ou ausente) nao muda nada.
+  for (const qs of ["", "?origem=GRU", "?origem=XXX", "?origem=rec%22"]) {
+    const intacta = paginaComSeletor(html, `https://aonde.com.br/ofertas/gru-eze${qs}`);
+    assert.equal(intacta.select.value, "GRU", qs);
+    for (const l of intacta.links.filter((x) => x.cta)) assert.doesNotMatch(l.attr, /origem=/, qs);
+  }
+});
+
+test("A06: em /hoje, oferta sem link de parceiro nao marca o botao", () => {
+  const pacote = pacoteDoDia("2027-06-01", { offers: [AO_VIVO] });
+  assert.equal(pacote.itens.length, 1);
+  assert.match(visivel(renderTodayPage(pacote)), /data-oferta-cta="1"/);
+  pacote.itens[0].oferta.__source = { ...AO_VIVO, affiliate_url: null };
+  assert.doesNotMatch(visivel(renderTodayPage(pacote)), /data-oferta-cta/);
 });
 
 test("A06: a metrica grava a origem realmente usada na busca do parceiro", async (t) => {
@@ -296,4 +337,90 @@ test("A18: sem link de parceiro, /saida mostra aviso em vez de botao para si mes
     assert.match(html, /data-link-indisponivel role="status">O link do parceiro para esta oferta não está disponível agora/, id);
   }
   assert.equal((await linhas(dir, "affiliate_clicks.jsonl")).length, 0, "nenhum clique contado");
+});
+
+// ---- A16 -----------------------------------------------------------------
+
+test("A16: /hoje descreve a contagem como datas validas, nao como preco conferido", () => {
+  for (const n of [1, 3]) {
+    const html = renderTodayPage({ dia: "2027-06-01", itens: [] }, { ofertasAtivas: n });
+    const rotulo = n === 1 ? "1 oferta ativa" : `${n} ofertas ativas`;
+    assert.ok(html.includes(`${rotulo} em /ofertas</a> com datas de viagem válidas`));
+    assert.match(html, /achados com datas de viagem válidas/);
+    assert.match(html, /preço deles pode ter mudado/);
+    assert.doesNotMatch(html, /com preço conferido|tarifa conferida|preços? verificados?/i);
+  }
+});
+
+test("A16: GET /hoje com oferta ativa sem prova de preco nao a chama de conferida", async (t) => {
+  fixaRelogio(t, "2027-06-01");
+  const { base } = await comServidor(t);
+  // Sem fonte_preco nem visto_em: so a data da viagem e conhecida.
+  upsert({ id: "gru-mco-x", origem: "GRU", destino: "MCO", cidade: "Orlando", preco_centavos: 250000, ida: "2027-08-10", volta: "2027-08-20", status: "publicada" });
+  const html = await (await fetch(`${base}/hoje`)).text();
+  assert.match(html, /1 oferta ativa em \/ofertas<\/a> com datas de viagem válidas/);
+  assert.doesNotMatch(html, /com preço conferido|tarifa conferida/);
+});
+
+// ---- A17 -----------------------------------------------------------------
+
+const AO_VIVO = {
+  id: "gru-eze", origem: "GRU", destino: "EZE", cidade: "Buenos Aires", cia: "GOL",
+  preco_centavos: 123450, media_centavos: 200000, desconto_pct: 38,
+  datas_sugeridas: "10–17 ago", ida: "2027-08-10", volta: "2027-08-17",
+  affiliate_url: "https://tp.media/r?p=1", fonte_preco: "Travelpayouts",
+  visto_em: "2027-05-30T10:00:00Z", status: "publicada",
+};
+
+function mensagensWhatsApp(html) {
+  return [...html.matchAll(/href="(https:\/\/wa\.me\/\?text=[^"]+)"/g)].map((m) =>
+    new URL(m[1].replace(/&amp;/g, "&")).searchParams.get("text")
+  );
+}
+const visivel = (html) => html.replace(/<(script|style)[\s\S]*?<\/\1>/g, "");
+
+test("A17: oferta do store em centavos mantem preco, datas e fonte no card e no WhatsApp", async (t) => {
+  fixaRelogio(t, "2027-06-01");
+  const { base } = await comServidor(t);
+  upsert(AO_VIVO);
+  const html = await (await fetch(`${base}/hoje`)).text();
+  assert.match(html, /<span class="of-preco">R\$ 1\.234,50<\/span>/);
+  assert.match(html, /ida e volta, por pessoa · 10–17 ago/);
+  assert.match(html, /38% abaixo da média/);
+  assert.match(html, /Visto no Travelpayouts, 30 mai 2027/);
+  const [msg] = mensagensWhatsApp(html);
+  assert.match(msg, / - R\$ 1\.234,50 saindo de São Paulo\n/);
+  assert.doesNotMatch(visivel(html), /undefined|NaN/);
+});
+
+test("A17: oferta editorial continua com o preco publicado", () => {
+  const { itens } = pacoteDoDia("2026-08-21");
+  assert.equal(itens[0].oferta.id, "gru-eze");
+  assert.equal(itens[0].oferta.preco, "R$ 1.570");
+  assert.equal(itens[0].oferta.datas, "12–19 set");
+  assert.equal(itens[0].oferta.fontePrecoEm, "2026-08-21");
+  assert.match(mensagensWhatsApp(renderTodayPage({ dia: "2026-08-21", itens }))[0], / - R\$ 1\.570 saindo de São Paulo\n/);
+});
+
+test("A17: sem preco, o card e as mensagens omitem o trecho em vez de imprimir undefined", () => {
+  for (const preco_centavos of [undefined, null, 0, NaN]) {
+    const oferta = { ...AO_VIVO, preco_centavos };
+    const pacote = pacoteDoDia("2027-06-01", { offers: [oferta] });
+    assert.equal(pacote.itens.length, 1);
+    assert.equal(pacote.itens[0].oferta.preco, "");
+    const hoje = renderTodayPage(pacote);
+    assert.doesNotMatch(hoje, /class="of-preco"|com o preço que vimos|class="hoje-fonte-preco"/);
+    assert.equal(mensagensWhatsApp(hoje)[0].split("\n")[0], `${pacote.itens[0].roteiro.titulo} saindo de São Paulo`);
+    assert.doesNotMatch(visivel(hoje), /undefined|NaN/);
+  }
+  const detalhe = renderOfferPage({ ...AO_VIVO, preco_centavos: null }, { hoje: "2027-06-01" });
+  const [msg] = mensagensWhatsApp(detalhe);
+  assert.match(msg, /^Buenos Aires[^\n]* saindo de São Paulo/);
+  assert.doesNotMatch(msg, /undefined| por /);
+});
+
+test("A17: data de edicao da oferta nao vira data de consulta do preco", () => {
+  const oferta = { ...AO_VIVO, visto_em: null, updated_at: "2027-06-01T09:00:00Z" };
+  const { itens } = pacoteDoDia("2027-06-01", { offers: [oferta] });
+  assert.equal(itens[0].oferta.fontePrecoEm, "");
 });

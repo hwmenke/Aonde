@@ -129,6 +129,7 @@ test("toOffer monta Offer parcial a partir de um deal, sem mediaCentavos", () =>
     media_centavos: null,
     desconto_pct: null,
     economia_centavos: null,
+    moeda: "BRL",
     is_erro_tarifa: false,
     datas_sugeridas: "01–10 set",
     ida: "2026-09-01",

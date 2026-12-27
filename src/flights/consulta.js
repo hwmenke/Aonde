@@ -13,6 +13,10 @@ export function somarDiasIso(iso, dias) {
   const dt = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])));
   if (Number.isNaN(dt.getTime())) return null;
   dt.setUTCDate(dt.getUTCDate() + dias);
+  // Fora de AAAA (ex.: 9999-12-31 + 30 dias = ano 10000): sem data, em vez de
+  // uma string que nenhum parceiro entende.
+  const ano = dt.getUTCFullYear();
+  if (!Number.isFinite(ano) || ano < 1 || ano > 9999) return null;
   const p = (n) => String(n).padStart(2, "0");
   return `${dt.getUTCFullYear()}-${p(dt.getUTCMonth() + 1)}-${p(dt.getUTCDate())}`;
 }
@@ -20,7 +24,8 @@ export function somarDiasIso(iso, dias) {
 export function datasSugeridas(hojeIso) {
   const ida = somarDiasIso(hojeIso, 30);
   const volta = ida ? somarDiasIso(ida, 7) : null;
-  return { ida, volta };
+  // Ida sem volta valida nao vira busca pela metade: as duas ou nenhuma.
+  return ida && volta ? { ida, volta } : { ida: null, volta: null };
 }
 
 function inteiroInformado(valor, { ausente }) {

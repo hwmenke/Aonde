@@ -52,6 +52,26 @@ export function formatBRL(centavos) {
 }
 
 /**
+ * Formata centavos na moeda da oferta (codigo ISO), com a mesma regra de casas
+ * do formatBRL: "USD" => "US$ 268", "EUR" => "€ 450". Sem moeda declarada, e
+ * real. Nao converte valor. Codigo que o Intl nao aceita aparece como veio.
+ */
+export function formatMoeda(centavos, moeda) {
+  const codigo = typeof moeda === "string" ? moeda.trim().toUpperCase() : "";
+  if (!codigo || codigo === "BRL") return formatBRL(centavos);
+  if (typeof centavos !== "number" || Number.isNaN(centavos)) return "";
+  const casas = centavos % 100 === 0 ? 0 : 2;
+  const opcoes = { minimumFractionDigits: casas, maximumFractionDigits: casas };
+  try {
+    return new Intl.NumberFormat("pt-BR", { ...opcoes, style: "currency", currency: codigo })
+      .format(centavos / 100)
+      .replace(/\u00a0/g, " ");
+  } catch {
+    return `${codigo} ${new Intl.NumberFormat("pt-BR", opcoes).format(centavos / 100)}`;
+  }
+}
+
+/**
  * Marcador de dolar SO PARA EXIBICAO. Os dados guardam "USD $268" (codigo ISO
  * e simbolo juntos); na tela isso vira "US$ 268", a forma usada em pt-BR, com
  * um unico marcador de moeda. O "$" solto antes de numero ("o $513") tambem

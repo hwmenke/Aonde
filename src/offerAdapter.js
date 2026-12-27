@@ -230,10 +230,11 @@ export function toOffer(deal, options = {}) {
     tipo: deriveTipo(deal.origin, deal.destination),
     cia: AIRLINE_NAMES[deal.airline] || deal.airline || null,
     preco_centavos: precoCentavos,
-    moeda: String(deal.currency ?? "").trim().toUpperCase() || null,
     media_centavos: options.mediaCentavos ?? null,
     desconto_pct,
     economia_centavos,
+    // Moeda dos campos *_centavos; sem ela a tela assume real.
+    moeda: String(deal.currency ?? "").trim().toUpperCase() || null,
     is_erro_tarifa: options.isErroTarifa ?? false,
     datas_sugeridas: formatDateRangePtBr(deal.departDate, deal.returnDate),
     ida: partida === null ? null : partida.slice(0, 10),
