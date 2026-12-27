@@ -9,6 +9,7 @@
 
 import path from "node:path";
 
+import { idDeOfertaValido } from "../validate.js";
 import { resolveDataDir, readJsonSafe, writeJsonAtomic } from "./dataDir.js";
 import { CAMPOS_IDA } from "../offerDeparture.js";
 import { idDeOfertaReservado } from "../offers/elegibilidade.js";
@@ -57,6 +58,9 @@ function semApelidosVencidos(anterior, nova) {
 export function upsert(offer) {
   if (!offer || !offer.id) {
     throw new Error("upsert: offer.id e obrigatorio");
+  }
+  if (!idDeOfertaValido(offer.id)) {
+    throw new Error("upsert: offer.id precisa ser um texto que sirva de endereco em /ofertas/{id}");
   }
 
   const now = new Date().toISOString();

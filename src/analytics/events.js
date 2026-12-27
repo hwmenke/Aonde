@@ -23,6 +23,8 @@ function inteiroEnv(nome, padrao) {
   return Number.isFinite(n) && n > 0 ? n : padrao;
 }
 
+LOCAIS.add("calendario");
+
 export function eventoPermitido(body) {
   if (!body || typeof body !== "object" || Array.isArray(body)) return null;
   const chaves = Object.keys(body);

@@ -248,14 +248,16 @@ export function toOffer(deal, options = {}) {
     // vez de ela passar por voo sem horario.
     ida_em: partida !== null && partida.length > 10 ? partida : null,
     volta: typeof deal.returnDate === "string" ? deal.returnDate.slice(0, 10) : null,
+    // Prazo que o fornecedor deu para a tarifa. Nao e `expires_at`, que e o da
+    // curadoria: vence o que chegar primeiro. Sempre gravado, porque o upsert
+    // junta com o registro anterior e o prazo da tarifa velha nao pode sobrar.
+    supplier_expires_at: deal.expiresAt || null,
     affiliate_url: deal.link || null,
     // `thumb_url` puro: usa options.thumbUrl se dado; senao null (sem rede aqui).
     // Para preencher com imagem real do Wikimedia, use enrichOfferWithImage.
     thumb_url: options.thumbUrl ?? null,
     status: options.status || "rascunho",
     visto_em: vistoEm,
-    // Validade informada pelo parceiro; `expires_at` continua sendo da curadoria.
-    supplier_expires_at: deal.expiresAt || null,
     fonte_preco: deal.fonte_preco || options.fontePreco || null,
     fonte_preco_em: deal.fonte_preco_em || null,
     fontePreco: deal.fonte_preco || options.fontePreco || null,

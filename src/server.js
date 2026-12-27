@@ -142,6 +142,9 @@ import { isSafeRedirectUrl, isSafeInternalPath } from "./security/redirect.js";
 
 export { isSafeRedirectUrl, isSafeInternalPath };
 
+import { validarFiltros, montarCalendario } from "./render/calendario.js";
+import { renderCalendarioPage } from "./render/calendarioHtml.js";
+
 let inboundAtual = null;
 
 function corsHeaders() {
@@ -1230,6 +1233,7 @@ function handleSitemap(res) {
     { loc: "/termos" },
     { loc: "/alertas" },
   ];
+  entradas.push({ loc: "/calendario" });
   for (const id of Object.keys(GUIDES)) entradas.push({ loc: `/guias/${encodeURIComponent(id)}` });
   for (const hub of catalogoDescoberta().hubs) entradas.push({ loc: `/regioes/${hub.slug}` });
   for (const rota of ROTAS_EVERGREEN) {
@@ -1522,6 +1526,37 @@ function handleExitHtml(req, res, id, url) {
     url,
   });
   sendHtml(res, 200, renderExitPage(offer, { affiliateUrl }), NOINDEX_HEADERS);
+}
+
+// GET|HEAD /api/calendario e /calendario (ver src/render/calendario.js).
+function handleCalendarioApi(req, res, url) {
+  if (req.method !== "GET" && req.method !== "HEAD") {
+    sendJson(res, 405, { error: "Método não permitido; use GET ou HEAD." }, { Allow: "GET, HEAD" });
+    return;
+  }
+  const { ok, erros, filtros } = validarFiltros(url.searchParams);
+  if (!ok) {
+    sendJson(res, 400, { ok: false, error: erros.map((e) => e.mensagem).join(" "), erros });
+    return;
+  }
+  const agora = new Date();
+  // listOffers, e nao so as publicadas: um id tambem guardado como rascunho e
+  // bloqueado na pagina da oferta, e o calendario precisa saber disso.
+  const calendario = montarCalendario(filtros, { agora, offers: listOffers() });
+  // O cache nunca passa do primeiro prazo de oferta nem da virada do dia.
+  const segundos = Math.min(300, Math.floor((Date.parse(calendario.validoAte) - agora.getTime()) / 1000));
+  // Pedido de admin ja chega com "private, no-store"; o cabecalho do writeHead
+  // venceria o do setHeader.
+  const cache = res.hasHeader("Cache-Control")
+    ? {}
+    : { "Cache-Control": segundos > 0 ? `public, max-age=${segundos}` : "no-store" };
+  sendJson(res, 200, { ok: true, ...calendario }, cache);
+}
+
+function handleCalendarioHtml(res, url) {
+  const { erros, filtros } = validarFiltros(url.searchParams);
+  const calendario = montarCalendario(filtros, { offers: listOffers() });
+  sendHtml(res, 200, renderCalendarioPage(calendario, { erros }), erros.length ? NOINDEX_HEADERS : undefined);
 }
 
 // Codigo IATA: exatamente 3 letras (case-insensitive na entrada).
@@ -1819,6 +1854,14 @@ export function createServer() {
       }
       if (publicRead && pathname === "/ajuda") {
         sendHtml(res, 200, renderHelpPage({ guia: url.searchParams.get("guia") || "" }));
+        return;
+      }
+      if (publicRead && pathname === "/calendario") {
+        handleCalendarioHtml(res, url);
+        return;
+      }
+      if (pathname === "/api/calendario") {
+        handleCalendarioApi(req, res, url);
         return;
       }
       if (publicRead && pathname === "/salvos") {

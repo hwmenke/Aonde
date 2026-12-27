@@ -50,6 +50,9 @@ const ISO_COM_HORA =
 export const CAMPOS_IDA = ["ida", "ida_em", "departure_at", "dataIda"];
 // Para o horario, `ida_em` vem antes: `ida` do monitor traz so o dia.
 const CAMPOS_HORARIO = ["ida_em", "departure_at", "ida", "dataIda"];
+// Data e hora sem fuso: o relogio e o do produto, entao o dia escrito ja e o dia
+// do produto. Passar por `new Date` usaria o fuso do servidor.
+const ISO_SEM_FUSO = /^(\d{4})-(\d{2})-(\d{2})[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?$/;
 const PARTE_DIA_MES = /^(\d{1,2})(?:\s+([a-zçá-ú]{3,})\.?)?$/i;
 
 function semAcento(s) {
@@ -69,11 +72,12 @@ function isoDate(y, m, d) {
 
 /**
  * "Hoje" como AAAA-MM-DD no fuso do produto. String so-dia passa intacta
- * (mesmo contrato de `chaveDoDia`).
+ * (mesmo contrato de `chaveDoDia`). Data e hora sem fuso valem no fuso do
+ * produto, qualquer que seja o do servidor.
  */
 export function diaProduto(date = new Date()) {
   if (typeof date === "string") {
-    const m = ISO_DIA.exec(date.trim());
+    const m = ISO_DIA.exec(date.trim()) || ISO_SEM_FUSO.exec(date.trim());
     if (m) {
       const [, a, mes, dia] = m;
       const valida = new Date(`${a}-${mes}-${dia}T12:00:00Z`);
@@ -198,10 +202,11 @@ function partesComHora(valor) {
 }
 
 /**
- * Dia de uma data ISO com ou sem horario, ou null. Vale o dia ESCRITO, sem
- * converter fuso: a ida e a data local do embarque.
+ * Dia AAAA-MM-DD de uma data ISO com ou sem horario, ou null se a data, a hora
+ * ou o fuso nao existem. Vale o dia ESCRITO, sem converter fuso: a ida e um dia
+ * de calendario no aeroporto de saida.
  */
-function diaDe(valor) {
+export function diaDe(valor) {
   const comHora = partesComHora(valor);
   return comHora ? comHora.dia : isoValido(valor);
 }

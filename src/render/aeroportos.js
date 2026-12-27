@@ -20,6 +20,7 @@ export const AEROPORTOS = {
   GIG: "Rio de Janeiro",
   SDU: "Rio de Janeiro",
   CNF: "Belo Horizonte",
+  PLU: "Belo Horizonte",
   BSB: "Brasília",
   POA: "Porto Alegre",
   CWB: "Curitiba",
@@ -40,6 +41,9 @@ export const AEROPORTOS = {
   JJD: "Jericoacoara",
   CGR: "Campo Grande",
   BYO: "Bonito",
+  // Com o estado: quem digita "Lençóis Maranhenses" quer o Maranhão (SLZ), e a
+  // busca por nome dentro da frase não pode mandar essa pessoa para a Bahia.
+  LEC: "Lençóis, Bahia",
   // America do Sul
   EZE: "Buenos Aires",
   AEP: "Buenos Aires",
@@ -68,6 +72,7 @@ export const AEROPORTO_LOCAL = {
   VCP: "Viracopos",
   GIG: "Galeão",
   SDU: "Santos Dumont",
+  PLU: "Pampulha",
   EZE: "Ezeiza",
   AEP: "Aeroparque",
 };
@@ -92,7 +97,9 @@ export function rotuloCompletoAeroporto(iata) {
 // BUE é código de cidade no registro, não um aeroporto. A busca não oferece
 // "qualquer aeroporto de Buenos Aires": quem escolhe a cidade cai em EZE
 // (primeiro declarado) e o seletor lista Ezeiza e Aeroparque à parte.
-const FORA_DO_SELETOR = new Set(["BUE"]);
+// PLU é aceito quando vem num link ou digitado, mas quase não tem voo de linha:
+// sugerir Pampulha a quem busca Belo Horizonte levaria a uma lista vazia.
+const FORA_DO_SELETOR = new Set(["BUE", "PLU"]);
 
 export function opcoesAeroporto() {
   return Object.keys(AEROPORTOS).filter((iata) => !FORA_DO_SELETOR.has(iata)).map((iata) => ({
