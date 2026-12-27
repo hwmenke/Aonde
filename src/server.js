@@ -836,18 +836,22 @@ function handleTodayHtml(res, diaParam) {
   sendHtml(res, 200, renderTodayPage(pacote, { aviso }));
 }
 
-function consultaExplorar(url) {
+function consultaExplorar(url, agora = new Date()) {
   return consultarExplorador(url.searchParams, {
-    hoje: new Date(),
+    hoje: agora,
     offers: offersParaEscolha(listOffers(), CONTENT_OFFERS),
   });
 }
 
 function handleExplorarApi(res, url) {
-  const { filtros, total, resultados, comparacao, aviso, origens } = consultaExplorar(url);
+  const agora = new Date();
+  const { filtros, total, resultados, comparacao, aviso, origens, validoAte } = consultaExplorar(url, agora);
+  // O cache nunca passa do primeiro prazo de oferta nem da virada do dia. Com
+  // prazo ilegível `validoAte` é NaN, a comparação dá falso e não há cache.
+  const segundos = Math.min(300, Math.floor((validoAte - agora.getTime()) / 1000));
   // Pedido de admin já chega com "private, no-store", e o cabeçalho passado ao
   // writeHead venceria o do setHeader.
-  const cache = res.hasHeader("Cache-Control") ? {} : { "Cache-Control": "public, max-age=300" };
+  const cache = res.hasHeader("Cache-Control") ? {} : { "Cache-Control": segundos > 0 ? `public, max-age=${segundos}` : "no-store" };
   sendJson(res, 200, { ok: true, filtros, total, resultados, comparacao, aviso, origens }, cache);
 }
 

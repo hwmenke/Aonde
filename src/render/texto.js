@@ -51,6 +51,18 @@ export function formatBRL(centavos) {
   }
 }
 
+const SIMBOLO_PARA_ISO = { R$: "BRL", US$: "USD", "€": "EUR" };
+
+/**
+ * Codigo da moeda em maiusculas ("usd" => "USD"). Vazio e real: e a convencao
+ * dos registros antigos, gravados sem moeda. Codigo desconhecido fica como veio,
+ * para nunca se misturar com real.
+ */
+export function normalizarMoeda(moeda) {
+  const codigo = String(moeda ?? "").trim().toUpperCase();
+  return SIMBOLO_PARA_ISO[codigo] || codigo || "BRL";
+}
+
 /** Centavos na moeda da oferta: "R$ 300", "US$ 300", "€ 300". Nao converte valor. */
 export function formatCentavos(centavos, moeda = "BRL") {
   if (moeda === "BRL") return formatBRL(centavos);

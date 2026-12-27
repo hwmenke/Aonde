@@ -3,7 +3,7 @@
 // Sem data de ida explícita, a oferta não é tratada como expirada: o código
 // não inventa o ano. Com ida AAAA-MM-DD anterior ao dia pedido, fica de fora.
 
-import { diaProduto, idaExplicita } from "../offerDeparture.js";
+import { idaExplicita } from "../offerDeparture.js";
 
 const ISO_DIA = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -30,21 +30,6 @@ export function offersParaEscolha(storeOffers, editoriais) {
   const base = Array.isArray(editoriais) ? editoriais : [];
   const resto = base.filter((o) => o && o.id && !bloqueados.has(o.id) && !idsPublicados.has(o.id));
   return [...publicadas, ...resto];
-}
-
-/**
- * True quando `expires_at` já passou. `agora` é o instante do pedido: a tarifa
- * que venceu às 11h não vale às 12h do mesmo dia. Se um dos dois lados for só um
- * dia, sem hora, a comparação é por dia, e a oferta vale até o fim dele.
- * Prazo ausente ou ilegível não vence a oferta.
- */
-export function tarifaVencida(offer, agora = new Date()) {
-  const prazo = offer && (offer.expires_at || offer.expiresAt);
-  const fim = prazo ? new Date(prazo) : null;
-  if (!fim || Number.isNaN(fim.getTime())) return false;
-  const soDia = (v) => typeof v === "string" && ISO_DIA.test(v.trim());
-  if (soDia(prazo) || soDia(agora)) return diaProduto(prazo) < diaProduto(agora);
-  return fim.getTime() <= new Date(agora).getTime();
 }
 
 /** Moeda do preço (ISO 4217). Registro antigo, sem o campo, é em real. */

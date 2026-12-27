@@ -68,6 +68,7 @@ import {
   buildFaqPage,
   buildTouristTrip,
   buildOfferProduct,
+  moedaDoTexto,
 } from "./structuredData.js";
 import { ofertaEncerrada, idaExplicita, publicacaoDaOferta } from "../offerDeparture.js";
 
@@ -2662,7 +2663,9 @@ export function renderOfferPage(offer, { related = [], apiKey = "", noindex = fa
     if (!vm.origem || !vm.destino) return "";
     let serie;
     try {
-      serie = getRouteSeries(vm.origem, vm.destino, { windowDays: 90 });
+      // Editorial sem moeda declarada: quem diz e o texto do preco ("USD $268").
+      const currency = vm.moeda || moedaDoTexto(String(vm.preco || "")) || "BRL";
+      serie = getRouteSeries(vm.origem, vm.destino, { windowDays: 90, currency });
     } catch {
       return ""; // historico e enfeite util, nunca motivo para derrubar a pagina
     }

@@ -610,6 +610,26 @@ after(() => {
   rmSync(dir, { recursive: true, force: true });
 });
 
+/** Congela o relógio do processo (o servidor de teste roda nele) durante `fn`. */
+async function noInstante(iso, fn) {
+  const RealDate = globalThis.Date;
+  const agora = RealDate.parse(iso);
+  globalThis.Date = class extends RealDate {
+    constructor(...args) {
+      super(...(args.length ? args : [agora]));
+    }
+    static now() {
+      return agora;
+    }
+  };
+  try {
+    return await fn();
+  } finally {
+    globalThis.Date = RealDate;
+  }
+}
+const MEIO_DIA = "2026-12-26T15:00:00Z"; // longe da virada do dia, que encurta o cache
+
 test("GET /explorar responde a página, com e sem filtros", async () => {
   const simples = await fetch(`${base}/explorar`);
   assert.equal(simples.status, 200);
@@ -632,7 +652,7 @@ test("endereço hostil não injeta HTML", async () => {
 });
 
 test("GET /api/explorar devolve a mesma consulta, com cache curto", async () => {
-  const r = await fetch(`${base}/api/explorar?origem=GIG&mes=7&comparar=salvador,noronha`);
+  const r = await noInstante(MEIO_DIA, () => fetch(`${base}/api/explorar?origem=GIG&mes=7&comparar=salvador,noronha`));
   assert.equal(r.status, 200);
   assert.equal(r.headers.get("cache-control"), "public, max-age=300");
   const corpo = await r.json();
@@ -661,7 +681,8 @@ test("/api/explorar: pedido de admin continua private, no-store", async () => {
   const antes = process.env.AONDE_ADMIN_TOKEN;
   process.env.AONDE_ADMIN_TOKEN = "segredo-de-teste";
   try {
-    const cache = async (token) => (await fetch(`${base}/api/explorar`, { headers: { "x-admin-token": token } })).headers.get("cache-control");
+    const cache = (token) =>
+      noInstante(MEIO_DIA, async () => (await fetch(`${base}/api/explorar`, { headers: { "x-admin-token": token } })).headers.get("cache-control"));
     assert.equal(await cache("segredo-de-teste"), "private, no-store");
     assert.equal(await cache("errado"), "public, max-age=300");
   } finally {
@@ -1260,4 +1281,59 @@ test('achado 17: id "voo" é recusado em oferta nova, e o registro antigo tem sa
   // A busca por rota continua dona de /saida/voo.
   assert.equal((await fetch(`${base}/saida/voo`)).status, 400);
   assert.equal((await fetch(`${base}/saida/voo?origem=GRU&destino=SSA`)).status, 200);
+});
+
+// ---- M6: o cache da API não passa do prazo da oferta nem da virada do dia ----
+
+const CAMPOS_DE_PRAZO = ["expires_at", "expiresAt", "valid_until", "validUntil", "supplier_expires_at", "supplierExpiresAt"];
+
+/** Cache-Control e oferta de Salvador da API, com `extra` na oferta guardada e o relógio em `iso`. */
+async function apiEm(iso, extra) {
+  const arquivo = path.join(dir, "offers.json");
+  if (extra) writeFileSync(arquivo, JSON.stringify([guardada({ id: "m6-gru-ssa", affiliate_url: "https://exemplo.test/x", ...extra })]));
+  try {
+    return await noInstante(iso, async () => {
+      const r = await fetch(`${base}/api/explorar?mes=3`);
+      const corpo = await r.json();
+      assert.equal("validoAte" in corpo, false);
+      const { oferta: o } = corpo.resultados.find((d) => d.id === "salvador");
+      return { cache: r.headers.get("cache-control"), noAr: !!o && o.id === "m6-gru-ssa" };
+    });
+  } finally {
+    rmSync(arquivo, { force: true });
+  }
+}
+
+test("M6: oferta que vence em 10 s limita o cache, em qualquer grafia do prazo", async () => {
+  for (const campo of CAMPOS_DE_PRAZO) {
+    const vence = { [campo]: "2026-12-26T15:00:10Z" };
+    assert.deepEqual(await apiEm(MEIO_DIA, vence), { cache: "public, max-age=10", noAr: true }, campo);
+    // Menos de 1 s: sem cache. No instante do prazo a oferta sai, e o cache volta ao teto.
+    assert.deepEqual(await apiEm("2026-12-26T15:00:09.500Z", vence), { cache: "no-store", noAr: true }, campo);
+    assert.deepEqual(await apiEm("2026-12-26T15:00:10Z", vence), { cache: "public, max-age=300", noAr: false }, campo);
+  }
+  // Vale o primeiro prazo, e um prazo distante não passa do teto.
+  const dois = { expires_at: "2026-12-26T18:00:00Z", supplier_expires_at: "2026-12-26T15:00:20Z" };
+  assert.equal((await apiEm(MEIO_DIA, dois)).cache, "public, max-age=20");
+  assert.equal((await apiEm(MEIO_DIA, { expires_at: "2026-12-26T18:00:00Z" })).cache, "public, max-age=300");
+});
+
+test("M6: prazo sem fuso é horário de Brasília; ilegível deixa a resposta sem cache", async () => {
+  for (const prazo of ["2026-12-26T12:00:10", "2026-12-26 12:00:10", "2026-12-26T12:00:10-03:00"]) {
+    assert.deepEqual(await apiEm(MEIO_DIA, { expires_at: prazo }), { cache: "public, max-age=10", noAr: true }, prazo);
+  }
+  for (const prazo of ["sem data", "2027-02-30T10:00:00Z", "2027-02-30", "2027-01-10T99:00:00Z"]) {
+    assert.deepEqual(await apiEm(MEIO_DIA, { valid_until: prazo }), { cache: "no-store", noAr: true }, prazo);
+  }
+});
+
+test("M6: sem prazo antes dela, a virada do dia em Brasília limita o cache", async () => {
+  assert.equal((await apiEm("2026-12-27T02:59:15Z")).cache, "public, max-age=45");
+  assert.equal((await apiEm("2026-12-27T02:59:59.500Z")).cache, "no-store");
+  assert.equal((await apiEm("2026-12-27T03:00:00Z")).cache, "public, max-age=300");
+  // Meia-noite em UTC não é virada aqui. Prazo só com o dia acaba na virada.
+  assert.equal((await apiEm("2026-12-26T23:59:30Z")).cache, "public, max-age=300");
+  const soODia = { expires_at: "2026-12-26" };
+  assert.deepEqual(await apiEm("2026-12-27T02:59:15Z", soODia), { cache: "public, max-age=45", noAr: true });
+  assert.deepEqual(await apiEm("2026-12-27T03:00:00Z", soODia), { cache: "public, max-age=300", noAr: false });
 });

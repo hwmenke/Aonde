@@ -16,6 +16,7 @@ import { toOffer } from "./offerAdapter.js";
 import { recordPrices, getRouteStats, routeKey } from "./store/priceHistory.js";
 import { detectFareError } from "./fareError.js";
 import { upsert } from "./store/offersStore.js";
+import { normalizarMoeda } from "./render/texto.js";
 
 /** Escolhe o deal de menor preco (ignora precos nao numericos). */
 function bestDeal(deals) {
@@ -110,9 +111,13 @@ export async function runMonitor(options = {}) {
       // (assim a rodada atual ja entra na media).
       recordPrices(deals);
 
-      const stats = getRouteStats(origin, destination, windowDays !== undefined ? { windowDays } : {});
-
       const best = bestDeal(deals);
+
+      // Media, amostra minima e erro de tarifa so comparam precos na moeda da
+      // propria oferta: o historico da rota pode ter outras.
+      const moeda = normalizarMoeda((best && best.currency) || currency);
+      const stats = getRouteStats(origin, destination, { windowDays, currency: moeda });
+
       if (!best) {
         perRoute[key] = {
           ok: true,
@@ -140,7 +145,7 @@ export async function runMonitor(options = {}) {
             origin,
             destination,
             departureDate,
-            currency,
+            currency: moeda,
           });
           if (typical.ok && typeof typical.quartiles?.median === "number") {
             mediaCentavos = typical.quartiles.median;
@@ -152,7 +157,7 @@ export async function runMonitor(options = {}) {
       const offer = toOffer(best, { mediaCentavos, status: draftStatus });
       // Sempre gravada: o upsert junta com o registro anterior, que pode ter
       // outra moeda.
-      offer.moeda = String(best.currency || currency).toUpperCase();
+      offer.moeda = moeda;
 
       // Deteccao de erro de tarifa continua exigindo HISTORICO PROPRIO (com
       // sampleCount): a mediana da Amadeus, por nao trazer contagem de amostra,

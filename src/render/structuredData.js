@@ -211,7 +211,7 @@ const MARCADORES_MOEDA = [
 
 // Moeda escrita no texto. "" sem marcador nenhum; null quando ha mais de uma ou
 // uma que nao conhecemos ("£ 100"): melhor sem preco do que na moeda errada.
-function moedaDoTexto(str) {
+export function moedaDoTexto(str) {
   const achadas = MARCADORES_MOEDA.filter(([, re]) => re.test(str)).map(([iso]) => iso);
   if (achadas.length === 1) return achadas[0];
   return achadas.length || /\p{Sc}/u.test(str) ? null : "";

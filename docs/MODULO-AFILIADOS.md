@@ -488,7 +488,8 @@ recordPrices(deals); // grava 1 observação por deal em data/history/GRU-LIS.js
 
 // Estatística da rota sobre uma janela de tempo (default 90 dias, mín. 5 amostras):
 const stats = getRouteStats("GRU", "LIS", { windowDays: 90 });
-// stats => { ok: true, route: "GRU-LIS", mediaCentavos, minCentavos, maxCentavos, sampleCount, windowDays }
+// Só observações em BRL (padrão); para outra moeda, passe { currency: "USD" }.
+// stats => { ok: true, route: "GRU-LIS", currency: "BRL", mediaCentavos, minCentavos, maxCentavos, sampleCount, windowDays }
 // (ok:false com erro claro quando não há amostras suficientes)
 
 listRoutes(); // => ["GIG-EZE", "GRU-LIS", ...] rotas com histórico

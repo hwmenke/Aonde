@@ -17,7 +17,7 @@ import { formatBRL, formatCentavos, formatMoedaExibicao, semAcento } from "./tex
 import { chaveDoDia } from "../daily/dailyPick.js";
 import { dataIdaIso, diaDaIda, idaExplicita, ofertaEncerrada, voltaExplicita } from "../offerDeparture.js";
 import { formatDateRangePtBr } from "../offerAdapter.js";
-import { hrefSaidaOferta, linkAfiliado, moedaDaOferta, tarifaVencida, viagemAindaVale } from "../offers/elegibilidade.js";
+import { hrefSaidaOferta, linkAfiliado, moedaDaOferta, viagemAindaVale } from "../offers/elegibilidade.js";
 import { somarDiasIso } from "../flights/consulta.js";
 
 export const ORIGEM_REFERENCIA = "GRU";
@@ -322,9 +322,55 @@ export function hrefSaidaVoo(origem, destino, { ida, volta }) {
 
 // ---- Ofertas ----------------------------------------------------------------
 
-/** `agora` guarda a hora do pedido: `expires_at` é um instante, não um dia. */
-function ofertaNoAr(oferta, dia, agora) {
-  return !!(oferta && oferta.id) && viagemAindaVale(oferta, dia) && !ofertaEncerrada(oferta, dia) && !tarifaVencida(oferta, agora);
+// Prazos da curadoria e do fornecedor, nas grafias que os registros usam. Vale o
+// que vencer primeiro.
+const CAMPOS_DE_PRAZO = [
+  "expires_at", "expiresAt", "valid_until", "validUntil",
+  "supplier_expires_at", "supplierExpiresAt", "expira_em", "expiraEm",
+];
+
+/** Primeiro instante (ms) depois do dia `dia` (AAAA-MM-DD) no fuso do produto. */
+function viradaDoDia(dia) {
+  const meiaNoiteUtc = Date.parse(`${dia}T00:00:00Z`);
+  let dentro = meiaNoiteUtc - 15 * 3600000;
+  let fora = meiaNoiteUtc + 48 * 3600000;
+  while (fora - dentro > 1) {
+    const meio = Math.floor((dentro + fora) / 2);
+    if (chaveDoDia(new Date(meio)) <= dia) dentro = meio;
+    else fora = meio;
+  }
+  return fora;
+}
+
+/**
+ * Instante (ms) em que o prazo vence. Só o dia vale até o fim dele; hora sem fuso
+ * é horário de Brasília, e não o do servidor. Ilegível ou impossível dá NaN.
+ */
+function fimDoPrazo(valor) {
+  if (typeof valor !== "string") return new Date(valor).getTime();
+  const m = /^(\d{4}-\d{2}-\d{2})(?:[T ](\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?)(?:(Z)|([+-]\d{2}):?(\d{2}))?)?$/i.exec(valor.trim());
+  // Ida e volta por somarDiasIso: 30 de fevereiro viraria 2 de março.
+  if (!m || somarDiasIso(m[1], 0) !== m[1]) return NaN;
+  const [, dia, hora, utc, fusoHora, fusoMinuto] = m;
+  if (!hora) return viradaDoDia(dia);
+  return Date.parse(`${dia}T${hora}${utc ? "Z" : fusoHora ? `${fusoHora}:${fusoMinuto}` : "-03:00"}`);
+}
+
+function prazosDaOferta(oferta) {
+  return CAMPOS_DE_PRAZO.map((campo) => oferta[campo])
+    .filter((v) => v !== undefined && v !== null && String(v).trim() !== "")
+    .map(fimDoPrazo);
+}
+
+/** `hoje` como instante (ms). Só o dia, sem hora, conta desde o começo dele. */
+function instanteDoPedido(hoje, dia) {
+  if (typeof hoje === "string" && hoje.trim() === dia) return viradaDoDia(somarDiasIso(dia, -1));
+  const ms = new Date(hoje).getTime();
+  return Number.isNaN(ms) ? Date.now() : ms;
+}
+
+function ofertaNoAr(oferta, dia) {
+  return !!(oferta && oferta.id) && viagemAindaVale(oferta, dia) && !ofertaEncerrada(oferta, dia);
 }
 
 /**
@@ -532,11 +578,19 @@ const COMPARADORES = {
  * @param {{hoje?: Date|string, offers?: object[]}} [opts] `hoje` pode ser um dia
  *   ou um instante (com ele, `expires_at` vence na hora certa); `offers` já conciliadas
  *   com o que está guardado (offersParaEscolha); o padrão é o catálogo editorial
+ *
+ * `validoAte` (ms) é até quando a resposta vale: o primeiro prazo entre as ofertas
+ * no ar ou a virada do dia. É NaN se alguma tem prazo ilegível: ela continua no ar,
+ * mas a resposta não pode ir para cache.
  */
 export function consultarExplorador(params = {}, { hoje = new Date(), offers = OFFERS } = {}) {
   const dia = chaveDoDia(hoje);
   const { filtros, avisos } = lerFiltros(params);
-  const ofertasNoAr = (Array.isArray(offers) ? offers : []).filter((o) => ofertaNoAr(o, dia, hoje));
+  const agora = instanteDoPedido(hoje, dia);
+  const ofertasNoAr = (Array.isArray(offers) ? offers : [])
+    .filter((o) => ofertaNoAr(o, dia))
+    .filter((o) => !prazosDaOferta(o).some((fim) => fim <= agora));
+  const validoAte = Math.min(viradaDoDia(dia), ...ofertasNoAr.flatMap(prazosDaOferta));
   const todos = CATALOGO.map((d) => montarResultado(d, filtros, dia, ofertasNoAr));
 
   const resultados = todos
@@ -561,6 +615,7 @@ export function consultarExplorador(params = {}, { hoje = new Date(), offers = O
     comparacao: filtros.comparar.map((id) => todos.find((r) => r.id === id)),
     aviso: avisos.join(" "),
     origens: ORIGENS,
+    validoAte,
   };
 }
 
