@@ -14,15 +14,18 @@ import { enviarEmail, provedorConfigurado } from "./sender.js";
 import { attributedOfferUrl } from "./attribution.js";
 import { getConfig } from "../config.js";
 import { cidadeDoIata } from "../render/aeroportos.js";
+import { ofertaPodeSerEnviada } from "../offers/elegibilidade.js";
 
 /**
  * Escolhe ate `limite` ofertas publicadas, preferindo a origem do assinante
- * e depois as mais baratas. Puro sobre a lista recebida.
+ * e depois as mais baratas. Puro sobre a lista recebida. Vencidas, embarcadas e
+ * fora de BRL saem ANTES de ordenar e deduplicar, para nao tomarem a vaga de
+ * uma oferta valida da mesma rota.
  *
  * @param {object[]} ofertas
- * @param {{origemPreferida?: string|null, limite?: number}} [opts]
+ * @param {{origemPreferida?: string|null, limite?: number, agora?: Date}} [opts]
  */
-export function selecionarOfertasDigest(ofertas, { origemPreferida = null, limite = 5 } = {}) {
+export function selecionarOfertasDigest(ofertas, { origemPreferida = null, limite = 5, agora = new Date() } = {}) {
   const pub = (Array.isArray(ofertas) ? ofertas : []).filter(
     (o) =>
       o &&
@@ -30,7 +33,8 @@ export function selecionarOfertasDigest(ofertas, { origemPreferida = null, limit
       typeof o.preco_centavos === "number" &&
       o.preco_centavos > 0 &&
       o.origem &&
-      o.destino
+      o.destino &&
+      ofertaPodeSerEnviada(o, agora)
   );
   const pref = origemPreferida ? String(origemPreferida).toUpperCase() : null;
   const ordenadas = [...pub].sort((a, b) => {
@@ -82,7 +86,7 @@ export async function enviarDigestSemanal({
   const modo = !prov || prov.erro ? "registro" : prov.nome;
 
   const storeOffers = ofertas != null ? ofertas : listOffers({ status: "publicada" });
-  const pool = selecionarOfertasDigest(storeOffers, { limite: 40 });
+  const pool = selecionarOfertasDigest(storeOffers, { limite: 40, agora });
   if (!pool.length) {
     return {
       ok: true,
@@ -109,6 +113,7 @@ export async function enviarDigestSemanal({
     const escolhidas = selecionarOfertasDigest(pool, {
       origemPreferida: sub.origem_preferida,
       limite: limitePorPessoa,
+      agora,
     });
     if (!escolhidas.length) {
       pulados++;

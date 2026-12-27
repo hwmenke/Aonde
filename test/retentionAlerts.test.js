@@ -18,6 +18,7 @@ import {
 } from "../src/newsletter/subscriberStore.js";
 import { listAlertRules } from "../src/newsletter/alertRules.js";
 import { dispatchAlerts } from "../src/newsletter/alertMatcher.js";
+import { upsert } from "../src/store/offersStore.js";
 import { processarFila } from "../src/newsletter/worker.js";
 import {
   enviarWhatsapp,
@@ -260,6 +261,7 @@ test("worker: canal whatsapp sem credenciais nao chama rede e nao marca enviado"
     whatsapp: "11911223344",
   });
   confirm(s.token);
+  upsert({ id: "gru-rec", origem: "GRU", destino: "REC", preco_centavos: 58700, status: "publicada" });
   writeFileSync(
     path.join(dir, "alert_queue.jsonl"),
     JSON.stringify({
@@ -310,7 +312,7 @@ test("dispatchAlerts com assinante elegivel enfileira email+whatsapp; sem envio"
   });
 
   const r = dispatchAlerts([
-    { id: "gru-rec", origem: "GRU", destino: "REC", preco_centavos: 58700, status: "rascunho" },
+    { id: "gru-rec", origem: "GRU", destino: "REC", preco_centavos: 58700, status: "publicada" },
   ]);
   assert.equal(r.ok, true);
   assert.ok(r.queued >= 2, "email + whatsapp");
@@ -448,6 +450,7 @@ test("worker de e-mail inclui UTM no HTML enviado (mock)", async (t) => {
 
   const s = subscribe({ email: "utm@example.com", origem: "GRU" });
   confirm(s.token);
+  upsert({ id: "gru-lis", origem: "GRU", destino: "LIS", preco_centavos: 184700, status: "publicada" });
   writeFileSync(
     path.join(dir, "alert_queue.jsonl"),
     JSON.stringify({

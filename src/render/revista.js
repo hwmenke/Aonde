@@ -12,7 +12,7 @@
 // ---------------------------------------------------------------------------
 
 import { GUIDE_LIST } from "./aondeContent.js";
-import { cidadeDoIata } from "./aeroportos.js";
+import { aeroportoConhecido, cidadeDoIata } from "./aeroportos.js";
 import { escapeHtml } from "./texto.js";
 import { diaProduto, periodoDaOferta } from "../offerDeparture.js";
 import { datasSugeridas } from "../flights/consulta.js";
@@ -78,6 +78,8 @@ export function buscaNoParceiroHref(vm, hoje, pagina = "") {
   if (!vm || !vm.origem || !vm.destino || !ISO_DIA.test(String(hoje || ""))) return "";
   const periodo = periodoDaOferta(vm, hoje);
   if (!periodo || periodo.ida < hoje) return "";
+  // /saida/voo recusa origem que o site nao conhece; sem link morto aqui.
+  if (!aeroportoConhecido(vm.origem) || vm.origem === vm.destino) return "";
   return saidaVoo(vm.origem, vm.destino, periodo, pagina);
 }
 

@@ -134,6 +134,11 @@ test("o worker e idempotente: rodar duas vezes nao reenvia", async (t) => {
   const s = subscribe({ email: "leitor@exemplo.com", origem: "GRU" });
   if (s.token) confirm(s.token);
 
+  const { upsert } = await import("../src/store/offersStore.js");
+  for (const id of ["oferta-1", "oferta-2"]) {
+    upsert({ id, origem: "GRU", destino: "REC", preco_centavos: 58700, status: "publicada" });
+  }
+
   // Enfileira duas notificacoes na mao, no mesmo formato do dispatchAlerts.
   const linhas = [1, 2].map((i) =>
     JSON.stringify({

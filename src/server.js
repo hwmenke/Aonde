@@ -89,6 +89,7 @@ import { OFFERS as CONTENT_OFFERS, GUIDES } from "./render/aondeContent.js";
 import { ROTAS_EVERGREEN, hrefRota } from "./render/rotasEvergreen.js";
 import { DESTINOS_EVERGREEN, hrefDestino } from "./render/destinosEvergreen.js";
 import { ofertaEncerrada, ofertasAtivas, tarifaExpirada } from "./offerDeparture.js";
+import { aeroportoConhecido, origemValidaPara } from "./render/aeroportos.js";
 import { buscarVoosAoVivo } from "./flights/buscarVoos.js";
 import { escolhaDoDia, pacoteDoDia, chaveDoDia } from "./daily/dailyPick.js";
 import { listRoutes } from "./store/priceHistory.js";
@@ -1391,7 +1392,8 @@ function handleExitHtml(req, res, id, url) {
   let aviasalesUrl = offer.aviasalesUrl;
   
   // Se origem foi alterada E a oferta tem aviasalesUrl, reconstroi a URL.
-  if (aviasalesUrl && IATA_RE.test(origemPedida)) {
+  // Origem desconhecida (ZZZ) ou igual ao destino e ignorada: fica a da oferta.
+  if (aviasalesUrl && IATA_RE.test(origemPedida) && origemValidaPara(origemPedida, offer.destino)) {
     const novaOrigem = origemPedida.toUpperCase();
     const origemOriginal = (offer.origem || "GRU").toUpperCase();
     // Troca a origem na URL do Aviasales: GRU1209BUE19091 -> REC1209BUE19091
@@ -1468,6 +1470,16 @@ function handleExitFlightHtml(req, res, url) {
   }
   const origem = origemRaw.toUpperCase();
   const destino = destinoRaw.toUpperCase();
+  // Aqui nao ha oferta com origem canonica para onde voltar: recusa.
+  if (!aeroportoConhecido(origem) || origem === destino) {
+    sendJson(res, 400, {
+      error:
+        origem === destino
+          ? "Origem e destino precisam ser aeroportos (IATA) diferentes."
+          : `Origem desconhecida: "${origem}". Use o código IATA de um aeroporto, ex.: GRU.`,
+    });
+    return;
+  }
   const parametro = (chave) => {
     const valor = url.searchParams.get(chave);
     return valor === null ? undefined : valor;
