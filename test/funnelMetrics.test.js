@@ -825,20 +825,27 @@ test("A05: vale tambem para o catalogo editorial", () => {
   assert.equal(avaliarSaudeOfertas({ editoriais, hoje: "2026-12-26" }).status, "empty");
 });
 
-test("A05: validade so-dia vale o dia inteiro em Brasilia; instante e exato; lixo nao vence", () => {
+test("A05: validade so-dia vale o dia inteiro em Brasilia; instante e exato; sem fuso e Brasilia; lixo vence", () => {
   const soDia = { expires_at: "2026-12-26" };
   assert.equal(tarifaExpirada(soDia, new Date("2026-12-27T02:59:00Z")), false);
   assert.equal(tarifaExpirada(soDia, new Date("2026-12-27T03:00:00Z")), true);
   assert.equal(tarifaExpirada({ expires_at: "2026-12-26T12:00:00-03:00" }, MEIO_DIA), true);
   assert.equal(tarifaExpirada({ expires_at: "2026-12-26T12:00:01-03:00" }, MEIO_DIA), false);
-  // Sem fuso = UTC, em qualquer servidor.
-  assert.equal(tarifaExpirada({ expires_at: "2026-12-26T15:00:00" }, MEIO_DIA), true);
-  assert.equal(tarifaExpirada({ expires_at: "2026-12-26T15:00:01" }, MEIO_DIA), false);
+  // Sem fuso = Brasilia, em qualquer servidor.
+  assert.equal(tarifaExpirada({ expires_at: "2026-12-26T12:00:00" }, MEIO_DIA), true);
+  assert.equal(tarifaExpirada({ expires_at: "2026-12-26T12:00:01" }, MEIO_DIA), false);
+  assert.equal(tarifaExpirada({ expires_at: "2026-12-26 12:00" }, MEIO_DIA), true);
+  assert.equal(tarifaExpirada({ expires_at: "2026-12-26 12:01" }, MEIO_DIA), false);
   // So com o dia de referencia, ainda vale no dia em que vence.
   assert.equal(tarifaExpirada({ expires_at: "2026-12-26T15:00:00Z" }, "2026-12-26"), false);
   assert.equal(tarifaExpirada({ expires_at: "2026-12-26T15:00:00Z" }, "2026-12-27"), true);
-  for (const v of [null, "", "lixo", "2026-02-31", "2026-02-31T10:00:00Z"]) {
+  for (const v of [undefined, null, "", "  "]) {
     assert.equal(tarifaExpirada({ expires_at: v }, MEIO_DIA), false, String(v));
+  }
+  // Preenchido e ilegivel (ou dia que nao existe) falha fechado.
+  for (const v of ["bad", "2027-02-30", "2027-02-30T10:00:00Z", "2027-01-10T25:00:00", "2027-01-10T12:30:00 lixo", new Date(NaN)]) {
+    assert.equal(tarifaExpirada({ expires_at: v }, MEIO_DIA), true, String(v));
+    assert.equal(tarifaExpirada({ expires_at: "2027-01-10", supplier_expires_at: v }, MEIO_DIA), true, String(v));
   }
 });
 

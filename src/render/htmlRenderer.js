@@ -2485,7 +2485,7 @@ function precoSignificadoHtml(vm) {
  *   - sem nenhuma, cai para o catalogo editorial recebido;
  *   - ida explicita anterior a hoje sai (viagemAindaVale), e a ida inferida
  *     do view-model (store: created_at como publicacao) decide o encerramento;
- *   - tarifa vencida (expires_at / expira_em / expiraEm) sai, mesmo com a ida
+ *   - tarifa vencida (qualquer campo de validade) sai, mesmo com a ida
  *     no futuro. `agora` da o instante exato; so com `hoje`, vale o dia.
  * Sem `hoje` nem `agora` nada e filtrado por data.
  * @returns {{ dia: string, live: boolean, fonte: object[], vms: object[], vmsAtivas: object[] }}

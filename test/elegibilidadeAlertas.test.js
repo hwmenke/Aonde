@@ -96,10 +96,10 @@ function contaEnvios() {
 
 // --- regras puras ----------------------------------------------------------
 
-test("validade so-dia vale ate o fim do dia; ilegivel nao encerra", () => {
+test("validade so-dia vale ate o fim do dia; ilegivel encerra", () => {
   assert.equal(ofertaExpirada({ expires_at: "2026-10-03" }, HOJE), false);
   assert.equal(ofertaExpirada({ expires_at: "2026-10-02" }, HOJE), true);
-  assert.equal(ofertaExpirada({ expires_at: "em breve" }, HOJE), false);
+  assert.equal(ofertaExpirada({ expires_at: "em breve" }, HOJE), true);
   assert.equal(ofertaExpirada({ expires_at: FUTURO, supplier_expires_at: PASSADO }, HOJE), true);
   const agora = new Date("2026-10-03T12:00:00Z");
   assert.equal(ofertaExpirada({ expiresAt: "2026-10-03T11:59:00Z" }, agora), true);

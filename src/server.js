@@ -7,10 +7,13 @@
 //
 // Endpoints:
 //   GET  /api/health              -> validateConfig() + contagem de rotas/ofertas
-//   GET  /api/offers?status=...   -> lista do offersStore (default: todas)
-//   GET  /api/offers/:id          -> oferta ou 404 JSON
+//   GET  /api/offers?status=...   -> ofertas publicadas e no ar; com
+//                                    x-admin-token, todas ou so as do status
+//   GET  /api/offers/:id          -> oferta ou 404 JSON (encerrada tambem e
+//                                    404, menos para o admin)
 //   POST /api/offers/:id/click    -> registra clique (data/clicks.jsonl) e
-//                                    responde { redirect: affiliate_url }
+//                                    responde { redirect: affiliate_url };
+//                                    encerrada: 410 { ok: false }, sem registro
 //   GET  /saida/voo?origem=&destino= -> interstitial de saida para busca de
 //                                    voo por rota (nao e uma oferta do
 //                                    catalogo); registra clique com id
@@ -520,7 +523,8 @@ function handleHealth(res) {
 }
 
 function handleListOffers(req, res, url) {
-  // Publico: SO ofertas publicadas (rascunhos nao revisados nunca vazam).
+  // Publico: SO ofertas publicadas (rascunhos nao revisados nunca vazam) e no
+  // ar (ida nao passou, tarifa nao venceu).
   // Curadoria interna (admin token) pode listar todas / filtrar por status.
   if (isAdminRequest(req)) {
     const status = url.searchParams.get("status") || undefined;
@@ -528,14 +532,16 @@ function handleListOffers(req, res, url) {
     sendJson(res, 200, { ok: true, count: offers.length, offers });
     return;
   }
-  const offers = listOffers({ status: "publicada" });
+  const offers = ofertasAtivas(listOffers({ status: "publicada" }), new Date());
   sendJson(res, 200, { ok: true, count: offers.length, offers });
 }
 
 function handleGetOffer(req, res, id) {
   const offer = getOffer(id);
-  // 404 para inexistente E para rascunho (nao revela a existencia de rascunhos).
-  if (!offer || (offer.status !== "publicada" && !isAdminRequest(req))) {
+  // 404 para inexistente, rascunho (nao revela a existencia) e encerrada. O
+  // admin ve todas.
+  const noAr = offer && offer.status === "publicada" && !ofertaEncerrada(offer, new Date());
+  if (!offer || (!noAr && !isAdminRequest(req))) {
     sendJson(res, 404, { error: `Oferta não encontrada: ${id}` });
     return;
   }
@@ -548,6 +554,12 @@ function handleClick(req, res, id) {
   // da oferta, sem affiliate_url e sem linha em clicks.jsonl.
   if (!offer || (offer.status !== "publicada" && !isAdminRequest(req))) {
     sendJson(res, 404, { error: `Oferta não encontrada: ${id}` });
+    return;
+  }
+  // Encerrada (ida passada ou tarifa vencida): sem link do parceiro e sem linha
+  // em clicks.jsonl, tambem para o admin.
+  if (ofertaEncerrada(offer, new Date())) {
+    sendJson(res, 410, { ok: false, error: `Oferta encerrada: ${id}` });
     return;
   }
   if (!offer.affiliate_url) {

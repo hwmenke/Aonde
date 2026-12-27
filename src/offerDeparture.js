@@ -11,12 +11,12 @@
 // rodada: ancorar no update empurraria a ida para o ano seguinte.
 // Oferta cuja ida e anterior a hoje esta encerrada.
 //
-// A tarifa tambem pode vencer antes da ida (`expires_at`): ver tarifaExpirada.
+// A tarifa tambem pode vencer antes da ida (CAMPOS_VALIDADE): ver tarifaExpirada.
 // `ofertaEncerrada` junta as duas regras; quem decide se a oferta segue no ar
 // usa so ela (ou `ofertasAtivas`).
 //
 // `hoje` e injetavel (Date, instante ou "AAAA-MM-DD") para testes
-// deterministicos. Entrada ilegivel nao encerra a oferta.
+// deterministicos. Ida ilegivel nao encerra a oferta; validade ilegivel encerra.
 
 const FUSO_PRODUTO = process.env.AONDE_TIMEZONE || "America/Sao_Paulo";
 
@@ -217,13 +217,23 @@ export function ofertaEncerrada(offer, hoje = new Date()) {
   return idaPassou(offer, hoje) || tarifaExpirada(offer, hoje);
 }
 
+// Validade da tarifa: da curadoria (expires_at / expira_em) ou do parceiro
+// (supplier_expires_at, gravado pelo monitor), nas grafias aceitas.
+const CAMPOS_VALIDADE = [
+  "expires_at",
+  "expiresAt",
+  "supplier_expires_at",
+  "supplierExpiresAt",
+  "expira_em",
+  "expiraEm",
+];
+
 /**
  * Datas que decidem se a oferta segue no ar, para os adaptadores levarem
  * intactas ao view-model. Nao sao exibidas.
  */
 export function datasDeControle(offer) {
-  const { created_at, updated_at, expires_at, expira_em, expiraEm } = offer;
-  return { created_at, updated_at, expires_at, expira_em, expiraEm };
+  return Object.fromEntries(["created_at", "updated_at", ...CAMPOS_VALIDADE].map((campo) => [campo, offer[campo]]));
 }
 
 /**
@@ -239,43 +249,71 @@ export function referenciaDeDatas({ hoje, agora } = {}) {
   return { dia, referencia: diaDoInstante && diaDoInstante === dia ? agora : dia };
 }
 
+const HORARIO_VALIDADE = /^(\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?)\s*(?:(z)|([+-]\d{2})(?::?(\d{2}))?)?$/i;
+
 /**
- * Fim da validade da tarifa: `{ dia, ms }`, ou null sem data legivel.
- * `dia` e o ultimo dia (fuso do produto) em que ela ainda vale; `ms` e o
- * instante exato, ou null quando a oferta so informa o dia (vale o dia todo).
- * Horario sem fuso e lido como UTC, para nao depender do relogio do servidor.
+ * Instante (ms) de "AAAA-MM-DD HH:MM[:SS]", ou NaN. Horario sem fuso e de
+ * Brasilia (-03:00), seja qual for o fuso do servidor.
  */
-function validadeDaTarifa(offer) {
-  if (!offer || typeof offer !== "object") return null;
-  for (const valor of [offer.expires_at, offer.expira_em, offer.expiraEm]) {
-    let ms = NaN;
-    if (valor instanceof Date) ms = valor.getTime();
-    else if (typeof valor === "number") ms = valor;
-    else if (typeof valor === "string") {
-      const s = valor.trim();
-      const dia = isoValido(s);
-      if (!dia) continue;
-      if (ISO_DIA.test(s)) return { dia, ms: null };
-      const comFuso = /(?:z|[+-]\d{2}(?::?\d{2})?)$/i.test(s.slice(11));
-      ms = Date.parse(`${dia}T${s.slice(11)}${comFuso ? "" : "Z"}`);
-    }
-    // Vencer a meia-noite em ponto e valer ate o fim do dia anterior.
-    const ultimo = new Date(ms - 1);
-    if (!Number.isNaN(ultimo.getTime())) return { dia: diaProduto(ultimo), ms };
-  }
-  return null;
+function instanteDaValidade(texto) {
+  const dia = isoValido(texto);
+  const m = dia && HORARIO_VALIDADE.exec(texto.slice(11));
+  if (!m) return NaN;
+  const [, hora, utc, fusoHora, fusoMin] = m;
+  const fuso = utc ? "Z" : fusoHora ? `${fusoHora}:${fusoMin || "00"}` : "-03:00";
+  return Date.parse(`${dia}T${hora}${fuso}`);
 }
 
 /**
- * True quando a tarifa ja venceu em `agora`. Com um instante a comparacao e
- * exata; com so um dia ("AAAA-MM-DD") ela vence no dia seguinte ao ultimo em
- * que valeu. Data ausente ou ilegivel nao vence a oferta.
+ * Le um prazo preenchido: `{ dia, ms }`, ou null se ilegivel. `dia` e o ultimo
+ * dia (fuso do produto) em que a tarifa ainda vale; `ms` e o instante exato, ou
+ * Infinity quando so ha o dia (vale o dia todo).
+ */
+function lerPrazo(valor) {
+  let ms = NaN;
+  if (valor instanceof Date) ms = valor.getTime();
+  else if (typeof valor === "number") ms = valor;
+  else if (typeof valor === "string") {
+    const s = valor.trim();
+    if (ISO_DIA.test(s)) {
+      const dia = isoValido(s);
+      return dia ? { dia, ms: Infinity } : null;
+    }
+    ms = instanteDaValidade(s);
+  }
+  // Vencer a meia-noite em ponto e valer ate o fim do dia anterior.
+  const ultimo = new Date(ms - 1);
+  return Number.isNaN(ultimo.getTime()) ? null : { dia: diaProduto(ultimo), ms };
+}
+
+/** Todos os prazos preenchidos da oferta, ja lidos (null = ilegivel). */
+function prazosDaTarifa(offer) {
+  if (!offer || typeof offer !== "object") return [];
+  return CAMPOS_VALIDADE.map((campo) => offer[campo])
+    .filter((v) => v !== undefined && v !== null && String(v).trim() !== "")
+    .map(lerPrazo);
+}
+
+/** O prazo legivel que vence primeiro, ou null sem nenhum. */
+function validadeDaTarifa(offer) {
+  return prazosDaTarifa(offer)
+    .filter(Boolean)
+    .reduce((a, b) => (a && (a.dia < b.dia || (a.dia === b.dia && a.ms <= b.ms)) ? a : b), null);
+}
+
+/**
+ * True quando algum prazo da tarifa ja venceu em `agora`: vale o que vencer
+ * primeiro. Com um instante a comparacao e exata; com so um dia ("AAAA-MM-DD")
+ * ela vence no dia seguinte ao ultimo em que valeu. Prazo ausente ou vazio nao
+ * vence a oferta; preenchido e ilegivel vence, porque nao da para confirmar o
+ * preco.
  */
 export function tarifaExpirada(offer, agora = new Date()) {
+  if (prazosDaTarifa(offer).includes(null)) return true;
   const validade = validadeDaTarifa(offer);
   if (!validade) return false;
   if (validade.dia < diaProduto(agora)) return true;
-  if (validade.ms === null || (typeof agora === "string" && ISO_DIA.test(agora.trim()))) return false;
+  if (typeof agora === "string" && ISO_DIA.test(agora.trim())) return false;
   return validade.ms <= new Date(agora).getTime();
 }
 

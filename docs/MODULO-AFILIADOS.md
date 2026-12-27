@@ -700,16 +700,16 @@ Endpoints:
 | `GET` | `/cancelamentos` | **trocas e cancelamentos** (HTML) |
 | `GET` | `/alertas` | **gerenciar inscrição** (HTML) — descadastro self-service |
 | `GET` | `/api/health` | `validateConfig()` + contagem de rotas/ofertas armazenadas |
-| `GET` | `/api/offers?status=rascunho` | lista do offersStore (sem `status` = todas) |
-| `GET` | `/api/offers/:id` | oferta ou `404` JSON |
+| `GET` | `/api/offers?status=rascunho` | ofertas publicadas e no ar; com `x-admin-token`, todas ou só as do `status` |
+| `GET` | `/api/offers/:id` | oferta ou `404` JSON (encerrada também é `404`, menos para o admin) |
 | `POST` | `/api/offers/:id/click` | registra o clique e responde `{ redirect: affiliate_url }` |
 
 ```bash
 # health
 curl http://localhost:3333/api/health
 
-# lista de rascunhos
-curl "http://localhost:3333/api/offers?status=rascunho"
+# lista de rascunhos (só com o token de admin)
+curl -H "x-admin-token: $AONDE_ADMIN_TOKEN" "http://localhost:3333/api/offers?status=rascunho"
 
 # uma oferta (404 JSON se não existir)
 curl http://localhost:3333/api/offers/gru-lis
@@ -721,7 +721,8 @@ curl -X POST http://localhost:3333/api/offers/gru-lis/click
 `POST /click` registra o clique em `data/clicks.jsonl` (append: `id`,
 `timestamp`, `user-agent`) e responde `200` com `{ redirect: affiliate_url }`
 — **o front decide redirecionar** (contrato do handoff do produto). Responde
-`404` se a oferta não existe e `409` se a oferta não tem `affiliate_url`.
+`404` se a oferta não existe, `410` com `ok: false` (sem registrar o clique) se
+ela já encerrou e `409` se a oferta não tem `affiliate_url`.
 
 **CORS:** habilitável via `AONDE_CORS_ORIGIN` (ex.: `https://aonde.com.br`).
 Ausente/em branco = **nenhum** header CORS.
