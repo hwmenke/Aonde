@@ -21,22 +21,24 @@ import { appendFileSync, readFileSync } from "node:fs";
 import { resolveDataDir, ensureDir } from "../store/dataDir.js";
 import { listSubscribers, hashEmail } from "./subscriberStore.js";
 import { listAlertRules } from "./alertRules.js";
+import { ofertaPodeSerEnviada } from "../offers/elegibilidade.js";
 
 /**
  * Casa um conjunto de ofertas/regras. Puro e testavel.
  *
  * Uma regra casa uma oferta quando:
+ *   - a oferta esta publicada, no ar (ida e validade) e em BRL (ofertaPodeSerEnviada)
  *   - offer.origem === rule.origem (IATA, case-insensitive)
  *   - rule.destino ausente OU igual a offer.destino
  *   - rule.preco_alvo_centavos ausente OU offer.preco_centavos <= alvo
  *   - o assinante dono da regra esta confirmado e NAO descadastrado
  *
  * @param {{origem: string, destino: string, preco_centavos: number, id?: string}} offer
- * @param {{rules: object[], subscribers: object[]}} ctx
+ * @param {{rules: object[], subscribers: object[], agora?: Date|number}} ctx
  * @returns {Array<{rule: object, subscriber: object, canal: string}>}
  */
-export function matchAlerts(offer, { rules = [], subscribers = [] } = {}) {
-  if (!offer) return [];
+export function matchAlerts(offer, { rules = [], subscribers = [], agora = new Date() } = {}) {
+  if (!offer || !ofertaPodeSerEnviada(offer, agora)) return [];
 
   const offerOrigem = String(offer.origem || "").toUpperCase();
   const offerDestino = String(offer.destino || "").toUpperCase();
@@ -170,7 +172,7 @@ export function dispatchAlerts(offers = [], { cooldownMs = COOLDOWN_PADRAO_MS, a
   let suprimidos = 0;
 
   for (const offer of list) {
-    const matches = matchAlerts(offer, { rules, subscribers });
+    const matches = matchAlerts(offer, { rules, subscribers, agora });
     for (const { subscriber, canal } of matches) {
       const rota = `${String(offer.origem || "").toUpperCase()}-${String(offer.destino || "").toUpperCase()}`;
       const chave = `${hashEmail(subscriber.email)}|${rota}|${canal}`;

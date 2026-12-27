@@ -229,6 +229,7 @@ export function toOffer(deal, options = {}) {
     tipo: deriveTipo(deal.origin, deal.destination),
     cia: AIRLINE_NAMES[deal.airline] || deal.airline || null,
     preco_centavos: precoCentavos,
+    moeda: deal.currency ? String(deal.currency).trim().toUpperCase() : null,
     media_centavos: options.mediaCentavos ?? null,
     desconto_pct,
     economia_centavos,
@@ -242,6 +243,8 @@ export function toOffer(deal, options = {}) {
     thumb_url: options.thumbUrl ?? null,
     status: options.status || "rascunho",
     visto_em: vistoEm,
+    // Validade informada pelo parceiro; `expires_at` continua sendo da curadoria.
+    supplier_expires_at: deal.expiresAt || null,
     fonte_preco: deal.fonte_preco || options.fontePreco || null,
     fonte_preco_em: deal.fonte_preco_em || null,
     fontePreco: deal.fonte_preco || options.fontePreco || null,
